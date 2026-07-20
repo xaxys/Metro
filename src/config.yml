@@ -5,5 +5,8 @@ ascending_speed: 0.6
 descending_speed: 1.2
 adjust_length: 12
 buffer_length: 3
+line_cache_size: 128
+station_cache_size: 1024
+router_cache_size: 4096
 disabled_worlds:
   - disabled_world

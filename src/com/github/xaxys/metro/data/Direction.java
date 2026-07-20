@@ -1,4 +1,4 @@
-package com.github.xaxys.metro;
+package com.github.xaxys.metro.data;
 
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
@@ -183,7 +183,7 @@ public enum Direction {
     }
 
     private static Map<Direction, String> shortNameMap = new HashMap<Direction, String>() {{
-        put(NONE, "NONE");
+        put(NONE, "");
         put(ASCENDING_EAST, "AE");
         put(ASCENDING_SOUTH, "AS");
         put(ASCENDING_WEST, "AW");
@@ -207,23 +207,23 @@ public enum Direction {
     }
 
     // Use Map.Entry as a Pair
-    private static Map<Direction, Map.Entry<Direction, Direction>> separateMap = new HashMap<Direction, Map.Entry<Direction, Direction>>() {{
-        put(SOUTH_EAST, new AbstractMap.SimpleEntry<>(SOUTH, EAST));
-        put(SOUTH_WEST, new AbstractMap.SimpleEntry<>(SOUTH, WEST));
-        put(NORTH_WEST, new AbstractMap.SimpleEntry<>(NORTH, WEST));
-        put(NORTH_EAST, new AbstractMap.SimpleEntry<>(NORTH, EAST));
-        put(ASCENDING_EAST, new AbstractMap.SimpleEntry<>(EAST, NONE));
-        put(ASCENDING_SOUTH, new AbstractMap.SimpleEntry<>(SOUTH, NONE));
-        put(ASCENDING_WEST, new AbstractMap.SimpleEntry<>(WEST, NONE));
-        put(ASCENDING_NORTH, new AbstractMap.SimpleEntry<>(NORTH, NONE));
-        put(DESCENDING_EAST, new AbstractMap.SimpleEntry<>(EAST, NONE));
-        put(DESCENDING_SOUTH, new AbstractMap.SimpleEntry<>(SOUTH, NONE));
-        put(DESCENDING_WEST, new AbstractMap.SimpleEntry<>(WEST, NONE));
-        put(DESCENDING_NORTH, new AbstractMap.SimpleEntry<>(NORTH, NONE));
+    private static Map<Direction, Pair<Direction, Direction>> separateMap = new HashMap<Direction, Pair<Direction, Direction>>() {{
+        put(SOUTH_EAST, new Pair<>(SOUTH, EAST));
+        put(SOUTH_WEST, new Pair<>(SOUTH, WEST));
+        put(NORTH_WEST, new Pair<>(NORTH, WEST));
+        put(NORTH_EAST, new Pair<>(NORTH, EAST));
+        put(ASCENDING_EAST, new Pair<>(EAST, NONE));
+        put(ASCENDING_SOUTH, new Pair<>(SOUTH, NONE));
+        put(ASCENDING_WEST, new Pair<>(WEST, NONE));
+        put(ASCENDING_NORTH, new Pair<>(NORTH, NONE));
+        put(DESCENDING_EAST, new Pair<>(EAST, NONE));
+        put(DESCENDING_SOUTH, new Pair<>(SOUTH, NONE));
+        put(DESCENDING_WEST, new Pair<>(WEST, NONE));
+        put(DESCENDING_NORTH, new Pair<>(NORTH, NONE));
     }};
 
     // Use Map.Entry as a Pair
-    public Map.Entry<Direction, Direction> separate() {
+    public Pair<Direction, Direction> separate() {
         return separateMap.get(this);
     }
 

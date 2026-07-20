@@ -1,4 +1,4 @@
-package com.github.xaxys.metro;
+package com.github.xaxys.metro.data;
 
 import java.io.Serializable;
 import java.util.UUID;
@@ -6,16 +6,17 @@ import java.util.UUID;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.World;
+import org.bukkit.block.Block;
 
 public class Position implements Serializable {
 
 	// v1.1.2
 	private static final long serialVersionUID = 455651403437390838L;
 
-	Integer x;
-	Integer y;
-	Integer z;
-	UUID world;
+	final Integer x;
+	final Integer y;
+	final Integer z;
+	final UUID world;
 
 	public Position(Location loc) {
 		x = loc.getBlockX();
@@ -39,7 +40,8 @@ public class Position implements Serializable {
 
 	@Override
 	public String toString() {
-		return String.format("Position{x=%d,y=%d,z=%d,world=%s}", x, y, z, world);
+		World w = Bukkit.getWorld(world);
+		return String.format("Position{x=%d,y=%d,z=%d,world=%s}", x, y, z, w.getName());
 	}
 
 	public String toShortString() {

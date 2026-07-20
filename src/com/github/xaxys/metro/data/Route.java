@@ -1,4 +1,4 @@
-package com.github.xaxys.metro;
+package com.github.xaxys.metro.data;
 
 import java.util.UUID;
 
