@@ -179,17 +179,21 @@ public final class MetroRegistry {
 
     private void publishAsyncSnapshot() {
         State s = this.state;
-        Map<String, Integer> countsByLineKey = new HashMap<String, Integer>(s.linesById.size());
+        Map<String, RegistrySnapshot.LineSnapshot> linesByKey =
+                new HashMap<String, RegistrySnapshot.LineSnapshot>(s.linesById.size());
         for (MetroLine line : s.linesById.values()) {
             List<MetroStation> list = s.stationsByLine.get(line.id());
-            countsByLineKey.put(line.nameKey(), Integer.valueOf(list == null ? 0 : list.size()));
+            int count = list == null ? 0 : list.size();
+            linesByKey.put(
+                    line.nameKey(),
+                    new RegistrySnapshot.LineSnapshot(line.name(), line.mode(), line.speed(), count));
         }
         asyncSnapshot.publish(new RegistrySnapshot.Counters(
                 s.linesById.size(),
                 s.stationsById.size(),
                 s.platformsById.size(),
                 s.routersById.size(),
-                Collections.unmodifiableMap(countsByLineKey),
+                Collections.unmodifiableMap(linesByKey),
                 s.packedPositionsByWorld));
     }
 

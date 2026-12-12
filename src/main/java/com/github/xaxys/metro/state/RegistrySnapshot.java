@@ -9,6 +9,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import com.github.xaxys.metro.model.BlockPos;
+import com.github.xaxys.metro.model.LineMode;
 import com.github.xaxys.metro.model.NameRules;
 
 /**
@@ -21,20 +22,53 @@ import com.github.xaxys.metro.model.NameRules;
  */
 public final class RegistrySnapshot {
 
+    /**
+     * Immutable thread-safe summary of a single line published in {@link RegistrySnapshot}.
+     */
+    public static final class LineSnapshot {
+        private final String name;
+        private final LineMode mode;
+        private final double speed;
+        private final int stationCount;
+
+        public LineSnapshot(String name, LineMode mode, double speed, int stationCount) {
+            this.name = Objects.requireNonNull(name, "name");
+            this.mode = Objects.requireNonNull(mode, "mode");
+            this.speed = speed;
+            this.stationCount = stationCount;
+        }
+
+        public String name() {
+            return name;
+        }
+
+        public LineMode mode() {
+            return mode;
+        }
+
+        public double speed() {
+            return speed;
+        }
+
+        public int stationCount() {
+            return stationCount;
+        }
+    }
+
     static final class Counters {
         static final Counters EMPTY = new Counters(
                 0,
                 0,
                 0,
                 0,
-                Collections.<String, Integer>emptyMap(),
+                Collections.<String, LineSnapshot>emptyMap(),
                 Collections.<UUID, Set<Long>>emptyMap());
 
         final int linesCount;
         final int stationsCount;
         final int platformsCount;
         final int routersCount;
-        final Map<String, Integer> stationCountByLineKey;
+        final Map<String, LineSnapshot> linesByKey;
         final Map<UUID, Set<Long>> packedPositionsByWorld;
 
         Counters(
@@ -42,13 +76,13 @@ public final class RegistrySnapshot {
                 int stationsCount,
                 int platformsCount,
                 int routersCount,
-                Map<String, Integer> stationCountByLineKey,
+                Map<String, LineSnapshot> linesByKey,
                 Map<UUID, Set<Long>> packedPositionsByWorld) {
             this.linesCount = linesCount;
             this.stationsCount = stationsCount;
             this.platformsCount = platformsCount;
             this.routersCount = routersCount;
-            this.stationCountByLineKey = stationCountByLineKey;
+            this.linesByKey = linesByKey;
             this.packedPositionsByWorld = packedPositionsByWorld;
         }
     }
@@ -129,15 +163,41 @@ public final class RegistrySnapshot {
     }
 
     /**
+     * Returns an immutable summary of the named line (case-insensitive), or {@code null} if no
+     * such line exists.
+     */
+    public LineSnapshot line(String lineName) {
+        if (lineName == null || lineName.isEmpty()) {
+            return null;
+        }
+        return counters.linesByKey.get(NameRules.lineKey(lineName));
+    }
+
+    /**
      * Returns the number of stations on the named line (case-insensitive), or {@code -1} if no
      * such line exists.
      */
     public int stationCountForLine(String lineName) {
-        if (lineName == null || lineName.isEmpty()) {
-            return -1;
-        }
-        Integer count = counters.stationCountByLineKey.get(NameRules.lineKey(lineName));
-        return count == null ? -1 : count.intValue();
+        LineSnapshot line = line(lineName);
+        return line == null ? -1 : line.stationCount();
+    }
+
+    /**
+     * Returns the configured speed of the named line (case-insensitive), or {@code null} if no
+     * such line exists.
+     */
+    public Double lineSpeed(String lineName) {
+        LineSnapshot line = line(lineName);
+        return line == null ? null : Double.valueOf(line.speed());
+    }
+
+    /**
+     * Returns the operating mode of the named line (case-insensitive), or {@code null} if no
+     * such line exists.
+     */
+    public LineMode lineMode(String lineName) {
+        LineSnapshot line = line(lineName);
+        return line == null ? null : line.mode();
     }
 
     /**
