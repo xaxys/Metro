@@ -166,13 +166,19 @@ runtime:
     destination-selected: '&aDestination set to &5%1$s&a.'
     no-destination: '&cNo valid destination is available from this platform.'
   cart:
+    name: '%1$s -> %2$s'
+    title-station: '&f%1$s'
     spawned: '&aCart spawned -> &5%1$s&a.'
+    spawn-failed: 'Failed to spawn metro cart on line %1$s at station %2$s.'
     already-waiting: '&eA cart is already waiting at this platform.'
     board-blocked: '&cYou cannot board a metro cart here.'
     passing: '&7Passing &f%1$s &8-> &5%2$s'
     arrived: '&aArrived at &f%1$s&a.'
     stalled: '&eYour metro cart was blocked and the trip ended.'
+    region-blocked: '&cRegion protection prevented entering the next area; trip ended.'
     idle-removed: '&7Removed idle metro cart.'
+  activity:
+    callback-failed: 'Platform activity listener callback %1$s threw an exception.'
   sign:
     edit-protected: '&cMetro signs cannot be edited directly.'
 

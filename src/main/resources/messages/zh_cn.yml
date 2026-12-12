@@ -166,13 +166,19 @@ runtime:
     destination-selected: '&a目的地已切换为 &5%1$s&a。'
     no-destination: '&c当前站台没有可用的目的地。'
   cart:
+    name: '%1$s -> %2$s'
+    title-station: '&f%1$s'
     spawned: '&a已发车 -> &5%1$s&a。'
+    spawn-failed: '在线路 %1$s 站点 %2$s 生成地铁矿车失败。'
     already-waiting: '&e该站台已有矿车正在等候。'
     board-blocked: '&c你无法在此处乘坐地铁矿车。'
     passing: '&7正在经过 &f%1$s &8-> &5%2$s'
     arrived: '&a已到达终点站 &f%1$s&a。'
     stalled: '&e地铁矿车受阻停滞，行程已结束。'
+    region-blocked: '&c区域保护不允许进入前方区域，行程已结束。'
     idle-removed: '&7已清理超时未乘坐的空矿车。'
+  activity:
+    callback-failed: '站台活动监听器回调 %1$s 抛出异常。'
   sign:
     edit-protected: '&c无法直接编辑地铁告示牌。'
 
