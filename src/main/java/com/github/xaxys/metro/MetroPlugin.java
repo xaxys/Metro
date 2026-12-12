@@ -33,6 +33,7 @@ import com.github.xaxys.metro.compat.reflect.SemanticVersion;
 import com.github.xaxys.metro.compat.reflect.ServerEnvironment;
 import com.github.xaxys.metro.config.IntegrationConfig;
 import com.github.xaxys.metro.config.MetroConfig;
+import com.github.xaxys.metro.fare.FareService;
 import com.github.xaxys.metro.i18n.CatalogLoader;
 import com.github.xaxys.metro.i18n.LocaleCatalog;
 import com.github.xaxys.metro.i18n.LocaleResolver;
@@ -48,6 +49,7 @@ import com.github.xaxys.metro.migration.LegacyDbMigrator;
 import com.github.xaxys.metro.migration.MigrationReport;
 import com.github.xaxys.metro.model.BlockPos;
 import com.github.xaxys.metro.model.MetroException;
+import com.github.xaxys.metro.runtime.BoardingGatekeeper;
 import com.github.xaxys.metro.runtime.CartService;
 import com.github.xaxys.metro.runtime.SchedulerAdapter;
 import com.github.xaxys.metro.service.AuditGateway;
@@ -90,6 +92,7 @@ public final class MetroPlugin extends JavaPlugin {
     private CartService cartService;
     private PermissionService permissionService;
     private IntegrationManager integrations;
+    private FareService fareService;
 
     @Override
     public void onLoad() {
@@ -194,6 +197,18 @@ public final class MetroPlugin extends JavaPlugin {
         this.cartService.setLegacyRouterAdopter(this.metroService::tryAdoptLegacyRouter);
         this.metroService.setTripCancelHook(this.cartService);
 
+        this.fareService = new FareService(this.registry, configSupplier, this.messages, getServer());
+        this.fareService.refreshVaultHook();
+        this.cartService.setBoardingGatekeeper(this.fareService);
+        addReloadListener(new Consumer<MetroConfig>() {
+            @Override
+            public void accept(MetroConfig nextConfig) {
+                if (fareService != null) {
+                    fareService.refreshVaultHook();
+                }
+            }
+        });
+
         if (this.integrations == null) {
             this.integrations = new IntegrationManager(this);
         }
@@ -242,9 +257,11 @@ public final class MetroPlugin extends JavaPlugin {
         setAuditGateway(AuditGateway.NOOP);
 
         if (this.cartService != null) {
+            this.cartService.setBoardingGatekeeper(BoardingGatekeeper.NO_OP);
             this.cartService.shutdown();
             this.cartService = null;
         }
+        this.fareService = null;
         HandlerList.unregisterAll(this);
         getServer().getScheduler().cancelTasks(this);
 
@@ -396,6 +413,10 @@ public final class MetroPlugin extends JavaPlugin {
 
     public IntegrationManager integrations() {
         return integrations;
+    }
+
+    public FareService fareService() {
+        return fareService;
     }
 
     private Consumer<Set<BlockPos>> createWorldEditReconcileCallback() {

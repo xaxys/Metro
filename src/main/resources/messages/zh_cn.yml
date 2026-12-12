@@ -263,6 +263,10 @@ fare:
   refunded-money: '&e已退回车费：&6%1$s&e。'
   refunded-item: '&e已退回车费：&6%1$d x %2$s&e。'
   free-pass: '&7已享受免票通行。'
+  payment-failed: '&c车费支付失败，请重试。'
+  summary-item: '%1$d %2$s'
+  invalid-item-material: '配置的 fare.item.material %1$s 不是有效的物品材质，已跳过实物扣费。'
+  refund-money-failed: '无法向玩家 %2$s 退回 Vault 车费 %1$s。'
 
 psd:
   disabled: '&c配置文件中未启用屏蔽门与信号功能。'

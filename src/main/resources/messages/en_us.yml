@@ -263,6 +263,10 @@ fare:
   refunded-money: '&eRefunded fare: &6%1$s&e.'
   refunded-item: '&eRefunded fare: &6%1$d x %2$s&e.'
   free-pass: '&7Fare waived (free pass).'
+  payment-failed: '&cFare payment failed. Please try again.'
+  summary-item: '%1$d %2$s'
+  invalid-item-material: 'Configured fare.item.material %1$s is not a valid item material; item fare skipped.'
+  refund-money-failed: 'Failed to refund Vault fare %1$s to player %2$s.'
 
 psd:
   disabled: '&cPlatform screen doors and signals are disabled in config.yml.'
