@@ -6,6 +6,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BooleanSupplier;
@@ -26,14 +27,18 @@ import com.github.xaxys.metro.command.PermissionService;
 import com.github.xaxys.metro.compat.CompatLayer;
 import com.github.xaxys.metro.compat.CompatReport;
 import com.github.xaxys.metro.compat.SignAccess;
+import com.github.xaxys.metro.compat.reflect.BukkitSelectionContext;
+import com.github.xaxys.metro.compat.reflect.SelectionContext;
 import com.github.xaxys.metro.compat.reflect.SemanticVersion;
 import com.github.xaxys.metro.compat.reflect.ServerEnvironment;
+import com.github.xaxys.metro.config.IntegrationConfig;
 import com.github.xaxys.metro.config.MetroConfig;
 import com.github.xaxys.metro.i18n.CatalogLoader;
 import com.github.xaxys.metro.i18n.LocaleCatalog;
 import com.github.xaxys.metro.i18n.LocaleResolver;
 import com.github.xaxys.metro.i18n.LocalizedMessage;
 import com.github.xaxys.metro.i18n.MessageService;
+import com.github.xaxys.metro.integration.IntegrationManager;
 import com.github.xaxys.metro.listener.InteractListener;
 import com.github.xaxys.metro.listener.SignListener;
 import com.github.xaxys.metro.listener.SignProtectListener;
@@ -84,10 +89,12 @@ public final class MetroPlugin extends JavaPlugin {
     private MetroService metroService;
     private CartService cartService;
     private PermissionService permissionService;
+    private IntegrationManager integrations;
 
     @Override
     public void onLoad() {
-        // Hook point for early third-party flag registration (WorldGuard/Lands).
+        this.integrations = new IntegrationManager(this);
+        this.integrations.onLoad();
     }
 
     @Override
@@ -187,6 +194,28 @@ public final class MetroPlugin extends JavaPlugin {
         this.cartService.setLegacyRouterAdopter(this.metroService::tryAdoptLegacyRouter);
         this.metroService.setTripCancelHook(this.cartService);
 
+        if (this.integrations == null) {
+            this.integrations = new IntegrationManager(this);
+        }
+        SelectionContext selectionContext = new BukkitSelectionContext(
+                this.compatLayer.environment(), getServer().getPluginManager());
+        this.integrations.onEnable(
+                this.config.integration(),
+                this.registry.asyncSnapshot(),
+                this.messages,
+                selectionContext,
+                createWorldEditReconcileCallback());
+        setProtectionGateway(this.integrations.protectionGateway());
+        setAuditGateway(this.integrations.auditGateway());
+        addReloadListener(new Consumer<MetroConfig>() {
+            @Override
+            public void accept(MetroConfig nextConfig) {
+                if (integrations != null) {
+                    integrations.reload(nextConfig);
+                }
+            }
+        });
+
         registerListeners(configSupplier, scheduler);
         registerCommands(worldLookup, configSupplier);
 
@@ -204,6 +233,14 @@ public final class MetroPlugin extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        this.reloadListeners.clear();
+        if (this.integrations != null) {
+            this.integrations.onDisable();
+            this.integrations = null;
+        }
+        setProtectionGateway(ProtectionGateway.ALLOW_ALL);
+        setAuditGateway(AuditGateway.NOOP);
+
         if (this.cartService != null) {
             this.cartService.shutdown();
             this.cartService = null;
@@ -355,6 +392,36 @@ public final class MetroPlugin extends JavaPlugin {
 
     public PermissionService permissionService() {
         return permissionService;
+    }
+
+    public IntegrationManager integrations() {
+        return integrations;
+    }
+
+    private Consumer<Set<BlockPos>> createWorldEditReconcileCallback() {
+        return new Consumer<Set<BlockPos>>() {
+            @Override
+            public void accept(Set<BlockPos> touched) {
+                if (touched == null || touched.isEmpty() || metroService == null) {
+                    return;
+                }
+                MetroConfig activeConfig = config;
+                String actorName = activeConfig != null
+                        ? activeConfig.integration().coreProtectActorName()
+                        : IntegrationConfig.DEFAULT_COREPROTECT_ACTOR;
+                OperationReport report = metroService.reconcileDestroyedPositions(actorName, touched, false);
+                int removed = report.totalMissing() + report.totalCleared();
+                int refreshed = report.totalUpdated();
+                if (messages != null && (removed > 0 || refreshed > 0)) {
+                    messages.log(
+                            Level.INFO,
+                            "integration.worldedit.reconciled",
+                            Integer.valueOf(touched.size()),
+                            Integer.valueOf(removed),
+                            Integer.valueOf(refreshed));
+                }
+            }
+        };
     }
 
     private void registerListeners(Supplier<MetroConfig> configSupplier, SchedulerAdapter scheduler) {

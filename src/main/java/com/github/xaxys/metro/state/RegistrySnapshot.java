@@ -62,6 +62,7 @@ public final class RegistrySnapshot {
                 0,
                 0,
                 Collections.<String, LineSnapshot>emptyMap(),
+                Collections.<UUID, Set<Long>>emptyMap(),
                 Collections.<UUID, Set<Long>>emptyMap());
 
         final int linesCount;
@@ -70,6 +71,7 @@ public final class RegistrySnapshot {
         final int routersCount;
         final Map<String, LineSnapshot> linesByKey;
         final Map<UUID, Set<Long>> packedPositionsByWorld;
+        final Map<UUID, Set<Long>> packedSignPositionsByWorld;
 
         Counters(
                 int linesCount,
@@ -77,13 +79,15 @@ public final class RegistrySnapshot {
                 int platformsCount,
                 int routersCount,
                 Map<String, LineSnapshot> linesByKey,
-                Map<UUID, Set<Long>> packedPositionsByWorld) {
+                Map<UUID, Set<Long>> packedPositionsByWorld,
+                Map<UUID, Set<Long>> packedSignPositionsByWorld) {
             this.linesCount = linesCount;
             this.stationsCount = stationsCount;
             this.platformsCount = platformsCount;
             this.routersCount = routersCount;
             this.linesByKey = linesByKey;
             this.packedPositionsByWorld = packedPositionsByWorld;
+            this.packedSignPositionsByWorld = packedSignPositionsByWorld;
         }
     }
 
@@ -216,6 +220,25 @@ public final class RegistrySnapshot {
             return false;
         }
         Set<Long> positions = counters.packedPositionsByWorld.get(worldId);
+        return positions != null && positions.contains(Long.valueOf(packedPos));
+    }
+
+    /**
+     * Thread-safe O(1) lookup of whether {@code (worldId, x, y, z)} is a tracked Metro sign
+     * position (platform sign or router sign, excluding rail blocks).
+     */
+    public boolean isTrackedSignPosition(UUID worldId, int x, int y, int z) {
+        return isTrackedPackedSignPosition(worldId, BlockPos.pack(x, y, z));
+    }
+
+    /**
+     * Thread-safe O(1) sign-position lookup using {@link BlockPos#pack(int, int, int)}.
+     */
+    public boolean isTrackedPackedSignPosition(UUID worldId, long packedPos) {
+        if (worldId == null) {
+            return false;
+        }
+        Set<Long> positions = counters.packedSignPositionsByWorld.get(worldId);
         return positions != null && positions.contains(Long.valueOf(packedPos));
     }
 }

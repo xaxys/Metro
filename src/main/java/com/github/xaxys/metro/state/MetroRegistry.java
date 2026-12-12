@@ -194,7 +194,8 @@ public final class MetroRegistry {
                 s.platformsById.size(),
                 s.routersById.size(),
                 Collections.unmodifiableMap(linesByKey),
-                s.packedPositionsByWorld));
+                s.packedPositionsByWorld,
+                s.packedSignPositionsByWorld));
     }
 
     // -------------------------------------------------------------------------
@@ -1389,6 +1390,7 @@ public final class MetroRegistry {
                 Collections.<UUID, List<MetroRouter>>emptyMap(),
                 Collections.<BlockPos, MetroRouter>emptyMap(),
                 Collections.<UUID, Map<Long, Set<BlockPos>>>emptyMap(),
+                Collections.<UUID, Set<Long>>emptyMap(),
                 Collections.<UUID, Set<Long>>emptyMap());
 
         final Map<UUID, MetroLine> linesById;
@@ -1406,6 +1408,7 @@ public final class MetroRegistry {
         final Map<BlockPos, MetroRouter> routerBySignPos;
         final Map<UUID, Map<Long, Set<BlockPos>>> metroPositionsByChunk;
         final Map<UUID, Set<Long>> packedPositionsByWorld;
+        final Map<UUID, Set<Long>> packedSignPositionsByWorld;
 
         State(
                 Map<UUID, MetroLine> linesById,
@@ -1422,7 +1425,8 @@ public final class MetroRegistry {
                 Map<UUID, List<MetroRouter>> routersByLine,
                 Map<BlockPos, MetroRouter> routerBySignPos,
                 Map<UUID, Map<Long, Set<BlockPos>>> metroPositionsByChunk,
-                Map<UUID, Set<Long>> packedPositionsByWorld) {
+                Map<UUID, Set<Long>> packedPositionsByWorld,
+                Map<UUID, Set<Long>> packedSignPositionsByWorld) {
             this.linesById = linesById;
             this.lineByName = lineByName;
             this.orderedLines = orderedLines;
@@ -1438,6 +1442,7 @@ public final class MetroRegistry {
             this.routerBySignPos = routerBySignPos;
             this.metroPositionsByChunk = metroPositionsByChunk;
             this.packedPositionsByWorld = packedPositionsByWorld;
+            this.packedSignPositionsByWorld = packedSignPositionsByWorld;
         }
     }
 
@@ -1711,20 +1716,25 @@ public final class MetroRegistry {
 
             Map<UUID, Map<Long, Set<BlockPos>>> finalChunkIndex;
             Map<UUID, Set<Long>> finalPackedIndex;
+            Map<UUID, Set<Long>> finalPackedSignIndex;
             if (!spatialDirty && base != null) {
                 finalChunkIndex = base.metroPositionsByChunk;
                 finalPackedIndex = base.packedPositionsByWorld;
+                finalPackedSignIndex = base.packedSignPositionsByWorld;
             } else {
                 Map<UUID, Map<Long, Set<BlockPos>>> mutableChunks = new HashMap<UUID, Map<Long, Set<BlockPos>>>();
                 Map<UUID, Set<Long>> mutablePacked = new HashMap<UUID, Set<Long>>();
+                Map<UUID, Set<Long>> mutablePackedSigns = new HashMap<UUID, Set<Long>>();
                 for (BlockPos pos : platformBySignPos.keySet()) {
                     addSpatial(mutableChunks, mutablePacked, pos);
+                    addPacked(mutablePackedSigns, pos);
                 }
                 for (BlockPos pos : platformByRailPos.keySet()) {
                     addSpatial(mutableChunks, mutablePacked, pos);
                 }
                 for (BlockPos pos : routerBySignPos.keySet()) {
                     addSpatial(mutableChunks, mutablePacked, pos);
+                    addPacked(mutablePackedSigns, pos);
                 }
                 Map<UUID, Map<Long, Set<BlockPos>>> frozenChunks = new HashMap<UUID, Map<Long, Set<BlockPos>>>();
                 for (Map.Entry<UUID, Map<Long, Set<BlockPos>>> worldEntry : mutableChunks.entrySet()) {
@@ -1734,12 +1744,9 @@ public final class MetroRegistry {
                     }
                     frozenChunks.put(worldEntry.getKey(), Collections.unmodifiableMap(perChunk));
                 }
-                Map<UUID, Set<Long>> frozenPacked = new HashMap<UUID, Set<Long>>();
-                for (Map.Entry<UUID, Set<Long>> entry : mutablePacked.entrySet()) {
-                    frozenPacked.put(entry.getKey(), Collections.unmodifiableSet(entry.getValue()));
-                }
                 finalChunkIndex = Collections.unmodifiableMap(frozenChunks);
-                finalPackedIndex = Collections.unmodifiableMap(frozenPacked);
+                finalPackedIndex = freezePacked(mutablePacked);
+                finalPackedSignIndex = freezePacked(mutablePackedSigns);
             }
 
             return new State(
@@ -1757,7 +1764,26 @@ public final class MetroRegistry {
                     Collections.unmodifiableMap(finalRoutersByLine),
                     Collections.unmodifiableMap(routerBySignPos),
                     finalChunkIndex,
-                    finalPackedIndex);
+                    finalPackedIndex,
+                    finalPackedSignIndex);
+        }
+
+        private static Map<UUID, Set<Long>> freezePacked(Map<UUID, Set<Long>> mutable) {
+            Map<UUID, Set<Long>> frozen = new HashMap<UUID, Set<Long>>(mutable.size());
+            for (Map.Entry<UUID, Set<Long>> entry : mutable.entrySet()) {
+                frozen.put(entry.getKey(), Collections.unmodifiableSet(entry.getValue()));
+            }
+            return Collections.unmodifiableMap(frozen);
+        }
+
+        private static void addPacked(Map<UUID, Set<Long>> packedIndex, BlockPos pos) {
+            UUID worldId = pos.worldId();
+            Set<Long> packedSet = packedIndex.get(worldId);
+            if (packedSet == null) {
+                packedSet = new HashSet<Long>();
+                packedIndex.put(worldId, packedSet);
+            }
+            packedSet.add(Long.valueOf(pos.packed()));
         }
 
         private static void addSpatial(
@@ -1777,13 +1803,7 @@ public final class MetroRegistry {
                 byChunk.put(ck, set);
             }
             set.add(pos);
-
-            Set<Long> packedSet = packedIndex.get(worldId);
-            if (packedSet == null) {
-                packedSet = new HashSet<Long>();
-                packedIndex.put(worldId, packedSet);
-            }
-            packedSet.add(Long.valueOf(pos.packed()));
+            addPacked(packedIndex, pos);
         }
     }
 }
