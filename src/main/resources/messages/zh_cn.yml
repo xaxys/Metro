@@ -270,6 +270,7 @@ fare:
 
 psd:
   disabled: '&c配置文件中未启用屏蔽门与信号功能。'
+  invalid-binding: '&c无效的站台绑定 &f%1$s&c，应为 &e+&c、&e-&c、&eP<数字>&c 或留空。'
   gate:
     created: '&a已创建闸机牌并绑定至 &b%1$s &f%2$s &7[%3$s]&a。'
     no-platform: '&c在 %3$d 格范围内未找到 &b%1$s &f%2$s&c 的站台。'
@@ -281,6 +282,8 @@ psd:
     no-platform: '&c在 %3$d 格范围内未找到 &b%1$s &f%2$s&c 的站台。'
     removed: '&e已移除 &b%1$s &f%2$s&e 的信号牌。'
   doors-restored: '已从上次会话恢复 %1$d 块未关闭的屏蔽门方块。'
+  door-restore-failed: '无法解析位于 %1$s (%2$d, %3$d, %4$d) 的屏蔽门方块数据：%5$s'
+  orphans-cleaned: '已自动清理 %1$d 块失效闸机牌与 %2$d 块失效信号牌。'
 
 log:
   config:

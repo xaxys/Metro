@@ -17,7 +17,8 @@ Metro v2.0 坚持低学习成本与原版铁轨体验：在铁轨上方放置一
 7. [旧版数据迁移指南（v1.1.x - v1.4.4）](#7-旧版数据迁移指南v11x---v144)
 8. [配置与多语言（i18n）](#8-配置与多语言i18n)
 9. [第三方插件联动](#9-第三方插件联动)
-10. [从源码构建](#10-从源码构建)
+10. [可选计费、玻璃屏蔽门（`[Metro:gate]`）与红石信号（`[Metro:signal]`）](#10-可选计费玻璃屏蔽门metrogate与红石信号metrosignal)
+11. [从源码构建](#11-从源码构建)
 
 ---
 
@@ -30,6 +31,7 @@ Metro v2.0 坚持低学习成本与原版铁轨体验：在铁轨上方放置一
 - **可靠的矿车物理与防破坏保护**：3D 扫掠体素检测（高速不漏站、不漏路由）、只读加速前瞻、空闲矿车超时清理、卡滞与区域边界看门狗，以及针对地铁告示牌、支撑方块和铁轨的防破坏 / 防爆炸 / 防活塞 / 防流体保护。
 - **按玩家客户端语言动态本地化**：内置 `en_us` 与 `zh_cn`，自动识别每位玩家的 Minecraft 客户端语言，支持管理员自由扩展自定义语言文件。
 - **丰富的可选第三方联动**：线程安全的 PlaceholderAPI（共 17 个变量）、Residence、WorldGuard 7、GriefPrevention、Towny、Lands、PlotSquared、CoreProtect 与 WorldEdit / FastAsyncWorldEdit。
+- **可选 Phase 2 轻玩法扩展（默认关闭）**：按次或按站距的乘车计费（优先 Vault 经济，自动回退原版实物物品，发车失败自动全额退费）、站台侧 `[Metro:gate]` 大面积滑动玻璃屏蔽门（含防破坏与崩溃自愈），以及纯原版红石拉杆信号 `[Metro:signal]`。
 
 ---
 
@@ -275,7 +277,7 @@ SE
 | `metro.use` | `true` | 选择目的地、发车、乘车及使用闸机。 |
 | `metro.info` | `true` | 使用 `/metro list`、`/metro info`，以及查看线路模式与速度。 |
 | `metro.info.verbose` | `op` | 在 `/metro info <线路> verbose` 中查看坐标与路由器详情。 |
-| `metro.create` | `op` | 创建 `[Metro]` 站台牌与 `[Metro:router]` 路由器牌。 |
+| `metro.create` | `op` | 创建 `[Metro]`、`[Metro:router]`、`[Metro:gate]` 与 `[Metro:signal]` 告示牌。 |
 | `metro.destroy` | `op` | 物理破坏地铁告示牌（以及绕过 `integration.worldedit.protect: true` 限制）。 |
 | `metro.remove` | `op` | 使用 `/metro remove` 移除任意线路、站点、站台或路由器。 |
 | `metro.speed` | `op` | 修改任意线路的速度。 |
@@ -422,7 +424,21 @@ v1.4.4 的 `[Metro:router]` 仅存在于世界告示牌中，**并未保存在 `
 | `migration.enabled` | `true` | 当存储为空时是否自动迁移旧版 V0/V1 `db.bin`。 |
 | `migration.adopt-legacy-routers` | `false` | 矿车经过时是否惰性接管旧版世界中的路由器告示牌。 |
 | `integration.*` | （见第 9 节） | 各第三方插件联动的启用开关与细分选项。 |
-| `fare.*`, `psd.*` | `enabled: false` | 为后续可选乘车计费与屏蔽门/信号模块预留的配置段（默认关闭）。 |
+| `fare.enabled` | `false` | 是否启用可选乘车计费功能（见第 10.1 节）。 |
+| `fare.mode` | `fixed` | 计费模式：`fixed`（按次一口价）或 `per-station`（按经过站数计费）。 |
+| `fare.default-price` | `0.0` | 全局默认票价（`0.0` 表示免费）。 |
+| `fare.line-prices` | `{}` | 按线路覆盖票价（例如 `Line1: 5.0`、`Shuttle: 0.0`）。 |
+| `fare.use-vault` | `true` | 优先通过 Vault 经济扣费；不可用或关闭时自动回退为实物物品支付。 |
+| `fare.item.material` | `EMERALD` | 实物回退模式下扣除的原版 Bukkit 物品材质名。 |
+| `fare.item.amount` | `1` | 每单位票价对应的物品数量（`1..2304`）。 |
+| `psd.enabled` | `false` | 是否启用 `[Metro:gate]` 屏蔽门与 `[Metro:signal]` 信号牌（见第 10.2-10.3 节）。 |
+| `psd.gate-search-radius` | `8` | `[Metro:gate]` 自动或指定绑定站台的最大距离（格，`1..32`）。 |
+| `psd.signal-search-radius` | `8` | `[Metro:signal]` 绑定站台的最大距离（格，`1..32`）。 |
+| `psd.max-door-blocks` | `24` | 单扇滑动玻璃屏蔽门允许扫描的最大连通方块数（`1..128`）。 |
+| `psd.open-step-ticks` | `2` | 屏蔽门开关动画每列波次之间的 tick 间隔（`1..20`）。 |
+| `psd.close-delay-ticks` | `50` | 矿车离站或清理后等待关门与熄灭信号的 tick 数（`0..1200`）。 |
+| `psd.open-timeout-seconds` | `15` | 屏蔽门保持打开的最长安全秒数，超时自动关闭（`1..300`）。 |
+| `psd.door-materials` | `GLASS`、`GLASS_PANE`、`*_STAINED_GLASS`、`*_STAINED_GLASS_PANE`、`TINTED_GLASS`、`IRON_BARS` | 屏蔽门连通扫描允许的材质通配符白名单。 |
 
 ---
 
@@ -493,7 +509,78 @@ Metro 会在 `CREATE`（创建地铁告示牌）、`DESTROY`（破坏地铁告�
 
 ---
 
-## 10. 从源码构建
+## 10. 可选计费、玻璃屏蔽门（`[Metro:gate]`）与红石信号（`[Metro:signal]`）
+
+本节所有功能均**默认关闭**（`fare.enabled: false`、`psd.enabled: false`），关闭时几乎零开销，且**绝不改变**原有轨道上方 `[Metro]` 站台牌的核心逻辑。
+
+### 10.1 乘车计费（`fare.*`）
+
+在 `config.yml` 中设置 `fare.enabled: true` 后，玩家通过 `[Metro]` 站台牌或 `[Metro:gate]` 闸机牌发车时会按配置自动扣费：
+
+- **计费模式**：
+  - `fare.mode: fixed`：按次收取线路一口价。
+  - `fare.mode: per-station`：按 `单价 * 经过站数` 计费；在 `LOOP` 环线模式下，站数严格按对应站台方向（`+` / `BOTH` 顺向，`-` 逆向）的实际绕行站距计算。
+- **全局与分线票价**：通过 `fare.default-price` 设置全局票价，并在 `fare.line-prices` 下按线路名单独覆盖（将某条线路设为 `0.0` 即免费）。
+- **扣费优先级（Vault 优先 -> 实物自动回退）**：
+  1. 当 `fare.use-vault: true` 且服务端启用了 **Vault** 与经济插件时，校验余额并通过 Vault 扣除货币。
+  2. 若未安装 Vault、关闭 Vault 或经济提供者异常，自动回退为扣除玩家背包中的纯原版 `fare.item.material` 物品（默认 `EMERALD`），数量为 `ceil(总票价 * fare.item.amount)`，支持跨格多组扣除；带自定义命名、附魔或 Meta 的物品绝不会被误扣。
+- **自动退费与免票权限**：
+  - 若因区域保护拦截乘车（如 `cart.auto-board: true` 上车受阻）或刷车异常导致发车失败，插件自动原额退回 Vault 余额或原版物品（背包已满时自动掉落在玩家脚下）。
+  - 拥有 `metro.fare.free` 权限的玩家可免票通行。
+
+### 10.2 站台大面积滑动玻璃屏蔽门（`[Metro:gate]`）
+
+在 `config.yml` 中设置 `psd.enabled: true`，即可在不改动原有轨上 `[Metro]` 牌的前提下，为车站加装现代化滑动玻璃屏蔽门：
+
+```text
+  [站台乘客区]                  [大面积玻璃屏蔽门墙]             [轨道区]
+                            +------------------------------+
+   乘客 -> [Metro:gate]     | 玻璃 | 玻璃 | 玻璃 | 玻璃 |        [Metro] 牌
+           (贴在门框柱上)    | 玻璃 | 玻璃 | 玻璃 | 玻璃 |        === 铁轨 ===
+                            | 玻璃 | 玻璃 | 玻璃 | 玻璃 |        (矿车生成处)
+                            +------------------------------+
+```
+
+1. 轨道正上方照常放置标准 `[Metro]` 站台告示牌。
+2. 在站台与轨道之间建造一面 1 格厚的平面玻璃或铁栏杆门墙，外围用非玻璃实体方块围出门框。
+3. 在站台侧门框上（距离对应 `[Metro]` 牌不超过 `psd.gate-search-radius`，默认 `8` 格）放置墙上告示牌（MC 1.20+ 也支持悬挂告示牌）：
+
+```text
+[Metro:gate]
+<线路名>
+<站点名 或 #序号>
+[+ | - | P<n>]
+```
+
+- **第 4 行可选**：留空时自动就近绑定该站 `psd.gate-search-radius` 格内最近的站台；也可填写 `+`、`-` 或 `P<n>` 精确绑定指定站台。
+- **平面连通扫描**：从闸机牌旁按 `psd.door-materials` 白名单在单个 1 格厚垂直平面内进行连通扫描（受实体门框截断，上限 `psd.max-door-blocks`，默认 `24` 格），并始终排除闸机牌自身及其支撑方块，绝不会导致告示牌脱落。
+- **操作与滑动动画**：
+  - **手持物品且非潜行右键**：切换所绑定站台的目的地，并同步刷新 `[Metro]` 牌与 `[Metro:gate]` 牌（开启计费时自动在闸机牌显示对应票价）。
+  - **空手右键或潜行右键**：校验票价并在玻璃后方的 `[Metro]` 铁轨处生成矿车，同时**将玻璃门从中央列向两侧平滑滑开**（播放 `block.iron_door.open` 轻柔音效，不掉落方块、不触发连锁更新、不污染 CoreProtect）。
+  - **自动开关门**：列车停靠到站时自动开门；发车或矿车清理后等待 `psd.close-delay-ticks`（默认 `50` tick / 2.5 秒）从两侧向中央合拢，并配有 `psd.open-timeout-seconds` 超时自动关门兜底。直通过站车绝不误开门。
+- **崩溃自愈与防作弊**：
+  - 每次开门移除玻璃方块**之前**，都会先将精确的 `BlockData` 写入存储（`OpenDoorRecord`）。即使开门瞬间服务器突发 `SIGKILL` 崩溃，下次开服也会自动 100% 复原所有玻璃门方块（即便后续关闭了 `psd.enabled` 仍会执行复原）。
+  - 门开启及开关动画期间自动拦截门洞内的方块放置、挖掘刷物、活塞推动、爆炸与流体侵入；破坏 `[Metro:gate]` 牌或其支撑方块需 `metro.destroy` 权限与区域保护 `DESTROY` 许可。
+
+### 10.3 纯原版红石信号（`[Metro:signal]`）
+
+适合习惯用原版粘性活塞自建屏蔽门、进站提示灯或音符盒播报的建筑师。在 `[Metro]` 站台牌 `psd.signal-search-radius`（默认 `8` 格）内放置 `[Metro:signal]` 告示牌，并在告示牌紧邻位置或支撑方块上放置原版**拉杆（Lever）**：
+
+```text
+[Metro:signal]
+<线路名>
+<站点名 或 #序号>
+[+ | - | P<n>]
+```
+
+- 当所绑定站台存在**等候上车**或**到站停靠**的地铁矿车时，插件通过原生 `Powerable` 接口将相邻原版拉杆拨至 `ON` 并触发原版红石更新。
+- 矿车发车或清理后经过 `psd.close-delay-ticks` 延迟，自动将拉杆拨回 `OFF`。
+- **直通过站矿车绝不误触发** `[Metro:signal]`。
+- 开服或区块加载时会自动将崩溃残留的拉杆重置为 `OFF`；移除绑定的线路、站点或站台时会自动级联清理并清空失效的 `[Metro:gate]` 与 `[Metro:signal]` 告示牌。
+
+---
+
+## 11. 从源码构建
 
 Metro 使用 Gradle（内置 Gradle Wrapper 8.5）构建，输出目标为 **Java 8 字节码**（`options.release = 8`）。请使用 JDK 8 或更新版本构建（推荐使用 JDK 17/18+ 以运行完整测试套件并读取 WorldGuard 7 仅编译期依赖元数据）。
 

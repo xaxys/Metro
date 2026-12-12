@@ -49,6 +49,12 @@ import com.github.xaxys.metro.migration.LegacyDbMigrator;
 import com.github.xaxys.metro.migration.MigrationReport;
 import com.github.xaxys.metro.model.BlockPos;
 import com.github.xaxys.metro.model.MetroException;
+import com.github.xaxys.metro.model.MetroLine;
+import com.github.xaxys.metro.model.MetroPlatform;
+import com.github.xaxys.metro.model.MetroStation;
+import com.github.xaxys.metro.psd.BlockDataParser;
+import com.github.xaxys.metro.psd.FareSummaryProvider;
+import com.github.xaxys.metro.psd.PsdManager;
 import com.github.xaxys.metro.runtime.BoardingGatekeeper;
 import com.github.xaxys.metro.runtime.CartService;
 import com.github.xaxys.metro.runtime.SchedulerAdapter;
@@ -93,6 +99,7 @@ public final class MetroPlugin extends JavaPlugin {
     private PermissionService permissionService;
     private IntegrationManager integrations;
     private FareService fareService;
+    private PsdManager psdManager;
 
     @Override
     public void onLoad() {
@@ -231,6 +238,41 @@ public final class MetroPlugin extends JavaPlugin {
             }
         });
 
+        this.psdManager = new PsdManager(
+                this.registry,
+                this.metroService,
+                this.cartService,
+                this.persistence,
+                this.compatLayer,
+                worldLookup,
+                BlockDataParser.fromServer(getServer()),
+                scheduler,
+                configSupplier,
+                this.messages);
+        this.psdManager.setFareSummaryProvider(new FareSummaryProvider() {
+            @Override
+            public String formatForSign(
+                    MetroLine line,
+                    MetroStation origin,
+                    MetroPlatform platform,
+                    MetroStation destination) {
+                return fareService != null
+                        ? fareService.formatFareSummary(null, line, origin, platform, destination)
+                        : "";
+            }
+        });
+        this.psdManager.loadFromSnapshot(snapshot);
+        this.cartService.addPlatformActivityListener(this.psdManager);
+        this.metroService.setTripCancelHook(PsdManager.composeCancelHooks(this.cartService, this.psdManager));
+        addReloadListener(new Consumer<MetroConfig>() {
+            @Override
+            public void accept(MetroConfig nextConfig) {
+                if (psdManager != null) {
+                    psdManager.refreshAllSigns(false);
+                }
+            }
+        });
+
         registerListeners(configSupplier, scheduler);
         registerCommands(worldLookup, configSupplier);
 
@@ -260,6 +302,10 @@ public final class MetroPlugin extends JavaPlugin {
             this.cartService.setBoardingGatekeeper(BoardingGatekeeper.NO_OP);
             this.cartService.shutdown();
             this.cartService = null;
+        }
+        if (this.psdManager != null) {
+            this.psdManager.shutdown();
+            this.psdManager = null;
         }
         this.fareService = null;
         HandlerList.unregisterAll(this);
@@ -419,6 +465,10 @@ public final class MetroPlugin extends JavaPlugin {
         return fareService;
     }
 
+    public PsdManager psdManager() {
+        return psdManager;
+    }
+
     private Consumer<Set<BlockPos>> createWorldEditReconcileCallback() {
         return new Consumer<Set<BlockPos>>() {
             @Override
@@ -431,6 +481,10 @@ public final class MetroPlugin extends JavaPlugin {
                         ? activeConfig.integration().coreProtectActorName()
                         : IntegrationConfig.DEFAULT_COREPROTECT_ACTOR;
                 OperationReport report = metroService.reconcileDestroyedPositions(actorName, touched, false);
+                if (psdManager != null) {
+                    psdManager.reconcileOrphans(false);
+                    psdManager.refreshAllSigns(false);
+                }
                 int removed = report.totalMissing() + report.totalCleared();
                 int refreshed = report.totalUpdated();
                 if (messages != null && (removed > 0 || refreshed > 0)) {
@@ -480,10 +534,15 @@ public final class MetroPlugin extends JavaPlugin {
                         this.localeResolver,
                         configSupplier),
                 this);
+        if (this.psdManager != null) {
+            pm.registerEvents(this.psdManager.listener(), this);
+        }
         this.compatLayer.signAccess().registerSignOpenProtector(this, new SignAccess.PositionPredicate() {
             @Override
             public boolean test(UUID worldId, int x, int y, int z) {
-                return registry.isMetroSignPosition(new BlockPos(worldId, x, y, z));
+                BlockPos pos = new BlockPos(worldId, x, y, z);
+                return registry.isMetroSignPosition(pos)
+                        || (psdManager != null && psdManager.isPsdSignPosition(pos));
             }
         });
     }
@@ -537,6 +596,19 @@ public final class MetroPlugin extends JavaPlugin {
                     @Override
                     public void accept(Boolean enabled) {
                         setDebugEnabled(Boolean.TRUE.equals(enabled));
+                    }
+                },
+                new Consumer<UUID>() {
+                    @Override
+                    public void accept(UUID lineId) {
+                        if (psdManager == null) {
+                            return;
+                        }
+                        if (lineId != null) {
+                            psdManager.gateService().refreshGatesForLine(lineId, true);
+                        } else {
+                            psdManager.refreshAllSigns(true);
+                        }
                     }
                 });
         MetroCommand executor = new MetroCommand(context);

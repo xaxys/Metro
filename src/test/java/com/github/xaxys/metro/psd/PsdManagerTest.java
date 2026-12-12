@@ -1,0 +1,978 @@
+package com.github.xaxys.metro.psd;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import java.io.File;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.EnumSet;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
+
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.World;
+import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
+import org.bukkit.block.BlockState;
+import org.bukkit.block.Sign;
+import org.bukkit.block.data.BlockData;
+import org.bukkit.block.data.Directional;
+import org.bukkit.block.data.Powerable;
+import org.bukkit.block.data.Rail;
+import org.bukkit.entity.Minecart;
+import org.bukkit.entity.Player;
+import org.bukkit.event.block.Action;
+import org.bukkit.event.block.BlockBreakEvent;
+import org.bukkit.event.block.BlockPlaceEvent;
+import org.bukkit.event.block.SignChangeEvent;
+import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.vehicle.VehicleEnterEvent;
+import org.bukkit.event.vehicle.VehicleMoveEvent;
+import org.bukkit.inventory.EquipmentSlot;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.util.Vector;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import com.github.xaxys.metro.compat.BlockCompat;
+import com.github.xaxys.metro.compat.ChatCompat;
+import com.github.xaxys.metro.compat.LegacySignAccess;
+import com.github.xaxys.metro.compat.SignAccess;
+import com.github.xaxys.metro.compat.SoundCompat;
+import com.github.xaxys.metro.compat.reflect.SelectionContext;
+import com.github.xaxys.metro.compat.reflect.SemanticVersion;
+import com.github.xaxys.metro.config.MetroConfig;
+import com.github.xaxys.metro.config.PsdConfig;
+import com.github.xaxys.metro.i18n.CatalogLoader;
+import com.github.xaxys.metro.i18n.LocaleCatalog;
+import com.github.xaxys.metro.i18n.LocaleResolver;
+import com.github.xaxys.metro.i18n.LocalizedMessage;
+import com.github.xaxys.metro.i18n.MessageService;
+import com.github.xaxys.metro.listener.SignListener;
+import com.github.xaxys.metro.listener.SignProtectListener;
+import com.github.xaxys.metro.model.BlockPos;
+import com.github.xaxys.metro.model.Direction;
+import com.github.xaxys.metro.model.MetroPlatform;
+import com.github.xaxys.metro.model.PlatformBound;
+import com.github.xaxys.metro.runtime.CartService;
+import com.github.xaxys.metro.runtime.SchedulerAdapter;
+import com.github.xaxys.metro.service.AuditGateway;
+import com.github.xaxys.metro.service.MetroService;
+import com.github.xaxys.metro.service.ProtectionGateway;
+import com.github.xaxys.metro.service.SignRenderer;
+import com.github.xaxys.metro.service.WorldLookup;
+import com.github.xaxys.metro.state.MetroRegistry;
+import com.github.xaxys.metro.storage.MetroStorage;
+import com.github.xaxys.metro.storage.OpenDoorRecord;
+import com.github.xaxys.metro.storage.PersistenceExecutor;
+import com.github.xaxys.metro.storage.StorageLogger;
+import com.github.xaxys.metro.storage.StorageOp;
+import com.github.xaxys.metro.storage.StorageSnapshot;
+
+class PsdManagerTest {
+
+    private static final UUID WORLD_ID = UUID.fromString("55555555-5555-5555-5555-555555555555");
+
+    private World world;
+    private Map<BlockPos, BlockCell> worldBlocks;
+    private MetroRegistry registry;
+    private AtomicReference<MetroConfig> configRef;
+    private BlockCompat blockCompat;
+    private SignAccess signAccess;
+    private MessageService messages;
+    private List<String> logs;
+    private FakeScheduler scheduler;
+    private InMemoryStorage storage;
+    private PersistenceExecutor persistence;
+    private WorldLookup worldLookup;
+    private SignRenderer signRenderer;
+    private MetroService metroService;
+    private CartService cartService;
+    private PsdManager psdManager;
+    private BlockDataParser blockDataParser;
+    private List<String> playedSounds;
+
+    private MetroPlatform alphaPlatform;
+    private MetroPlatform betaPlatform;
+    private MetroPlatform gammaPlatform;
+
+    @BeforeEach
+    void setUp() {
+        world = mock(World.class);
+        worldBlocks = new HashMap<BlockPos, BlockCell>();
+        playedSounds = new ArrayList<String>();
+        when(world.getUID()).thenReturn(WORLD_ID);
+        when(world.getName()).thenReturn("world");
+        when(world.isChunkLoaded(anyInt(), anyInt())).thenReturn(true);
+        when(world.getBlockAt(anyInt(), anyInt(), anyInt())).thenAnswer(inv -> {
+            BlockPos pos = new BlockPos(WORLD_ID, inv.getArgument(0), inv.getArgument(1), inv.getArgument(2));
+            BlockCell cell = worldBlocks.get(pos);
+            if (cell == null) {
+                cell = new BlockCell(pos, Material.AIR, mockBlockData("minecraft:air", Material.AIR));
+                worldBlocks.put(pos, cell);
+            }
+            return cell.block;
+        });
+        doAnswer(inv -> {
+            playedSounds.add(inv.getArgument(1));
+            return null;
+        }).when(world).playSound(any(Location.class), anyString(), any(Float.class), any(Float.class));
+
+        worldLookup = id -> WORLD_ID.equals(id) ? world : null;
+        blockDataParser = dataStr -> {
+            Material mat = dataStr.contains("glass_pane")
+                    ? Material.LIGHT_BLUE_STAINED_GLASS_PANE
+                    : (dataStr.contains("glass") ? Material.GLASS : Material.STONE);
+            return mockBlockData(dataStr, mat);
+        };
+
+        registry = new MetroRegistry();
+        configRef = new AtomicReference<MetroConfig>(configWithPsd(true, 8, 24, 2, 10, 15));
+        blockCompat = BlockCompat.createDefault();
+        signAccess = new LegacySignAccess();
+        logs = new ArrayList<String>();
+        messages = createMessages(logs);
+        scheduler = new FakeScheduler();
+        storage = new InMemoryStorage();
+        persistence = new PersistenceExecutor(storage, StorageLogger.NOOP);
+
+        signRenderer = new SignRenderer(
+                registry, worldLookup, signAccess, blockCompat, messages, configRef::get, AuditGateway.NOOP);
+        metroService = new MetroService(
+                registry, persistence, signRenderer, messages, signAccess, blockCompat, worldLookup, configRef::get);
+
+        SelectionContext ctx = SelectionContext.of(
+                SemanticVersion.of(1, 20, 4), Collections.<String, String>emptyMap());
+        cartService = new CartService(
+                registry, configRef::get, blockCompat, new SoundCompat(), new ChatCompat(ctx),
+                messages, scheduler, worldLookup, new AtomicLong(100_000L)::get);
+
+        psdManager = new PsdManager(
+                registry,
+                metroService,
+                cartService,
+                persistence,
+                signRenderer,
+                signAccess,
+                blockCompat,
+                new SoundCompat(),
+                worldLookup,
+                blockDataParser,
+                scheduler,
+                configRef::get,
+                messages,
+                new AtomicLong(200_000L)::get,
+                UUID::randomUUID);
+        cartService.addPlatformActivityListener(psdManager);
+        metroService.setTripCancelHook(PsdManager.composeCancelHooks(cartService, psdManager));
+
+        // Create a 3-station line: Alpha (x=0), Beta (x=10), Gamma (x=20)
+        putRail(0, 64, 0);
+        putWallSign(0, 65, 0, BlockFace.NORTH);
+        metroService.createOrAttachPlatform(
+                null, new BlockPos(WORLD_ID, 0, 65, 0), Direction.NORTH,
+                "Line1", Integer.valueOf(0), Direction.EAST, PlatformBound.FORWARD, "Alpha");
+
+        putRail(10, 64, 0);
+        putWallSign(10, 65, 0, BlockFace.NORTH);
+        metroService.createOrAttachPlatform(
+                null, new BlockPos(WORLD_ID, 10, 65, 0), Direction.NORTH,
+                "Line1", Integer.valueOf(1), Direction.EAST, PlatformBound.FORWARD, "Beta");
+
+        putRail(20, 64, 0);
+        putWallSign(20, 65, 0, BlockFace.NORTH);
+        metroService.createOrAttachPlatform(
+                null, new BlockPos(WORLD_ID, 20, 65, 0), Direction.NORTH,
+                "Line1", Integer.valueOf(2), Direction.EAST, PlatformBound.BACKWARD, "Gamma");
+
+        alphaPlatform = registry.platformAtSign(new BlockPos(WORLD_ID, 0, 65, 0));
+        betaPlatform = registry.platformAtSign(new BlockPos(WORLD_ID, 10, 65, 0));
+        gammaPlatform = registry.platformAtSign(new BlockPos(WORLD_ID, 20, 65, 0));
+    }
+
+    @AfterEach
+    void tearDown() throws Exception {
+        psdManager.shutdown();
+        cartService.shutdown();
+        persistence.shutdownAndClose(2000L);
+    }
+
+    @Test
+    void disabledConfigRejectsGateAndSignalCreationCleanly() {
+        configRef.set(configWithPsd(false, 8, 24, 2, 10, 15));
+        Block gateBlock = putWallSign(0, 65, 3, BlockFace.SOUTH);
+        Player admin = mockPlayer("Admin", true, true, true);
+        SignChangeEvent event = new SignChangeEvent(
+                gateBlock, admin, new String[] {"[Metro:gate]", "Line1", "Alpha", ""});
+
+        psdManager.listener().onSignChange(event);
+        assertTrue(event.isCancelled());
+        assertEquals(0, psdManager.gateService().gateCount());
+    }
+
+    @Test
+    void gateCreationDestinationSyncFareDisplayAndSpawnSlideDoorOpenAndClose() throws Exception {
+        // Build 4-wide x 2-tall glass door at x=1..4, y=64..65, z=2 with pillar at (0, 65, 2) and gate sign at (0, 65, 3)
+        putBlock(0, 64, 2, Material.STONE, "minecraft:stone");
+        putBlock(0, 65, 2, Material.STONE, "minecraft:stone");
+        Block gateSign = putWallSign(0, 65, 3, BlockFace.SOUTH);
+        List<BlockPos> doorPositions = new ArrayList<BlockPos>();
+        for (int x = 1; x <= 4; x++) {
+            for (int y = 64; y <= 65; y++) {
+                putBlock(x, y, 2, Material.LIGHT_BLUE_STAINED_GLASS_PANE,
+                        "minecraft:light_blue_stained_glass_pane[east=true,west=true]");
+                doorPositions.add(new BlockPos(WORLD_ID, x, y, 2));
+            }
+        }
+        putBlock(5, 64, 2, Material.STONE, "minecraft:stone");
+        putBlock(5, 65, 2, Material.STONE, "minecraft:stone");
+
+        // Also wire a fare summary display for the gate sign
+        psdManager.setFareSummaryProvider((line, origin, plat, dest) -> "$5");
+
+        Player admin = mockPlayer("Admin", true, true, true);
+        SignChangeEvent createEvent = new SignChangeEvent(
+                gateSign, admin, new String[] {"[Metro:gate]", "Line1", "Alpha", ""});
+        psdManager.listener().onSignChange(createEvent);
+
+        assertFalse(createEvent.isCancelled());
+        assertEquals(1, psdManager.gateService().gateCount());
+        assertTrue(createEvent.getLine(2).contains("Beta"));
+        assertTrue(createEvent.getLine(2).contains("$5"));
+        // Copy rendered lines onto block's sign state as Bukkit does after SignChangeEvent
+        copyLinesToSign(gateSign, createEvent.getLines());
+
+        // Right-click with an item (not sneaking) -> cycles destination Beta -> Gamma on BOTH signs!
+        Player rider = mockPlayer("Rider", false, false, true);
+        ItemStack stick = mock(ItemStack.class);
+        when(stick.getType()).thenReturn(Material.STICK);
+        PlayerInteractEvent cycleEvent = new PlayerInteractEvent(
+                rider, Action.RIGHT_CLICK_BLOCK, stick, gateSign, BlockFace.SOUTH, EquipmentSlot.HAND);
+        psdManager.listener().onPlayerInteract(cycleEvent);
+
+        assertTrue(cycleEvent.isCancelled());
+        assertEquals(gammaPlatform.stationId(), registry.platform(alphaPlatform.id()).selectedDestStationId());
+        assertTrue(signLines(gateSign)[2].contains("Gamma"));
+        assertTrue(signLines(worldBlocks.get(alphaPlatform.signPos()).block)[2].contains("Gamma"));
+
+        // Right-click empty hand -> spawns cart at Alpha rail AND slides open glass door center-outward!
+        Minecart spawnedCart = mockMinecart(0, 64, 0);
+        when(world.spawn(any(Location.class), org.mockito.ArgumentMatchers.eq(Minecart.class)))
+                .thenReturn(spawnedCart);
+
+        PlayerInteractEvent spawnEvent = new PlayerInteractEvent(
+                rider, Action.RIGHT_CLICK_BLOCK, null, gateSign, BlockFace.SOUTH, EquipmentSlot.HAND);
+        psdManager.listener().onPlayerInteract(spawnEvent);
+        persistence.flush();
+
+        assertTrue(cartService.hasWaitingCart(alphaPlatform.id()));
+        assertTrue(playedSounds.contains(ScreenDoor.SOUND_DOOR_OPEN));
+        // Crash-safe OpenDoorRecords were persisted for ALL 8 door blocks!
+        assertEquals(8, storage.openDoors.size());
+        // Wave 0 (center columns x=2,3) opened immediately; outer columns x=1,4 still glass until tick 2!
+        assertEquals(Material.AIR, blockMaterial(2, 64, 2));
+        assertEquals(Material.AIR, blockMaterial(3, 65, 2));
+        assertEquals(Material.LIGHT_BLUE_STAINED_GLASS_PANE, blockMaterial(1, 64, 2));
+        assertEquals(Material.LIGHT_BLUE_STAINED_GLASS_PANE, blockMaterial(4, 65, 2));
+
+        // BlockPlaceEvent inside open doorway is blocked!
+        Block openBlock = worldBlocks.get(new BlockPos(WORLD_ID, 2, 64, 2)).block;
+        BlockPlaceEvent placeInside = new BlockPlaceEvent(
+                openBlock, openBlock.getState(), openBlock, stick, rider, true, EquipmentSlot.HAND);
+        psdManager.listener().onBlockPlace(placeInside);
+        assertTrue(placeInside.isCancelled());
+
+        // BlockBreakEvent on outer still-solid glass column mid-animation is ALSO cancelled (anti-dupe)!
+        Block outerMidAnim = worldBlocks.get(new BlockPos(WORLD_ID, 1, 64, 2)).block;
+        BlockBreakEvent breakMidAnim = new BlockBreakEvent(outerMidAnim, rider);
+        psdManager.listener().onBlockBreak(breakMidAnim);
+        assertTrue(breakMidAnim.isCancelled(), "Breaking open-door block mid-animation must be cancelled");
+
+        // BlockPlaceEvent outside open doorway is NOT blocked!
+        Block outside = world.getBlockAt(99, 64, 99);
+        BlockPlaceEvent placeOutside = new BlockPlaceEvent(
+                outside, outside.getState(), outside, stick, rider, true, EquipmentSlot.HAND);
+        psdManager.listener().onBlockPlace(placeOutside);
+        assertFalse(placeOutside.isCancelled());
+
+        // Advance 2 ticks -> Wave 1 opens outer columns x=1,4!
+        scheduler.advanceTicks(2L);
+        for (BlockPos p : doorPositions) {
+            assertEquals(Material.AIR, blockMaterial(p.x(), p.y(), p.z()));
+        }
+
+        // Trigger departure -> closes outer-to-center after closeDelayTicks (10 ticks)
+        psdManager.onCartDeparted(alphaPlatform.id());
+        scheduler.advanceTicks(9L);
+        assertEquals(Material.AIR, blockMaterial(1, 64, 2));
+
+        // Tick 10 -> Close Wave 0 restores outer columns x=1,4 first while center x=2,3 still open!
+        scheduler.advanceTicks(1L);
+        assertTrue(playedSounds.contains(ScreenDoor.SOUND_DOOR_CLOSE));
+        assertEquals(Material.LIGHT_BLUE_STAINED_GLASS_PANE, blockMaterial(1, 64, 2));
+        assertEquals(Material.LIGHT_BLUE_STAINED_GLASS_PANE, blockMaterial(4, 65, 2));
+        assertEquals(Material.AIR, blockMaterial(2, 64, 2));
+        assertEquals(Material.AIR, blockMaterial(3, 65, 2));
+
+        // Tick 12 -> Close Wave 1 restores center columns x=2,3 and removes all OpenDoorRecords!
+        scheduler.advanceTicks(2L);
+        persistence.flush();
+        for (BlockPos p : doorPositions) {
+            assertEquals(Material.LIGHT_BLUE_STAINED_GLASS_PANE, blockMaterial(p.x(), p.y(), p.z()));
+            assertFalse(psdManager.isOpenDoorPosition(p));
+        }
+        assertTrue(storage.openDoors.isEmpty());
+    }
+
+    @Test
+    void crashRecoveryRestoresPersistedOpenDoorsEvenWhenPsdDisabled() throws Exception {
+        // Put pillar + 2-wide glass door + gate
+        putBlock(0, 65, 2, Material.STONE, "minecraft:stone");
+        Block gateSign = putWallSign(0, 65, 3, BlockFace.SOUTH);
+        putBlock(1, 65, 2, Material.GLASS, "minecraft:glass");
+        putBlock(2, 65, 2, Material.GLASS, "minecraft:glass");
+
+        Player admin = mockPlayer("Admin", true, true, true);
+        psdManager.listener().onSignChange(new SignChangeEvent(
+                gateSign, admin, new String[] {"[Metro:gate]", "Line1", "Alpha", ""}));
+
+        // Open door, flush storage, then simulate SIGKILL (do NOT call shutdown!)
+        psdManager.onCartWaiting(alphaPlatform.id());
+        scheduler.advanceTicks(4L);
+        persistence.flush();
+
+        assertEquals(Material.AIR, blockMaterial(1, 65, 2));
+        assertEquals(Material.AIR, blockMaterial(2, 65, 2));
+        assertEquals(2, storage.openDoors.size());
+
+        // Simulate reboot with psd.enabled = false -> persisted doors MUST STILL be restored!
+        configRef.set(configWithPsd(false, 8, 24, 2, 10, 15));
+        PsdManager recovered = new PsdManager(
+                registry,
+                metroService,
+                cartService,
+                persistence,
+                signRenderer,
+                signAccess,
+                blockCompat,
+                new SoundCompat(),
+                worldLookup,
+                blockDataParser,
+                scheduler,
+                configRef::get,
+                messages,
+                new AtomicLong(300_000L)::get,
+                UUID::randomUUID);
+        recovered.loadFromSnapshot(storage.loadAll());
+        persistence.flush();
+
+        assertEquals(Material.GLASS, blockMaterial(1, 65, 2));
+        assertEquals(Material.GLASS, blockMaterial(2, 65, 2));
+        assertTrue(storage.openDoors.isEmpty());
+        assertEquals(1, recovered.gateService().gateCount());
+        assertTrue(logs.stream().anyMatch(m -> m.contains("Restored 2 open screen door")));
+        recovered.shutdown();
+    }
+
+    @Test
+    void crashAndChunkLoadRecoveryResetsStuckSignalLeversToOff() throws Exception {
+        putBlock(0, 65, -2, Material.STONE, "minecraft:stone");
+        Block sigSign = putWallSign(0, 65, -3, BlockFace.NORTH);
+        LeverStub lever = putLever(0, 66, -2, false);
+
+        Player admin = mockPlayer("Admin", true, true, true);
+        SignChangeEvent createSig = new SignChangeEvent(
+                sigSign, admin, new String[] {"[Metro:signal]", "Line1", "Alpha", ""});
+        psdManager.listener().onSignChange(createSig);
+        copyLinesToSign(sigSign, createSig.getLines());
+        persistence.flush();
+
+        // Simulate crash while lever was stuck ON
+        psdManager.onCartWaiting(alphaPlatform.id());
+        assertTrue(lever.powered.get());
+        assertTrue(logs.stream().anyMatch(m -> m.contains("[Admin]") && m.contains("Created signal sign")));
+
+        // Reboot recovery resets stuck lever in loaded chunks to OFF!
+        PsdManager recovered = new PsdManager(
+                registry,
+                metroService,
+                cartService,
+                persistence,
+                signRenderer,
+                signAccess,
+                blockCompat,
+                new SoundCompat(),
+                worldLookup,
+                blockDataParser,
+                scheduler,
+                configRef::get,
+                messages,
+                new AtomicLong(300_000L)::get,
+                UUID::randomUUID);
+        recovered.loadFromSnapshot(storage.loadAll());
+        assertFalse(lever.powered.get(), "Startup recovery must reset stuck signal lever to OFF");
+
+        // Also simulate chunk unloaded during crash -> chunk load resets lever to OFF!
+        lever.powered.set(true);
+        recovered.onChunkLoad(WORLD_ID, 0 >> 4, -3 >> 4);
+        assertFalse(lever.powered.get(), "Chunk-load recovery must reset stuck signal lever to OFF");
+        recovered.shutdown();
+    }
+
+    @Test
+    void removingDestinationStationRefreshesRemainingGateSignsAndLogsMutations() throws Exception {
+        putBlock(0, 65, 2, Material.STONE, "minecraft:stone");
+        Block alphaGate = putWallSign(0, 65, 3, BlockFace.SOUTH);
+        Player admin = mockPlayer("Admin", true, true, true);
+
+        SignChangeEvent createGate = new SignChangeEvent(
+                alphaGate, admin, new String[] {"[Metro:gate]", "Line1", "Alpha", ""});
+        psdManager.listener().onSignChange(createGate);
+        copyLinesToSign(alphaGate, createGate.getLines());
+        assertTrue(signLines(alphaGate)[2].contains("Beta"));
+        assertTrue(logs.stream().anyMatch(m -> m.contains("[Admin]") && m.contains("Created gate sign")));
+
+        // Removing Beta shifts Alpha's default destination to Gamma -> Alpha's gate sign refreshes!
+        metroService.removeStation(admin, "Line1", "Beta", false);
+        assertTrue(signLines(alphaGate)[2].contains("Gamma"),
+                "Remaining gate sign at Alpha must refresh from removed Beta to Gamma");
+
+        // Removing Alpha's gate logs removal to console with actor attribution
+        psdManager.gateService().removeGateAt(admin, new BlockPos(WORLD_ID, 0, 65, 3), true, false);
+        assertTrue(logs.stream().anyMatch(m -> m.contains("[Admin]") && m.contains("Removed gate sign")));
+    }
+
+    @Test
+    void signalLeverTogglesOnArrivalAndOffAfterDelayAndIgnoresPassingExpressCarts() {
+        // Put [Metro:signal] at Beta (10, 65, 2) attached to support block (10, 65, 1) with vanilla LEVER at (10, 65, 0)?
+        // Wait: Beta rail is at (10, 64, 0), sign at (10, 65, 0); put support at (10, 65, 2), signal sign at (10, 65, 3)
+        // facing SOUTH, and vanilla LEVER on top of support block at (10, 66, 2)!
+        putBlock(10, 65, 2, Material.STONE, "minecraft:stone");
+        Block signalSign = putWallSign(10, 65, 3, BlockFace.SOUTH);
+        LeverStub lever = putLever(10, 66, 2, false);
+
+        Player admin = mockPlayer("Admin", true, true, true);
+        SignChangeEvent createSig = new SignChangeEvent(
+                signalSign, admin, new String[] {"[Metro:signal]", "Line1", "Beta", ""});
+        psdManager.listener().onSignChange(createSig);
+        assertFalse(createSig.isCancelled());
+        assertEquals(1, psdManager.signalService().signalCount());
+        assertFalse(lever.powered.get());
+
+        // Also place a [Metro:signal] at Gamma (destination) with lever
+        putBlock(20, 65, 2, Material.STONE, "minecraft:stone");
+        Block gammaSignalSign = putWallSign(20, 65, 3, BlockFace.SOUTH);
+        LeverStub gammaLever = putLever(20, 66, 2, false);
+        psdManager.listener().onSignChange(new SignChangeEvent(
+                gammaSignalSign, admin, new String[] {"[Metro:signal]", "Line1", "Gamma", ""}));
+
+        // Spawn cart at Alpha -> Gamma, board rider, sweep past Beta (intermediate), then arrive at Gamma!
+        Player rider = mockPlayer("Rider", false, false, true);
+        // Set Alpha's destination to Gamma
+        metroService.cycleDestination(rider, alphaPlatform.signPos());
+        Minecart cart = mockMinecart(0, 64, 0);
+        when(world.spawn(any(Location.class), org.mockito.ArgumentMatchers.eq(Minecart.class))).thenReturn(cart);
+        assertTrue(cartService.spawnAtPlatform(rider, alphaPlatform));
+
+        when(cart.getPassengers()).thenReturn(Collections.singletonList(rider));
+        cartService.onVehicleEnter(new VehicleEnterEvent(cart, rider));
+
+        // Move through intermediate station Beta (x=9 -> x=11): Beta signal MUST STAY OFF!
+        putRail(9, 64, 0);
+        putRail(11, 64, 0);
+        when(cart.getVelocity()).thenReturn(new Vector(0.4, 0.0, 0.0));
+        cartService.onVehicleMove(new VehicleMoveEvent(
+                cart, new Location(world, 9.5, 64.0, 0.5), new Location(world, 11.5, 64.0, 0.5)));
+        assertFalse(lever.powered.get(), "Passing express cart must NEVER trigger intermediate [Metro:signal]");
+
+        // Arrive at destination station Gamma (x=19 -> x=20): Gamma signal MUST TURN ON!
+        putRail(19, 64, 0);
+        cartService.onVehicleMove(new VehicleMoveEvent(
+                cart, new Location(world, 19.5, 64.0, 0.5), new Location(world, 20.5, 64.0, 0.5)));
+        assertTrue(gammaLever.powered.get(), "Arriving cart must power destination [Metro:signal] lever ON");
+        assertTrue(gammaLever.physicsApplied.get(), "Lever toggle must apply redstone physics");
+
+        // Clear cart at Gamma -> lever stays ON during closeDelayTicks (10), then turns OFF!
+        psdManager.onCartCleared(gammaPlatform.id());
+        scheduler.advanceTicks(9L);
+        assertTrue(gammaLever.powered.get());
+        scheduler.advanceTicks(1L);
+        assertFalse(gammaLever.powered.get());
+    }
+
+    @Test
+    void breakProtectionEnforcesDestroyPermAndProtectionGateway() {
+        putBlock(0, 65, 2, Material.STONE, "minecraft:stone");
+        Block gateSign = putWallSign(0, 65, 3, BlockFace.SOUTH);
+        Player admin = mockPlayer("Admin", true, true, true);
+        psdManager.listener().onSignChange(new SignChangeEvent(
+                gateSign, admin, new String[] {"[Metro:gate]", "Line1", "Alpha", ""}));
+
+        // Breaking support pillar without metro.destroy -> cancelled!
+        Player griefer = mockPlayer("Griefer", false, false, true);
+        BlockBreakEvent deniedPerm = new BlockBreakEvent(
+                worldBlocks.get(new BlockPos(WORLD_ID, 0, 65, 2)).block, griefer);
+        psdManager.listener().onBlockBreak(deniedPerm);
+        assertTrue(deniedPerm.isCancelled());
+        assertEquals(1, psdManager.gateService().gateCount());
+
+        // Breaking with metro.destroy but ProtectionGateway denies DESTROY -> cancelled!
+        metroService.setProtectionGateway(new ProtectionGateway() {
+            @Override
+            public boolean allows(Player player, Action action, Location location) {
+                return action != Action.DESTROY;
+            }
+
+            @Override
+            public boolean canEnter(Player player, Location location) {
+                return true;
+            }
+        });
+        BlockBreakEvent deniedRegion = new BlockBreakEvent(gateSign, admin);
+        psdManager.listener().onBlockBreak(deniedRegion);
+        assertTrue(deniedRegion.isCancelled());
+        assertEquals(1, psdManager.gateService().gateCount());
+
+        // Allow DESTROY -> succeeds and unregisters gate!
+        metroService.setProtectionGateway(ProtectionGateway.ALLOW_ALL);
+        BlockBreakEvent allowed = new BlockBreakEvent(gateSign, admin);
+        psdManager.listener().onBlockBreak(allowed);
+        assertFalse(allowed.isCancelled());
+        assertEquals(0, psdManager.gateService().gateCount());
+    }
+
+    @Test
+    void removingPlatformCascadeCleansOrphanedGatesAndSignals() throws Exception {
+        putBlock(0, 65, 2, Material.STONE, "minecraft:stone");
+        Block gateSign = putWallSign(0, 65, 3, BlockFace.SOUTH);
+        putBlock(1, 65, 2, Material.GLASS, "minecraft:glass");
+        putBlock(0, 65, -2, Material.STONE, "minecraft:stone");
+        Block sigSign = putWallSign(0, 65, -3, BlockFace.NORTH);
+        LeverStub lever = putLever(0, 66, -2, false);
+
+        Player admin = mockPlayer("Admin", true, true, true);
+        SignChangeEvent gateEvt = new SignChangeEvent(
+                gateSign, admin, new String[] {"[Metro:gate]", "Line1", "Alpha", ""});
+        psdManager.listener().onSignChange(gateEvt);
+        copyLinesToSign(gateSign, gateEvt.getLines());
+
+        SignChangeEvent sigEvt = new SignChangeEvent(
+                sigSign, admin, new String[] {"[Metro:signal]", "Line1", "Alpha", ""});
+        psdManager.listener().onSignChange(sigEvt);
+        copyLinesToSign(sigSign, sigEvt.getLines());
+
+        // Open gate door & activate lever before deleting station Alpha
+        psdManager.onCartWaiting(alphaPlatform.id());
+        assertEquals(Material.AIR, blockMaterial(1, 65, 2));
+        assertTrue(lever.powered.get());
+
+        // Remove station Alpha via MetroService -> cascade hook cleans up gate & signal!
+        metroService.removeStation(admin, "Line1", "Alpha", false);
+        persistence.flush();
+
+        assertEquals(0, psdManager.gateService().gateCount());
+        assertEquals(0, psdManager.signalService().signalCount());
+        assertEquals(Material.GLASS, blockMaterial(1, 65, 2));
+        assertFalse(lever.powered.get());
+        assertEquals("", signLines(gateSign)[0]);
+        assertEquals("", signLines(sigSign)[0]);
+        assertTrue(storage.meta.isEmpty());
+        assertTrue(storage.openDoors.isEmpty());
+    }
+
+    @Test
+    void explicitBoundAndTagBindingRadiusLimitOversizedRejectionAndReopenMidClose() throws Exception {
+        // Attach a second (BACKWARD, P2) platform to Beta at (10, 65, 4)
+        putRail(10, 64, 4);
+        putWallSign(10, 65, 4, BlockFace.SOUTH);
+        metroService.createOrAttachPlatform(
+                null, new BlockPos(WORLD_ID, 10, 65, 4), Direction.SOUTH,
+                "Line1", Integer.valueOf(1), Direction.WEST, PlatformBound.BACKWARD, "Beta");
+        MetroPlatform betaP2 = registry.platformAtSign(new BlockPos(WORLD_ID, 10, 65, 4));
+
+        Player admin = mockPlayer("Admin", true, true, true);
+
+        // Out-of-radius gate sign (20 blocks away > radius 8) -> rejected!
+        Block farGate = putWallSign(10, 65, 25, BlockFace.SOUTH);
+        SignChangeEvent farEvt = new SignChangeEvent(
+                farGate, admin, new String[] {"[Metro:gate]", "Line1", "Beta", ""});
+        psdManager.listener().onSignChange(farEvt);
+        assertEquals(0, psdManager.gateService().gateCount());
+        assertTrue(farEvt.getLine(0).contains("Wrong Metro Format"));
+
+        // Explicit "-" binds to betaP2 even when closer to betaPlatform (P1 at z=0)
+        Block minusGate = putWallSign(10, 65, 1, BlockFace.SOUTH);
+        psdManager.listener().onSignChange(new SignChangeEvent(
+                minusGate, admin, new String[] {"[Metro:gate]", "Line1", "Beta", "-"}));
+        assertEquals(betaP2.id(), psdManager.gateService().gateAt(new BlockPos(WORLD_ID, 10, 65, 1)).platformId());
+
+        // Explicit "P1" binds to betaPlatform even when closer to betaP2
+        Block p1Gate = putWallSign(10, 65, 3, BlockFace.SOUTH);
+        psdManager.listener().onSignChange(new SignChangeEvent(
+                p1Gate, admin, new String[] {"[Metro:gate]", "Line1", "Beta", "P1"}));
+        assertEquals(betaPlatform.id(), psdManager.gateService().gateAt(new BlockPos(WORLD_ID, 10, 65, 3)).platformId());
+
+        // Oversized glass door (> 24 blocks) rejects gate creation cleanly
+        putBlock(0, 65, 2, Material.STONE, "minecraft:stone");
+        Block bigGate = putWallSign(0, 65, 3, BlockFace.SOUTH);
+        for (int x = 1; x <= 7; x++) {
+            for (int y = 64; y <= 67; y++) {
+                putBlock(x, y, 2, Material.GLASS, "minecraft:glass");
+            }
+        }
+        SignChangeEvent bigEvt = new SignChangeEvent(
+                bigGate, admin, new String[] {"[Metro:gate]", "Line1", "Alpha", ""});
+        psdManager.listener().onSignChange(bigEvt);
+        assertTrue(bigEvt.getLine(0).contains("Wrong Metro Format"));
+        assertEquals(2, psdManager.gateService().gateCount());
+
+        // Reopen mid-close & open-timeout auto-close on a 4-wide x 1-tall door
+        configRef.set(configWithPsd(true, 8, 24, 2, 4, 2)); // closeDelay=4 ticks, openTimeout=2s (40 ticks)
+        putBlock(20, 65, 2, Material.STONE, "minecraft:stone");
+        Block gammaGate = putWallSign(20, 65, 3, BlockFace.SOUTH);
+        for (int x = 21; x <= 24; x++) {
+            putBlock(x, 65, 2, Material.GLASS, "minecraft:glass");
+        }
+        psdManager.listener().onSignChange(new SignChangeEvent(
+                gammaGate, admin, new String[] {"[Metro:gate]", "Line1", "Gamma", ""}));
+
+        psdManager.onCartArrived(gammaPlatform.id());
+        scheduler.advanceTicks(2L);
+        // Start closing: delay 4 ticks -> outer cols 21 & 24 restored, center 22 & 23 still AIR
+        psdManager.onCartCleared(gammaPlatform.id());
+        scheduler.advanceTicks(4L);
+        assertEquals(Material.GLASS, blockMaterial(21, 65, 2));
+        assertEquals(Material.AIR, blockMaterial(22, 65, 2));
+
+        // Another cart arrives mid-close! Re-opens all 4 blocks cleanly without losing BlockData!
+        psdManager.onCartArrived(gammaPlatform.id());
+        scheduler.advanceTicks(2L);
+        for (int x = 21; x <= 24; x++) {
+            assertEquals(Material.AIR, blockMaterial(x, 65, 2));
+        }
+
+        // Safety openTimeout (2 seconds = 40 ticks + 2 ticks closing waves) auto-closes the door!
+        scheduler.advanceTicks(42L);
+        persistence.flush();
+        for (int x = 21; x <= 24; x++) {
+            assertEquals(Material.GLASS, blockMaterial(x, 65, 2));
+        }
+        assertTrue(storage.openDoors.isEmpty());
+    }
+
+    private MetroConfig configWithPsd(
+            boolean enabled, int radius, int maxBlocks, int stepTicks, int closeDelay, int openTimeout) {
+        MetroConfig base = MetroConfig.defaults();
+        PsdConfig psd = new PsdConfig(
+                enabled, radius, radius, maxBlocks, stepTicks, closeDelay, openTimeout,
+                PsdConfig.DEFAULT_DOOR_MATERIALS);
+        return new MetroConfig(
+                base.debug(), base.locale(), base.storage(), base.cart(), base.sign(),
+                base.disabledWorlds(), base.migration(), base.integration(), base.fare(), psd);
+    }
+
+    private Player mockPlayer(String name, boolean createPerm, boolean destroyPerm, boolean usePerm) {
+        Player p = mock(Player.class);
+        when(p.getUniqueId()).thenReturn(UUID.randomUUID());
+        when(p.getName()).thenReturn(name);
+        when(p.getLocale()).thenReturn("en_us");
+        when(p.hasPermission(SignListener.PERM_CREATE)).thenReturn(createPerm);
+        when(p.hasPermission(SignProtectListener.PERM_DESTROY)).thenReturn(destroyPerm);
+        when(p.hasPermission(CartService.PERM_USE)).thenReturn(usePerm);
+        when(p.getLocation()).thenReturn(new Location(world, 0.5, 65.0, 0.5));
+        when(p.spigot()).thenReturn(mock(Player.Spigot.class));
+        return p;
+    }
+
+    private Minecart mockMinecart(int x, int y, int z) {
+        Minecart cart = mock(Minecart.class);
+        when(cart.getUniqueId()).thenReturn(UUID.randomUUID());
+        when(cart.getWorld()).thenReturn(world);
+        when(cart.getLocation()).thenReturn(new Location(world, x + 0.5, y + 0.0625, z + 0.5));
+        when(cart.isValid()).thenReturn(true);
+        when(cart.isDead()).thenReturn(false);
+        when(cart.getPassengers()).thenReturn(Collections.emptyList());
+        when(cart.getScoreboardTags()).thenReturn(Collections.singleton(CartService.CART_TAG));
+        return cart;
+    }
+
+    private Block putRail(int x, int y, int z) {
+        Rail rail = mock(Rail.class);
+        when(rail.getShape()).thenReturn(Rail.Shape.EAST_WEST);
+        when(rail.getShapes()).thenReturn(EnumSet.allOf(Rail.Shape.class));
+        when(rail.getMaterial()).thenReturn(Material.RAIL);
+        when(rail.getAsString()).thenReturn("minecraft:rail[shape=east_west]");
+        BlockPos pos = new BlockPos(WORLD_ID, x, y, z);
+        BlockCell cell = new BlockCell(pos, Material.RAIL, rail);
+        worldBlocks.put(pos, cell);
+        return cell.block;
+    }
+
+    private Block putBlock(int x, int y, int z, Material material, String dataStr) {
+        BlockPos pos = new BlockPos(WORLD_ID, x, y, z);
+        BlockCell cell = new BlockCell(pos, material, mockBlockData(dataStr, material));
+        worldBlocks.put(pos, cell);
+        return cell.block;
+    }
+
+    private LeverStub putLever(int x, int y, int z, boolean initiallyPowered) {
+        BlockPos pos = new BlockPos(WORLD_ID, x, y, z);
+        LeverStub stub = new LeverStub(initiallyPowered);
+        BlockCell cell = new BlockCell(pos, Material.LEVER, stub.data);
+        doAnswer(inv -> {
+            BlockData updated = inv.getArgument(0);
+            boolean physics = inv.getArgument(1);
+            cell.data = updated;
+            if (physics) {
+                stub.physicsApplied.set(true);
+            }
+            return null;
+        }).when(cell.block).setBlockData(any(BlockData.class), anyBoolean());
+        worldBlocks.put(pos, cell);
+        return stub;
+    }
+
+    private Block putWallSign(int x, int y, int z, BlockFace facing) {
+        Directional data = mock(Directional.class);
+        when(data.getFacing()).thenReturn(facing);
+        Material wallSignMat = blockCompat.wallSignMaterials().iterator().next();
+        when(data.getMaterial()).thenReturn(wallSignMat);
+        when(data.getAsString()).thenReturn("minecraft:wall_sign");
+
+        BlockPos pos = new BlockPos(WORLD_ID, x, y, z);
+        BlockCell cell = new BlockCell(pos, wallSignMat, data);
+        String[] lines = new String[] {"", "", "", ""};
+        Sign signState = mock(Sign.class);
+        when(signState.getBlock()).thenReturn(cell.block);
+        when(signState.getLocation()).thenReturn(new Location(world, x, y, z));
+        when(signState.getLines()).thenAnswer(inv -> lines.clone());
+        when(signState.getLine(anyInt())).thenAnswer(inv -> lines[((Integer) inv.getArgument(0)).intValue()]);
+        doAnswer(inv -> {
+            lines[((Integer) inv.getArgument(0)).intValue()] = inv.getArgument(1);
+            return null;
+        }).when(signState).setLine(anyInt(), anyString());
+        when(signState.update()).thenReturn(true);
+        cell.signState = signState;
+        when(cell.block.getState()).thenReturn(signState);
+        worldBlocks.put(pos, cell);
+        return cell.block;
+    }
+
+    private static void copyLinesToSign(Block signBlock, String[] lines) {
+        Sign sign = (Sign) signBlock.getState();
+        for (int i = 0; i < 4 && i < lines.length; i++) {
+            sign.setLine(i, lines[i]);
+        }
+    }
+
+    private static String[] signLines(Block signBlock) {
+        return ((Sign) signBlock.getState()).getLines();
+    }
+
+    private Material blockMaterial(int x, int y, int z) {
+        return world.getBlockAt(x, y, z).getType();
+    }
+
+    private static BlockData mockBlockData(String asString, Material material) {
+        BlockData data = mock(BlockData.class);
+        when(data.getAsString()).thenReturn(asString);
+        when(data.getMaterial()).thenReturn(material);
+        return data;
+    }
+
+    private static MessageService createMessages(List<String> logSink) {
+        CatalogLoader loader = new CatalogLoader(
+                new File("unused"), path -> PsdManagerTest.class.getClassLoader().getResourceAsStream(path));
+        LocaleCatalog catalog = LocaleCatalog.of(loader.loadJarDefaults(new ArrayList<LocalizedMessage>()));
+        Logger logger = Logger.getLogger("psd-manager-test-" + UUID.randomUUID());
+        logger.setUseParentHandlers(false);
+        logger.addHandler(new Handler() {
+            @Override
+            public void publish(LogRecord record) {
+                logSink.add(record.getLevel().getName() + ":" + record.getMessage());
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+        });
+        return new MessageService(catalog, "en_us", new LocaleResolver(), logger);
+    }
+
+    private final class BlockCell {
+        final BlockPos pos;
+        final Block block;
+        Material type;
+        BlockData data;
+        Sign signState;
+
+        BlockCell(BlockPos pos, Material type, BlockData data) {
+            this.pos = pos;
+            this.type = type;
+            this.data = data;
+            this.block = mock(Block.class);
+            when(block.getWorld()).thenReturn(world);
+            when(block.getX()).thenReturn(pos.x());
+            when(block.getY()).thenReturn(pos.y());
+            when(block.getZ()).thenReturn(pos.z());
+            when(block.getLocation()).thenReturn(new Location(world, pos.x(), pos.y(), pos.z()));
+            when(block.getType()).thenAnswer(inv -> this.type);
+            when(block.getBlockData()).thenAnswer(inv -> this.data);
+            when(block.getState()).thenAnswer(inv -> this.signState != null ? this.signState : mock(BlockState.class));
+            doAnswer(inv -> {
+                Material next = inv.getArgument(0);
+                this.type = next;
+                this.data = mockBlockData("minecraft:" + next.name().toLowerCase(), next);
+                return null;
+            }).when(block).setType(any(Material.class), anyBoolean());
+            doAnswer(inv -> {
+                BlockData next = inv.getArgument(0);
+                this.data = next;
+                if (next != null && next.getMaterial() != null) {
+                    this.type = next.getMaterial();
+                }
+                return null;
+            }).when(block).setBlockData(any(BlockData.class), anyBoolean());
+        }
+    }
+
+    private static final class LeverStub {
+        final AtomicBoolean powered;
+        final AtomicBoolean physicsApplied = new AtomicBoolean(false);
+        final Powerable data;
+
+        LeverStub(boolean initiallyPowered) {
+            this.powered = new AtomicBoolean(initiallyPowered);
+            this.data = mock(Powerable.class);
+            when(data.getMaterial()).thenReturn(Material.LEVER);
+            when(data.isPowered()).thenAnswer(inv -> Boolean.valueOf(powered.get()));
+            doAnswer(inv -> {
+                powered.set(((Boolean) inv.getArgument(0)).booleanValue());
+                return null;
+            }).when(data).setPowered(anyBoolean());
+        }
+    }
+
+    private static final class InMemoryStorage implements MetroStorage {
+        final Map<BlockPos, OpenDoorRecord> openDoors = new LinkedHashMap<BlockPos, OpenDoorRecord>();
+        final Map<String, String> meta = new LinkedHashMap<String, String>();
+
+        @Override
+        public String backendName() {
+            return "memory-psd-test";
+        }
+
+        @Override
+        public synchronized StorageSnapshot loadAll() {
+            return new StorageSnapshot(
+                    Collections.emptyList(),
+                    Collections.emptyList(),
+                    Collections.emptyList(),
+                    Collections.emptyList(),
+                    new ArrayList<OpenDoorRecord>(openDoors.values()),
+                    new LinkedHashMap<String, String>(meta));
+        }
+
+        @Override
+        public synchronized void apply(List<StorageOp> ops) {
+            for (StorageOp op : ops) {
+                switch (op.kind()) {
+                    case PUT_OPEN_DOOR:
+                        openDoors.put(op.openDoor().pos(), op.openDoor());
+                        break;
+                    case DELETE_OPEN_DOOR:
+                        openDoors.remove(op.doorPos());
+                        break;
+                    case PUT_META:
+                        meta.put(op.metaKey(), op.metaValue());
+                        break;
+                    case DELETE_META:
+                        meta.remove(op.metaKey());
+                        break;
+                    default:
+                        break;
+                }
+            }
+        }
+
+        @Override
+        public void close() {
+        }
+    }
+
+    private static final class FakeScheduler implements SchedulerAdapter {
+        private long nowTick;
+        private final List<TaskEntry> tasks = new ArrayList<TaskEntry>();
+
+        @Override
+        public boolean isEnabled() {
+            return true;
+        }
+
+        @Override
+        public ScheduledHandle runLater(long delayTicks, Runnable task) {
+            TaskEntry entry = new TaskEntry(nowTick + Math.max(0L, delayTicks), task);
+            tasks.add(entry);
+            return () -> entry.cancelled = true;
+        }
+
+        @Override
+        public ScheduledHandle runRepeating(long delayTicks, long periodTicks, Runnable task) {
+            return ScheduledHandle.NO_OP;
+        }
+
+        void advanceTicks(long ticks) {
+            for (long step = 0L; step < ticks; step++) {
+                nowTick++;
+                List<TaskEntry> due = new ArrayList<TaskEntry>();
+                for (int i = 0; i < tasks.size(); i++) {
+                    TaskEntry e = tasks.get(i);
+                    if (!e.cancelled && e.runAt <= nowTick) {
+                        due.add(e);
+                    }
+                }
+                tasks.removeAll(due);
+                for (TaskEntry e : due) {
+                    if (!e.cancelled) {
+                        e.task.run();
+                    }
+                }
+            }
+        }
+
+        private static final class TaskEntry {
+            final long runAt;
+            final Runnable task;
+            boolean cancelled;
+
+            TaskEntry(long runAt, Runnable task) {
+                this.runAt = runAt;
+                this.task = task;
+            }
+        }
+    }
+}

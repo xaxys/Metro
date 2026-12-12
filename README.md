@@ -17,7 +17,8 @@ Metro v2.0 is designed around low learning cost and vanilla rail gameplay: place
 7. [Legacy Migration Guide (v1.1.x - v1.4.4)](#7-legacy-migration-guide-v11x---v144)
 8. [Configuration and Localization (i18n)](#8-configuration-and-localization-i18n)
 9. [Third-Party Integrations](#9-third-party-integrations)
-10. [Building from Source](#10-building-from-source)
+10. [Optional Fares, Screen Doors (`[Metro:gate]`), and Signals (`[Metro:signal]`)](#10-optional-fares-screen-doors-metrogate-and-signals-metrosignal)
+11. [Building from Source](#11-building-from-source)
 
 ---
 
@@ -30,6 +31,7 @@ Metro v2.0 is designed around low learning cost and vanilla rail gameplay: place
 - **Reliable cart physics and protection**: 3D swept-block traversal (no station or router skipping at high speed), read-only acceleration lookahead, idle cart timeout, stall/region watchdog, and block/explosion/piston/fluid protection for Metro signs and rails.
 - **Per-player localization**: Ships with `en_us` and `zh_cn`, detects each player's Minecraft client locale automatically, and lets server admins add custom language files.
 - **Optional third-party integrations**: Thread-safe PlaceholderAPI (17 placeholders), Residence, WorldGuard 7, GriefPrevention, Towny, Lands, PlotSquared, CoreProtect, and WorldEdit / FastAsyncWorldEdit.
+- **Optional Phase-2 gameplay extensions (disabled by default)**: Configurable boarding fares (Vault economy with automatic physical item fallback and spawn-failure refunds), platform-side `[Metro:gate]` sliding glass screen doors with crash-safe block recovery, and pure-redstone `[Metro:signal]` lever outputs.
 
 ---
 
@@ -275,7 +277,7 @@ Running `/metro` or `/metro help` displays the localized command overview.
 | `metro.use` | `true` | Select destinations, spawn and ride Metro carts, and use gates. |
 | `metro.info` | `true` | Use `/metro list`, `/metro info`, and view line mode/speed. |
 | `metro.info.verbose` | `op` | View coordinates and routers via `/metro info <line> verbose`. |
-| `metro.create` | `op` | Create `[Metro]` station/platform signs and `[Metro:router]` signs. |
+| `metro.create` | `op` | Create `[Metro]`, `[Metro:router]`, `[Metro:gate]`, and `[Metro:signal]` signs. |
 | `metro.destroy` | `op` | Physically break Metro signs (and bypass `integration.worldedit.protect: true`). |
 | `metro.remove` | `op` | Remove any line, station, platform, or router via `/metro remove`. |
 | `metro.speed` | `op` | Change the speed of any line. |
@@ -422,7 +424,21 @@ Invalid values in `config.yml` automatically fall back to their defaults with a 
 | `migration.enabled` | `true` | Run automatic V0/V1 `db.bin` migration once when storage is empty. |
 | `migration.adopt-legacy-routers` | `false` | Lazily adopt legacy plain-world router signs when a cart approaches. |
 | `integration.*` | (see Section 9) | Per-plugin enable flags and behavior options for third-party hooks. |
-| `fare.*`, `psd.*` | `enabled: false` | Reserved configuration sections for optional boarding fares and platform screen doors (disabled by default). |
+| `fare.enabled` | `false` | Enable optional boarding fares (see Section 10.1). |
+| `fare.mode` | `fixed` | Pricing mode: `fixed` (per ride) or `per-station` (price * stops). |
+| `fare.default-price` | `0.0` | Default fare amount (`0.0` = free). |
+| `fare.line-prices` | `{}` | Optional per-line price overrides (e.g. `Line1: 5.0`, `Shuttle: 0.0`). |
+| `fare.use-vault` | `true` | Charge via Vault economy when available; falls back to items otherwise. |
+| `fare.item.material` | `EMERALD` | Vanilla Bukkit material used when Vault is disabled or unavailable. |
+| `fare.item.amount` | `1` | Items charged per unit fare (`1..2304`). |
+| `psd.enabled` | `false` | Enable `[Metro:gate]` screen doors and `[Metro:signal]` levers (see Sections 10.2-10.3). |
+| `psd.gate-search-radius` | `8` | Max radius in blocks to bind a `[Metro:gate]` sign to a platform (`1..32`). |
+| `psd.signal-search-radius` | `8` | Max radius in blocks to bind a `[Metro:signal]` sign to a platform (`1..32`). |
+| `psd.max-door-blocks` | `24` | Maximum connected glass/bar blocks in one sliding screen door (`1..128`). |
+| `psd.open-step-ticks` | `2` | Ticks between column waves during door open/close animations (`1..20`). |
+| `psd.close-delay-ticks` | `50` | Ticks after cart departure/clearing before closing doors and unpowering signals (`0..1200`). |
+| `psd.open-timeout-seconds` | `15` | Safety auto-close timeout in seconds for open screen doors (`1..300`). |
+| `psd.door-materials` | `GLASS`, `GLASS_PANE`, `*_STAINED_GLASS`, `*_STAINED_GLASS_PANE`, `TINTED_GLASS`, `IRON_BARS` | Wildcard whitelist of allowed screen door block materials. |
 
 ---
 
@@ -493,7 +509,78 @@ Metro checks region protection on `CREATE` (placing Metro signs), `DESTROY` (bre
 
 ---
 
-## 10. Building from Source
+## 10. Optional Fares, Screen Doors (`[Metro:gate]`), and Signals (`[Metro:signal]`)
+
+All features in this section are **disabled by default** (`fare.enabled: false`, `psd.enabled: false`), add zero overhead when disabled, and **never alter** classic rail-above `[Metro]` sign behavior.
+
+### 10.1 Boarding Fares (`fare.*`)
+
+Set `fare.enabled: true` in `config.yml` to charge riders when spawning a Metro cart from a `[Metro]` platform or `[Metro:gate]` sign.
+
+- **Pricing modes**:
+  - `fare.mode: fixed`: Charges the line's price once per ride.
+  - `fare.mode: per-station`: Charges `price * stops` travelled. On `LOOP` lines, `stops` follows the directed wrap-around hop count of the platform bound (`+` / `BOTH` forward, `-` backward).
+- **Global and per-line pricing**: Set `fare.default-price` globally and override individual lines under `fare.line-prices` (setting a line to `0.0` makes that line free).
+- **Payment priority (Vault -> physical item fallback)**:
+  1. If `fare.use-vault: true` and **Vault** is enabled with an active economy provider, Metro checks balance and withdraws currency via Vault.
+  2. If Vault is absent, disabled, or unavailable, Metro automatically falls back to exact vanilla stacks of `fare.item.material` (default `EMERALD`), charging `ceil(totalPrice * fare.item.amount)` items across multiple inventory slots. Renamed, enchanted, or custom-meta items are never consumed.
+- **Automatic refunds & free pass**:
+  - If cart spawning or `cart.auto-board` fails (for example due to region riding denial), Metro refunds the Vault money or returns the physical items automatically (dropping overflow at the player's feet only if their inventory is full).
+  - Players with `metro.fare.free` ride for free without being charged.
+
+### 10.2 Platform Screen Doors (`[Metro:gate]`)
+
+Set `psd.enabled: true` in `config.yml` to build modern platform-side glass screen doors without touching your existing `[Metro]` signs above the rails:
+
+```text
+  [Platform Area]               [Glass Screen Door Wall]        [Track Area]
+                            +------------------------------+
+   Rider -> [Metro:gate]    | Glass | Glass | Glass | Glass |    [Metro] sign
+            (on frame)      | Glass | Glass | Glass | Glass |    === Rail ===
+                            | Glass | Glass | Glass | Glass |    (cart spawns here)
+                            +------------------------------+
+```
+
+1. Keep your normal `[Metro]` platform sign above the rail.
+2. Build a flat, 1-block-thick glass/iron-bar doorway bounded by solid non-door frame blocks.
+3. Place a wall sign (or hanging sign on MC 1.20+) on the platform-side doorframe within `psd.gate-search-radius` (default `8` blocks) of the `[Metro]` sign:
+
+```text
+[Metro:gate]
+<LineName>
+<StationName or #index>
+[+ | - | P<n>]
+```
+
+- **Line 4 is optional**: Leave it blank to auto-bind to the nearest platform of that station within `psd.gate-search-radius`, or write `+`, `-`, or `P<n>` to bind explicitly.
+- **Door scanning**: Flood-fills connected blocks matching `psd.door-materials` strictly within a 1-block-thick vertical plane, strictly capped at `psd.max-door-blocks` (default `24`). The gate sign and its support block are always excluded so the sign can never detach.
+- **Controls & animation**:
+  - **Right-click holding an item (not sneaking)**: Cycles the bound platform's destination and updates both the `[Metro]` sign and the `[Metro:gate]` sign (displaying the calculated fare when fares are enabled).
+  - **Right-click empty hand OR sneaking**: Runs fare checks, spawns the cart under the `[Metro]` sign behind the glass, and **slides the glass door open from the center columns outward** (`block.iron_door.open`, zero item drops, zero CoreProtect pollution).
+  - **Auto-open & auto-close**: Arriving carts automatically open linked screen doors; after departure or cart clearing, doors slide shut from outer columns toward the center after `psd.close-delay-ticks` (default `50` ticks / 2.5s), backed by a safety `psd.open-timeout-seconds` auto-close timer. Passing express carts never open the door.
+- **Crash safety & anti-grief**:
+  - Every door block's exact `BlockData` is persisted (`OpenDoorRecord`) **before** being cleared to air. Even after a hard `SIGKILL` crash while doors are open, Metro restores every door block automatically on next startup (even if `psd.enabled` was later toggled off).
+  - Block placement, mid-animation block breaking, pistons, explosions, and fluid flow are blocked inside open doorways. Breaking `[Metro:gate]` or its support block requires `metro.destroy` + region protection `DESTROY`.
+
+### 10.3 Pure-Redstone Signals (`[Metro:signal]`)
+
+For builders who prefer custom vanilla redstone doors, arrival lamps, or note-block chimes, place a `[Metro:signal]` sign within `psd.signal-search-radius` (default `8` blocks) of a `[Metro]` platform sign, with a vanilla **Lever** immediately adjacent to the sign or attached to its support block:
+
+```text
+[Metro:signal]
+<LineName>
+<StationName or #index>
+[+ | - | P<n>]
+```
+
+- When a Metro cart is **waiting** or **arrived (stopped)** at the bound platform, Metro flips the adjacent vanilla Lever to `ON` (`Powerable#setPowered(true)` with redstone physics updates).
+- After the cart departs or clears (delayed by `psd.close-delay-ticks`), Metro flips the Lever back to `OFF`.
+- Passing express carts **never** trigger `[Metro:signal]`.
+- On startup or chunk load after a crash, any lever left stuck `ON` is automatically reset to `OFF`. Removing a bound line, station, or platform automatically cleans up and clears any orphaned `[Metro:gate]` and `[Metro:signal]` signs.
+
+---
+
+## 11. Building from Source
 
 Metro uses Gradle (wrapper 8.5 included) and targets **Java 8 bytecode** (`options.release = 8`). Build with JDK 8 or newer (JDK 17/18+ recommended to run the test suite and compile against WorldGuard 7 compile-only metadata).
 

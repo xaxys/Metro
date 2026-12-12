@@ -3,6 +3,7 @@ package com.github.xaxys.metro.command;
 import java.util.Collections;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -42,6 +43,7 @@ public final class CommandContext {
     private final ReloadAction reloadAction;
     private final BooleanSupplier debugStateSupplier;
     private final Consumer<Boolean> debugStateSetter;
+    private final Consumer<UUID> postLineRefreshAction;
 
     public CommandContext(
             MetroRegistry registry,
@@ -56,6 +58,36 @@ public final class CommandContext {
             ReloadAction reloadAction,
             BooleanSupplier debugStateSupplier,
             Consumer<Boolean> debugStateSetter) {
+        this(
+                registry,
+                metroService,
+                messages,
+                permissions,
+                worlds,
+                configSupplier,
+                compatReportSupplier,
+                storageBackendSupplier,
+                storageDiagnosticsSupplier,
+                reloadAction,
+                debugStateSupplier,
+                debugStateSetter,
+                null);
+    }
+
+    public CommandContext(
+            MetroRegistry registry,
+            MetroService metroService,
+            MessageService messages,
+            PermissionService permissions,
+            WorldLookup worlds,
+            Supplier<MetroConfig> configSupplier,
+            Supplier<CompatReport> compatReportSupplier,
+            Supplier<String> storageBackendSupplier,
+            Supplier<Map<String, String>> storageDiagnosticsSupplier,
+            ReloadAction reloadAction,
+            BooleanSupplier debugStateSupplier,
+            Consumer<Boolean> debugStateSetter,
+            Consumer<UUID> postLineRefreshAction) {
         this.registry = Objects.requireNonNull(registry, "registry");
         this.metroService = Objects.requireNonNull(metroService, "metroService");
         this.messages = Objects.requireNonNull(messages, "messages");
@@ -69,6 +101,7 @@ public final class CommandContext {
         this.reloadAction = Objects.requireNonNull(reloadAction, "reloadAction");
         this.debugStateSupplier = Objects.requireNonNull(debugStateSupplier, "debugStateSupplier");
         this.debugStateSetter = Objects.requireNonNull(debugStateSetter, "debugStateSetter");
+        this.postLineRefreshAction = postLineRefreshAction;
     }
 
     public MetroRegistry registry() {
@@ -120,5 +153,12 @@ public final class CommandContext {
 
     public void setDebugEnabled(boolean enabled) {
         debugStateSetter.accept(Boolean.valueOf(enabled));
+    }
+
+    /** Notifies optional sign subsystems (e.g. {@code [Metro:gate]}) after {@code /metro mode} or {@code /metro update}. */
+    public void notifyLineRefreshed(UUID lineIdOrNullForAll) {
+        if (postLineRefreshAction != null) {
+            postLineRefreshAction.accept(lineIdOrNullForAll);
+        }
     }
 }

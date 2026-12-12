@@ -75,6 +75,7 @@ final class LineConfigCommandHandler {
             return;
         }
         ctx.metroService().setLineMode(sender, line.name(), mode);
+        ctx.notifyLineRefreshed(line.id());
     }
 
     void handleSpeed(CommandSender sender, List<String> args) {
@@ -153,6 +154,7 @@ final class LineConfigCommandHandler {
                 return;
             }
             ctx.metroService().updateLine(sender, null, false);
+            ctx.notifyLineRefreshed(null);
             return;
         }
 
@@ -165,6 +167,7 @@ final class LineConfigCommandHandler {
                     return;
                 }
                 ctx.metroService().updateLine(sender, null, true);
+                ctx.notifyLineRefreshed(null);
                 return;
             }
             if (line == null) {
@@ -180,6 +183,7 @@ final class LineConfigCommandHandler {
                 return;
             }
             ctx.metroService().updateLine(sender, line.name(), false);
+            ctx.notifyLineRefreshed(line.id());
             return;
         }
 
@@ -203,6 +207,7 @@ final class LineConfigCommandHandler {
             return;
         }
         ctx.metroService().updateLine(sender, line.name(), true);
+        ctx.notifyLineRefreshed(line.id());
     }
 
     private boolean canInspectOrManage(
