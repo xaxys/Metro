@@ -1,0 +1,518 @@
+# Metro
+
+[English](README.md) | [中文](README_zh.md)
+
+一款简单、原版友好的 Minecraft Bukkit / Spigot / Paper 矿车地铁插件（支持 **Minecraft 1.13 至 26.x**）。
+
+Metro v2.0 坚持低学习成本与原版铁轨体验：在铁轨上方放置一块告示牌即可建站，右键选择目的地并发车，上车即走。它**不是**重型列车模拟器（不包含时刻表、调度中心、自动寻路或多节编组列车）。
+
+## 目录
+
+1. [简介与特性](#1-简介与特性)
+2. [快速上手与双向 / 多站台车站指南](#2-快速上手与双向--多站台车站指南)
+3. [路由器指南（`[Metro:router]`）](#3-路由器指南metrorouter)
+4. [完整命令参考与 Tab 补全](#4-完整命令参考与-tab-补全)
+5. [权限参考](#5-权限参考)
+6. [存储后端与 Bubbler 集成](#6-存储后端与-bubbler-集成)
+7. [旧版数据迁移指南（v1.1.x - v1.4.4）](#7-旧版数据迁移指南v11x---v144)
+8. [配置与多语言（i18n）](#8-配置与多语言i18n)
+9. [第三方插件联动](#9-第三方插件联动)
+10. [从源码构建](#10-从源码构建)
+
+---
+
+## 1. 简介与特性
+
+- **广泛的版本兼容（MC 1.13 - 26.x）**：面向 Spigot 1.13.2 API 编译为 **Java 8+ 字节码**（`options.release = 8`）；Minecraft 1.20+ 专属告示牌 API（`SignSide`、打蜡防编辑、悬挂告示牌、`PlayerSignOpenEvent`）独立隔离在 `v1_20` 适配器中，仅在运行时能力探测通过后按需加载。全面使用命名空间音效键与计分板标签（不依赖 `Sound` 枚举常量，不依赖 `PersistentDataContainer`）。
+- **轻量、零 Shade 打包**：插件 JAR 内不打入任何臃肿依赖（不含 MapDB、H2 或内置 `sqlite-jdbc`）。默认复用服务端自带的 SQLite JDBC 驱动，或使用纯 Java 实现的 Bitcask WAL 存储引擎。
+- **双向与多站台车站**：同时支持经典单轨站点、复线上行（`+`）/ 下行（`-`）双站台、按站名自动挂载多站台、终点站自动「仅限下车」站台，以及**复线双向环线**。
+- **按线路隔离的智能路由器**：每个 `[Metro:router]` 告示牌支持 2 条规则、新增开放式末尾范围（如 `9-`）、临近道岔 1-2 格即时切换，并在插入或删除站点时自动平移站点序号。
+- **可靠的矿车物理与防破坏保护**：3D 扫掠体素检测（高速不漏站、不漏路由）、只读加速前瞻、空闲矿车超时清理、卡滞与区域边界看门狗，以及针对地铁告示牌、支撑方块和铁轨的防破坏 / 防爆炸 / 防活塞 / 防流体保护。
+- **按玩家客户端语言动态本地化**：内置 `en_us` 与 `zh_cn`，自动识别每位玩家的 Minecraft 客户端语言，支持管理员自由扩展自定义语言文件。
+- **丰富的可选第三方联动**：线程安全的 PlaceholderAPI（共 17 个变量）、Residence、WorldGuard 7、GriefPrevention、Towny、Lands、PlotSquared、CoreProtect 与 WorldEdit / FastAsyncWorldEdit。
+
+---
+
+## 2. 快速上手与双向 / 多站台车站指南
+
+### 2.1 创建车站与站台（`[Metro]`）
+
+在**铁轨正上方 1 格**放置一块**墙上告示牌**（在 MC 1.20+ 且 `sign.allow-hanging-signs: true` 时也支持**悬挂告示牌**）。在 MC 1.20+ 上请务必编辑告示牌的**正面**；创建成功后，Metro 会自动为告示牌打蜡（当 `sign.wax-signs: true` 时）并阻止对正反两面的直接编辑。
+
+```text
+[Metro]
+<线路名>
+[序号]<N|S|E|W>[+|-]
+<站点名>
+```
+
+| 告示牌行 | 含义 | 规则说明 |
+|---|---|---|
+| 第 1 行 | 标识头 | `[Metro]`（不区分大小写）。 |
+| 第 2 行 | 线路名 | 1-32 个字符，仅允许字母（含中文/CJK）、数字、`_` 和 `-`，不能包含空格、`.` 或 `*`。按忽略大小写去重。若线路不存在则自动创建，并将创建者记为该线路的 `creator`（用于 `metro.own.*` 权限）。 |
+| 第 3 行 | 站台代码 | `[<序号>]<方向>[<运行方向>]`：可选的从 0 开始的站点序号、四个主发车方向之一（`N`、`S`、`E`、`W`，不区分大小写），以及可选运行方向后缀（留空 = 双向 `BOTH`，`+` = 上行 `FORWARD`，`-` = 下行 `BACKWARD`）。 |
+| 第 4 行 | 站点名 | 去除首尾空白后 1-32 个非控制字符，允许包含空格（如 `Central Street`）。同一线路内按精确匹配唯一。 |
+
+创建站台告示牌时的行为：
+
+- **线路上尚无同名站点**：
+  - 若填写了 `<序号>`，则将新站点插入到 `<序号>` 位置（超出 `[0, n]` 时自动裁剪并提示警告），后续站点序号及该线路全部路由器规则会自动后移。
+  - 若省略 `<序号>`（例如只写 `E` 或 `W-`），则将新站点追加到线路末尾。
+- **线路上已存在同名站点**：
+  - Metro 会**自动将该告示牌挂载为该站点的新站台**（`P2`、`P3` ...），不会改变任何站点序号或路由器规则。（若同时填写了与现有站号不同的序号，会提示保留原序号。）
+- **渲染效果**（可在 `messages/<locale>.yml` 的 `sign.*` 中自定义）：
+
+```text
+[Metro]
+Line1 [1+]
+> East Park <
+Central Street
+```
+
+### 2.2 经典单轨线路（`BOTH`）
+
+在经典单轨线路中，第 3 行不加 `+` 或 `-`。方向字母表示驶向**更高序号站点**的方向；在 `NORMAL` 模式下选择更低序号的目的地时，Metro 会自动朝反方向发车。
+
+```text
+#0 号站：            #1 号站：            #2 号站：
+[Metro]              [Metro]              [Metro]
+Line1                Line1                Line1
+0E                   1E                   2E
+West Gate            Central Street       East Park
+```
+
+### 2.3 复线双向 / 多站台车站（`+` 与 `-`）
+
+在贴近真实地铁的复线线路中，只需在上行轨道放置带 `+`（序号递增方向）的站台牌，并在下行轨道使用**相同站点名**放置带 `-`（序号递减方向）的站台牌：
+
+```text
+上行轨道 (+, 向东):
+  [0E+ West Gate] ---------> [1E+ Central Street] ---------> [2E+ East Park] (仅限下车)
+
+下行轨道 (-, 向西):
+  [0W- West Gate] <--------- [1W- Central Street] <--------- [2W- East Park]
+  (仅限下车)
+```
+
+`Central Street`（`#1` 号站）两侧站台示例：
+
+```text
+上行站台 (P1):                         下行站台 (P2):
+[Metro]                                [Metro]
+Line1                                  Line1
+1E+                                    1W-
+Central Street                         Central Street
+```
+
+（先放置 `1E+` 创建 `Central Street` 后，对侧站台也可以省略序号，直接写 `W-`。）
+
+多站台核心特性：
+
+- **站台独立选站**：每个站台独立保存自己当前选中的目的地。如果因删站或切换线路模式导致原目的地失效，会自动回退到首个有效候选站点。
+- **终点站自动「仅限下车」**：当某个单向站台没有前方可选目的地时（例如普通线路的 `2E+` 或 `0W-`），插件会动态计算并显示 `[仅限下车]`（英文 `[Arrival Only]`）。点击该站台会提示乘客前往对侧站台乘车。后续若在线路末端继续延展 `#3` 号站，`2E+` 会自动恢复为可乘车站台，无需任何手动配置。
+- **目标站任意站台均可停车**：一次行程以目标**站点**为终点，矿车经过该目标站所属的任意站台下方时都会平稳停车。
+
+### 2.4 复线双向环线（`LOOP` + `+`/`-`）
+
+使用 `/metro mode <线路> loop` 将线路切换为环线模式：
+
+- **内环 / 上行轨道（`+`）**：候选目的地按 `i+1..n-1` 再绕回 `0..i-1` 循环，始终朝 `<方向>` 发车。
+- **外环 / 下行轨道（`-`）**：候选目的地按 `i-1..0` 再绕回 `n-1..i+1` 循环，始终朝 `<方向>` 发车。
+- 两条环形轨道可反方向不间断循环运行，不会出现任何「仅限下车」终点。
+
+### 2.5 目的地顺序与发车方向对照表
+
+设线路共有 `n` 个站点，当前站点序号为 `i`（站台永远不会将自身作为目的地）：
+
+| 线路模式 | 双向 `BOTH`（无后缀） | 上行 `FORWARD`（`+`） | 下行 `BACKWARD`（`-`） |
+|---|---|---|---|
+| `NORMAL`（普通） | `i+1..n-1`，再 `i-1..0` | `i+1..n-1` | `i-1..0` |
+| `ONEWAY`（单向） | `i+1..n-1` | `i+1..n-1` | 无（仅限下车） |
+| `LOOP`（环线） | `i+1..n-1`，再 `0..i-1` | `i+1..n-1`，再 `0..i-1` | `i-1..0`，再 `n-1..i+1` |
+
+- **发车方向规则**：
+  - `FORWARD (+)` 与 `BACKWARD (-)`：始终沿站台配置的 `<方向>` 发车。
+  - `LOOP` 模式下的 `BOTH`：始终沿 `<方向>` 发车。
+  - `NORMAL` / `ONEWAY` 模式下的 `BOTH`：当 `目标序号 > 起点序号` 时沿 `<方向>` 发车，否则沿 `<方向>` 的反方向发车。
+
+### 2.6 乘车操作与矿车生命周期
+
+- **向后切换目的地**：**非潜行状态**下**手持任意物品**右键站台告示牌。
+- **生成地铁矿车**：**空手**右键站台告示牌，或**潜行状态**下右键站台告示牌（潜行时即使手持物品也会直接发车，兼容 v1.x 习惯）。
+- **上车出发**：进入生成的矿车即自动发车（也可在 `config.yml` 中开启 `cart.auto-board: true` 实现发车自动上车）。
+- **到站与过站播报**：经过中间站和抵达终点站时各播报一次（可通过 `cart.announce-mode` 设为 `actionbar`、`title` 或 `none`），并播放提示音（`block.note_block.bell`）。
+- **自动清理**：下车后立即结束行程并在下一 tick 移除矿车；长时间无人乘坐的等候矿车会在 `cart.idle-timeout-seconds`（默认 15 秒）后自动清理，绝不锁死站台。插件启动和区块加载时会自动清理孤立的 `metro_cart` 标记矿车，绝不干扰玩家原版矿车。
+- **破坏与防护**：破坏地铁告示牌（或其附着的墙体方块，或悬挂告示牌正上方的支撑方块）需要 `metro.destroy` 权限并通过区域保护检查。破坏站点的最后一个站台会删除该站点；删除线路的最后一个站点会自动删除空线路并级联清理其全部路由器。爆炸、活塞与水流/岩浆均无法破坏受保护的地铁告示牌、支撑方块及站台/路由铁轨。
+
+---
+
+## 3. 路由器指南（`[Metro:router]`）
+
+路由器会在地铁矿车接近道岔前（提前 1-2 格）即时切换普通 `RAIL`（铁轨）的连接方向，将矿车引导至对应目的地的分支线路。
+
+### 3.1 放置几何位置
+
+将一块**墙上告示牌**（或朝向为正东南西北的悬挂告示牌）放置在**目标道岔铁轨下方 2 格、并向来车方向偏移 1 格**的位置，且告示牌**正面朝向来车方向**。
+
+- 道岔方块 `*` **必须**是普通铁轨 `RAIL`（不能是动力铁轨 `POWERED_RAIL`，因为只有普通铁轨能够拐弯切换）。
+- 精确坐标公式：
+  - `signPos = railPos + (0, -2, 0) + incomingFacing`
+  - `railPos = signPos + (0, +2, 0) + signFacing.opposite()`
+
+侧视图（矿车自左向右、朝**东**行驶，驶向位于 `(x, y, z)` 的道岔铁轨 `*`）：
+
+```text
+矿车行驶方向:     -----> (向东)
+
+Y   (铁轨层):     =====*=====
+Y-1 (路基层):     #####B#####
+Y-2 (路由层):     ####<B#####
+
+'=' = 动力铁轨或普通铁轨        '*' = 位于 (x, y, z) 的普通道岔铁轨 RAIL
+'B' = '*' 正下方的实体方块      '<' = 位于 (x-1, y-2, z)、朝西(迎向来车)的墙上告示牌
+```
+
+- 只有正面迎向来车方向的路由器才会生效。可以在方块 `(x, y-2, z)` 的东、南、西、北四个侧面分别贴上不同的路由器牌，各自控制不同来车方向的道岔。
+- 路由器告示牌朝向必须是正方向（`N`、`S`、`E`、`W`），斜向放置会被拒绝。
+
+### 3.2 路由器告示牌格式
+
+v2.0 路由器**按线路隔离**，最多支持 **2 条规则**：
+
+```text
+[Metro:router]
+<线路名>
+<规则 1>
+<规则 2>
+```
+
+- **第 1 行**：`[Metro:router]`（不区分大小写）。
+- **第 2 行**：`<线路名>`（必须是已存在的线路）。该路由器仅对属于 `<线路名>` 的地铁矿车生效，多条线路共轨通过同一道岔时互不干扰。
+- **第 3-4 行**：最多 2 条路由规则（留空表示无规则）。自上而下依次匹配，**首条命中的规则生效**；若均未命中，则不改变铁轨形状。
+
+### 3.3 规则语法与开放式末尾范围
+
+每条非空规则的语法为：
+
+```text
+[目标列表]<方向>
+```
+
+- **`目标列表`**（可选，以英文逗号 `,` 分隔的从 0 开始站点序号）：
+  - **精确序号**：`5`（匹配 `#5` 号站，`k >= 0`）。
+  - **闭合区间**：`1-3`（匹配 `#1`、`#2`、`#3`，需满足 `0 <= a < b`）。
+  - **开放式末尾范围（v2.0 新增）**：`9-`（匹配所有序号 `>= 9` 的站点）。**仅允许作为目标列表的最后一项**，例如 `1-3,5,7,9-SW`。
+  - **通配 / 全部匹配**：省略目标列表（例如直接写 `SE`），表示匹配该线路的任意站点。告示牌上会渲染为 `[*]SE`（输入 `[*]SE` 同样被接受）。
+- **`方向`**（不区分大小写，共支持 16 种代码）：
+
+| 类别 | 代码 | 切换后的铁轨形状 |
+|---|---|---|
+| 直线 | `N`, `S` | `NORTH_SOUTH` |
+| 直线 | `E`, `W` | `EAST_WEST` |
+| 弯道 | `NE`, `NW`, `SE`, `SW` | `NORTH_EAST`, `NORTH_WEST`, `SOUTH_EAST`, `SOUTH_WEST` |
+| 上坡 | `AN`, `AS`, `AE`, `AW` | `ASCENDING_NORTH`, `ASCENDING_SOUTH`, `ASCENDING_EAST`, `ASCENDING_WEST` |
+| 下坡 | `DN`, `DS`, `DE`, `DW` | 自动映射为相反方向的上坡铁轨（例如 `DE` -> `ASCENDING_WEST`，`DN` -> `ASCENDING_SOUTH`） |
+
+示例：
+
+```text
+[Metro:router]
+Line1
+1-3,5,7,9-SW
+SE
+```
+
+- `Line1` 上前往 `#1`、`#2`、`#3`、`#5`、`#7` 以及 `#9` 及以上站点的矿车，会将道岔切换为 `SW`。
+- `Line1` 上其余所有矿车，会将道岔切换为 `SE`（告示牌显示为 `[*]SE`）。
+
+### 3.4 站点增删自动平移与安全前瞻
+
+- **在 `k` 号位插入站点**：精确目标 `>= k` 自动 `+1`；闭合区间 `[a, b]` 在 `a >= k` 时平移为 `[a+1, b+1]`，在 `a < k <= b` 时扩展为 `[a, b+1]`；开放区间 `a-` 在 `k <= a` 时平移为 `(a+1)-`。
+- **删除 `k` 号位站点**：移除精确目标 `k` 并将 `> k` 的目标 `-1`；闭合区间自动收缩或平移（宽度为 1 时折叠为精确值）；开放区间 `a-` 在 `k < a` 时平移为 `(a-1)-`。若一条带目标的规则所有目标都被删空，该行会变为**空规则**（绝不会误变为全匹配）。
+- 受影响的路由器告示牌会自动刷新显示。
+- **临近切换与只读加速前瞻**：道岔只在矿车距离 1-2 格时即时切换，不会提前十几格干扰其他列车；速度前瞻完全只读，在弯道、坡道、预测的路由转向、未充能动力铁轨（刹车轨）、未加载区块及终点站前会自动提前减速。
+
+---
+
+## 4. 完整命令参考与 Tab 补全
+
+输入 `/metro` 或 `/metro help` 可查看按当前玩家语言显示的命令帮助。
+
+### 4.1 命令列表
+
+| 命令 | 说明 | 所需权限 |
+|---|---|---|
+| `/metro list` | 列出所有地铁线路及模式、速度、站点/站台/路由器数量。 | `metro.info` |
+| `/metro info <线路> [verbose]` | 查看线路的站点、站台（`P1`、`P2` ...）及当前目的地。加 `verbose` 可查看各站台坐标与全部路由器（`R1`、`R2` ...）及规则。 | `metro.info`（加 `verbose` 另需 `metro.info.verbose`） |
+| `/metro mode <线路> [normal\|loop\|oneway]` | 查看线路当前模式，或修改模式并自动刷新受影响的站台牌。 | 查看：`metro.info` 或对应 `mode` 权限；修改：`metro.mode` / `metro.mode.<线路>` / `metro.own.mode` |
+| `/metro speed <线路> [速度]` | 查看线路当前速度，或修改巡航速度（范围 `0.1` .. `cart.max-speed`）。 | 查看：`metro.info` 或对应 `speed` 权限；修改：`metro.speed` / `metro.speed.<线路>` / `metro.own.speed` |
+| `/metro update [线路] [verbose]` | 非破坏性地校验并刷新告示牌。省略 `<线路>` 更新全部线路；`/metro update verbose` 更新全部线路并输出明细（除非存在名为 `verbose` 的线路）。 | 全部线路：`metro.update`；单条线路：`metro.update` / `metro.update.<线路>` / `metro.own.update` |
+| `/metro remove line <线路> [verbose]` | 移除整条线路及其全部站点、站台和路由器。 | `metro.remove` / `metro.remove.<线路>` / `metro.own.remove` |
+| `/metro remove station <线路> <站点> [站台] [verbose]` | 移除站点（及其全部站台），或附加 `<站台>`（`P<n>`）快捷移除单个站台。移除线路最后一个站点时会自动删除空线路及全部路由器。 | `metro.remove` / `metro.remove.<线路>` / `metro.own.remove` |
+| `/metro remove platform <线路> <站点> <站台> [verbose]` | 移除指定站台（`P<n>`）。若该站台是站点最后一个站台，命令会拒绝执行并提示改用 `remove station`。 | `metro.remove` / `metro.remove.<线路>` / `metro.own.remove` |
+| `/metro remove router <线路> <路由器> [verbose]` | 移除指定路由器（`R<n>`）。 | `metro.remove` / `metro.remove.<线路>` / `metro.own.remove` |
+| `/metro reload` | 重载 `config.yml` 和 `plugins/Metro/messages/*.yml`（不覆盖管理员文件）并重新同步第三方联动。 | `metro.reload` |
+| `/metro debug [on\|off\|compat\|storage]` | 查看或开关实时调试日志（`on`/`off`），查看服务端兼容适配器诊断（`compat`），或查看当前存储后端与实体统计（`storage`）。 | `metro.reload` |
+
+### 4.2 参数语法与智能 Tab 补全
+
+- **无 `--` 前缀，无 `force` 参数**：`verbose` 始终作为普通末尾单词使用（如 `/metro info Line1 verbose`，不接受 `--verbose`）。
+- **站点选择器（`<站点>`）**：
+  - 含空格的多词站名请使用双引号或单引号包裹：`/metro remove station Line1 "Central Street"`
+  - 也支持用 `#<序号>` 按 0 基序号直接选中：`/metro remove station Line1 #1`
+- **站台与路由器编号**：
+  - 站台编号格式为 `P1`、`P2` ...（从 1 开始，自动复用最小空闲编号）。
+  - 路由器编号格式为 `R1`、`R2` ...（从 1 开始，自动复用最小空闲编号）。
+- **非破坏性操作**：管理员命令（`update`、`mode`、`remove`）允许按需加载区块以更新或清空告示牌，绝不凭空重建已缺失的方块；移除实体时仅清空告示牌文字并取消打蜡，保留原告示牌方块。
+- **Tab 补全**：严格按权限与前缀过滤，仅替换当前正在输入的 token；多词带引号站名补全不会重复拼接已输入单词，同时提供 `#<序号>`、模式名、速度预设、`P<n>`、`R<n>` 与 `verbose` 提示。
+
+---
+
+## 5. 权限参考
+
+| 权限节点 | 默认值 | 说明 |
+|---|---|---|
+| `metro.use` | `true` | 选择目的地、发车、乘车及使用闸机。 |
+| `metro.info` | `true` | 使用 `/metro list`、`/metro info`，以及查看线路模式与速度。 |
+| `metro.info.verbose` | `op` | 在 `/metro info <线路> verbose` 中查看坐标与路由器详情。 |
+| `metro.create` | `op` | 创建 `[Metro]` 站台牌与 `[Metro:router]` 路由器牌。 |
+| `metro.destroy` | `op` | 物理破坏地铁告示牌（以及绕过 `integration.worldedit.protect: true` 限制）。 |
+| `metro.remove` | `op` | 使用 `/metro remove` 移除任意线路、站点、站台或路由器。 |
+| `metro.speed` | `op` | 修改任意线路的速度。 |
+| `metro.mode` | `op` | 修改任意线路的模式。 |
+| `metro.update` | `op` | 校验并刷新任意线路（或全部线路）。 |
+| `metro.speed.<线路名>` | `false` | 仅修改指定 `<线路名>` 的速度（动态节点，不区分大小写）。 |
+| `metro.mode.<线路名>` | `false` | 仅修改指定 `<线路名>` 的模式（动态节点，不区分大小写）。 |
+| `metro.update.<线路名>` | `false` | 仅校验并刷新指定 `<线路名>`（动态节点，不区分大小写）。 |
+| `metro.remove.<线路名>` | `false` | 仅移除指定 `<线路名>` 或其下属站点/站台/路由器（动态节点，不区分大小写）。 |
+| `metro.own.speed` | `false` | 修改自己所创建线路的速度（`creator_uuid == 玩家`）。 |
+| `metro.own.mode` | `false` | 修改自己所创建线路的模式。 |
+| `metro.own.update` | `false` | 校验并刷新自己所创建的线路。 |
+| `metro.own.remove` | `false` | 移除自己所创建线路及其站点、站台和路由器。 |
+| `metro.fare.free` | `false` | 乘车免票（启用计费模块时生效）。 |
+| `metro.reload` | `op` | 使用 `/metro reload` 与 `/metro debug`。 |
+| `metro.admin` | `op` | 管理员父权限，自动包含以上全部权限节点。 |
+
+### 防冲突权限判定顺序
+
+对于按线路生效的操作（`speed`、`mode`、`update`、`remove`），Metro 严格按以下顺序判定权限：
+
+```text
+metro.admin  或  metro.<操作>  或  metro.<操作>.<线路名>  或  (metro.own.<操作> 且 玩家为该线路创建者)
+```
+
+由于线路名禁止包含 `.`、`*` 和空格，`metro.<操作>.<线路名>` 始终是 3 段节点，绝不会注入通配符，也不会与 `metro.create`、`metro.destroy`、`metro.own.*` 或 `metro.info.verbose` 产生冲突（即便某条线路命名为 `create`、`destroy`、`own` 或 `verbose`）。
+
+---
+
+## 6. 存储后端与 Bubbler 集成
+
+Metro v2.0 以**实体 / 行级粒度**执行原子持久化（不再每次改动都整库重写），所有写入经单线程 FIFO `PersistenceExecutor` 顺序落盘，并在插件关闭时完整刷盘退出。
+
+### 6.1 SQLite WAL（默认）
+
+- 配置：`storage.backend: sqlite`，数据文件位于 `plugins/Metro/metro.db`。
+- 复用**服务端自带的 `org.sqlite.JDBC` 驱动**（JAR 零内嵌驱动体积）。
+- 启用 `PRAGMA journal_mode=WAL`、`PRAGMA synchronous=NORMAL`（可选 `FULL`）、`PRAGMA foreign_keys=ON`、`PRAGMA busy_timeout=5000`，使用兼容 SQLite 3.18+ 的基础 SQL 语法。
+- 数据表：`schema_meta`、`metro_lines`、`metro_stations`、`metro_platforms`、`metro_routers`、`metro_open_doors`。
+- 若服务端环境中缺少 SQLite JDBC 驱动或原生库，Metro 会打印警告并**自动回退至 Bitcask WAL**。
+
+### 6.2 纯 Java Bitcask WAL
+
+- 配置：`storage.backend: bitcask`，数据文件位于 `plugins/Metro/metro.wal`。
+- 100% 纯 Java 实现，不依赖任何外部驱动或原生库，适用于任意架构与系统。
+- 追加写事务日志格式（8 字节 `MWAL` 文件头，记录帧含 `magic`、`type` [`PUT`/`DEL`/`TX_BEGIN`/`TX_COMMIT`]、`CRC32`、键与值），每次事务提交后执行 `FileChannel.force(true)` 刷盘，并通过独占文件锁 `metro.wal.lock` 防止多实例误写。
+- 崩溃恢复时会重放已提交事务并截断未提交或半截尾部（遇到魔数或 CRC 损坏时会先保存 `.corrupt-*` 备份以便排查）。
+- 当文件达到 `compact-min-bytes`（默认 `262144` 字节 / 256 KB）且失效记录比例达到 `compact-dead-ratio`（默认 `0.5`）时，自动将存活数据压缩至 `metro.wal.compact` 并原子替换。
+- 键前缀空间：`L:<uuid>`、`S:<uuid>`、`P:<uuid>`、`R:<uuid>`、`D:<worldUuid>:<x>:<y>:<z>`、`M:<name>`。
+
+### 6.3 编解码器与 Bubbler 集成（`src/main/bubbler/metro.bb`）
+
+Bitcask 中每条记录的值均带有 2 字节前缀头：`codecId(1) | schemaVersion(1)`。解码器按 `codecId` 自动分派，因此同一个 WAL 文件可无缝混读或切换编解码器。
+
+- `storage.bitcask.codec: builtin`（默认，`codecId = 1`）：基于 Java `DataOutputStream` / `DataInputStream` 的带版本号大端二进制编解码器（`BuiltinBinaryCodec`）。
+- `storage.bitcask.codec: bubbler`（`codecId = 2`）：基于 [xaxys/bubbler](https://github.com/xaxys/bubbler) v3.2.0+ 从 `src/main/bubbler/metro.bb` 生成的高性能紧凑结构体编解码器（`BubblerRecordCodec`）。
+
+修改 `src/main/bubbler/metro.bb` 后，可使用 Bubbler v3.2.0+ 重新生成 Java 源码：
+
+```bash
+bubbler -t java -memcpy -o src/main/java src/main/bubbler/metro.bb
+```
+
+由于 Bubbler 结构体不支持就地模式演进，Metro 始终在 Bubbler 数据前保留 `schemaVersion` 字节以确保后续版本可平滑升级。
+
+### 6.4 跨存储后端自动导入
+
+如需在 `sqlite` 与 `bitcask` 之间切换，只需修改 `config.yml` 中的 `storage.backend` 并重启服务器：若目标后端为空而另一后端文件存在数据，Metro 会在启动时自动执行一次性原子导入并记录日志。
+
+---
+
+## 7. 旧版数据迁移指南（v1.1.x - v1.4.4）
+
+Metro v2.0 内置零依赖旧版迁移器（`LegacyDbMigrator`），可将 **v1.1.x 至 v1.4.4** 生成的 `plugins/Metro/db.bin`（V0 / V1 Java 序列化格式）自动迁移至 v2.0 存储。
+
+> **注意**：暂不支持自动迁移 v1.5.x 使用 MapDB 生成的 `db_v2.bin`。
+
+### 自动迁移流程与安全保证
+
+启动时，若存在 `plugins/Metro/db.bin`、配置 `migration.enabled: true`（默认）且当前 v2.0 存储为空：
+
+1. **SHA-256 校验备份**：先将 `db.bin` 复制为 `db.bin.bak-<时间戳>` 并校验 SHA-256 摘要，随后仅从校验通过的备份文件读取数据。
+2. **白名单安全反序列化**：兼容无显式 `serialVersionUID` 的 V0 与带 SUID 的 V1 格式，通过严格类白名单拒绝任意未授权类及动态代理。
+3. **字段转换与修复**：
+   - `isLoop` 映射为 `LOOP` 模式，否则为 `NORMAL`。
+   - 缺失、非法或 `<= 0` 的速度自动修正为 `0.4`；超出 `[0.1, cart.max-speed]` 的速度会裁剪并记入日志。
+   - `IncDire` 按 1:1 映射为 `launchDirection`（`NORTH -> N`、`SOUTH -> S`、`EAST -> E`、`WEST -> W`，修复旧迁移器方向反转问题）。
+   - 每个有效旧站点转换为一个 `MetroStation` 加一个双向 `BOTH` 站台（`P1`）；告示牌朝向在对应区块首次加载时惰性解析补全。
+   - 损坏或重复的单个条目会被跳过并打印警告，不会导致整库迁移失败。
+4. **原子提交与重命名**：所有迁移数据连同备份 SHA-256 元数据在同一原子批次中提交；仅在提交成功后才将 `db.bin` 重命名为 `db.bin.migrated-<时间戳>`。非空的 v2.0 存储绝不会被覆盖。
+
+### 关于 v1.4.x 旧版路由器告示牌
+
+v1.4.4 的 `[Metro:router]` 仅存在于世界告示牌中，**并未保存在 `db.bin` 内**。升级后有两种处理方式：
+
+1. **推荐**：按 v2.0 新格式重新放置路由器告示牌（第 2 行填写 `<线路名>`，第 3-4 行填写最多 2 条规则）。
+2. **惰性自动接管**：在 `config.yml` 中开启 `migration.adopt-legacy-routers: true`。当矿车首次经过未注册的旧版路由器告示牌时，Metro 会自动将其接管注册到当前矿车所属线路（支持 1-2 条规则的 v1.4.4 牌及带线路名的 v1.5.x 牌）、持久化并重新渲染。注意：原 v1.4.4 中写满 3 行规则的路由器无法直接放入 v2.0 的 2 行规则格式，需要手动重建。
+
+---
+
+## 8. 配置与多语言（i18n）
+
+### 8.1 多语言文件（`messages/<locale>.yml`）
+
+- 插件自带 `en_us.yml` 与 `zh_cn.yml`，首次启动时释放至 `plugins/Metro/messages/` 且永不覆盖管理员修改。
+- **自动识别玩家客户端语言**：开启 `locale.use-client-locale: true`（默认）后，通过 `Player#getLocale()` 与 `PlayerLocaleChangeEvent` 为每位玩家显示其客户端对应的语言。
+- **回退顺序**：完整语言代码（`xx_yy`，如 `zh_tw`）-> 语言前缀（`xx`，如 `zh`）-> `locale.default` -> `en_us`。
+- **告示牌与控制台日志**：世界中的告示牌文字、矿车名称和控制台日志始终使用 `locale.default`。
+- **添加自定义语言**：复制 `en_us.yml` 为 `plugins/Metro/messages/<语言代码>.yml`（例如 `ja_jp.yml`、`zh_tw.yml`，UTF-8 编码），使用 `&` 颜色代码和带序号占位符（`%1$s`、`%2$d`）翻译后执行 `/metro reload` 即可生效。
+  - 缺失的键会在运行时自动从插件默认文件补全。
+  - 将任意消息设为 `''` 即可静默该提示。
+  - 模板格式错误绝不会导致插件报错崩溃，会自动回退到 `en_us` 并提示一次警告。
+
+### 8.2 `config.yml` 核心配置项一览
+
+配置文件中的非法值会自动回退到默认值并输出警告日志。
+
+| 配置项 | 默认值 | 说明 |
+|---|---|---|
+| `debug` | `false` | 调试日志开关（也可通过 `/metro debug on\|off` 实时切换）。 |
+| `locale.default` | `en_us` | 控制台日志、告示牌文字及默认回退语言。 |
+| `locale.use-client-locale` | `true` | 是否按每位玩家的 Minecraft 客户端语言发送提示消息。 |
+| `storage.backend` | `sqlite` | 存储引擎：`sqlite`（默认，复用服务端 SQLite WAL）或 `bitcask`（纯 Java WAL）。 |
+| `storage.sqlite.file` | `metro.db` | SQLite 数据库文件名（位于 `plugins/Metro/` 下）。 |
+| `storage.sqlite.synchronous` | `NORMAL` | SQLite 同步级别：`NORMAL`（高效且 WAL 安全）或 `FULL`。 |
+| `storage.sqlite.busy-timeout-ms` | `5000` | SQLite 锁等待超时（毫秒，`0..60000`）。 |
+| `storage.bitcask.file` | `metro.wal` | Bitcask WAL 文件名。 |
+| `storage.bitcask.codec` | `builtin` | Bitcask 记录编解码器：`builtin` 或 `bubbler`。 |
+| `storage.bitcask.compact-min-bytes` | `262144` | 触发自动压缩所需的最小 WAL 文件大小（字节）。 |
+| `storage.bitcask.compact-dead-ratio` | `0.5` | 触发自动压缩所需的失效记录比例（`0.05..0.95`）。 |
+| `cart.default-speed` | `0.4` | 新建线路的默认速度（`0.1 .. max-speed`）。 |
+| `cart.max-speed` | `2.0` | 允许设置的线路最大速度（`0.1 .. 10.0`）。 |
+| `cart.ascending-max-speed` | `0.6` | 上坡铁轨最大速度限制（`0.1 .. 10.0`）。 |
+| `cart.descending-max-speed` | `1.2` | 下坡铁轨最大速度限制（`0.1 .. 10.0`）。 |
+| `cart.adjust-length` | `12` | 弯道与坡道前用于平滑减速的前瞻格数（`0..64`）。 |
+| `cart.buffer-length` | `3` | 到达终点站前的缓冲减速格数（`0..32`）。 |
+| `cart.idle-timeout-seconds` | `15` | 站台空矿车无人乘坐时的自动清理秒数（`1..3600`）。 |
+| `cart.stall-timeout-ticks` | `40` | 矿车在非站点位置卡滞多少 tick 后由看门狗终止行程（`10..1200`）。 |
+| `cart.auto-board` | `false` | 发车时是否自动将玩家坐入矿车。 |
+| `cart.announce-mode` | `actionbar` | 过站与到站提示方式：`actionbar`、`title` 或 `none`。 |
+| `sign.allow-hanging-signs` | `true` | 在 MC 1.20+ 上除墙上告示牌外是否允许使用悬挂告示牌。 |
+| `sign.wax-signs` | `true` | 在 MC 1.20+ 上是否自动为地铁告示牌打蜡防误编辑。 |
+| `disabled-worlds` | `[]` | 禁用地铁创建、破坏与乘车功能的世界名称列表。 |
+| `migration.enabled` | `true` | 当存储为空时是否自动迁移旧版 V0/V1 `db.bin`。 |
+| `migration.adopt-legacy-routers` | `false` | 矿车经过时是否惰性接管旧版世界中的路由器告示牌。 |
+| `integration.*` | （见第 9 节） | 各第三方插件联动的启用开关与细分选项。 |
+| `fare.*`, `psd.*` | `enabled: false` | 为后续可选乘车计费与屏蔽门/信号模块预留的配置段（默认关闭）。 |
+
+---
+
+## 9. 第三方插件联动
+
+所有第三方插件均为可选依赖（`softdepend`），仅在目标插件已启用时按需动态绑定；单个联动发生异常时仅禁用该联动本身，不影响 Metro 核心功能。可在 `config.yml` 的 `integration.<名称>.enabled` 中分别开关。
+
+### 9.1 PlaceholderAPI
+
+- 配置：`integration.placeholderapi.enabled: true`
+- 标识符：`metro`（`persist() = true`）。
+- 全部变量严格读取自线程安全的 `RegistrySnapshot`（**100% 异步线程安全**，不会在异步线程调用 Bukkit 世界或实体 API）。
+
+| 变量 | 作用域 | 说明 |
+|---|---|---|
+| `%metro_in_metro%` | 玩家 | 玩家当前正在乘坐地铁时返回 `true`，否则返回 `false`。 |
+| `%metro_line%` | 玩家 | 玩家当前乘坐的线路名（未乘车时为空字符串）。 |
+| `%metro_origin%` | 玩家 | 当前行程的始发站名称（未乘车时为空）。 |
+| `%metro_destination%` | 玩家 | 当前行程的终点站名称（未乘车时为空）。 |
+| `%metro_current_station%` | 玩家 | 最近经过 / 当前所在站点名称（无或未乘车时为空）。 |
+| `%metro_next_station%` | 玩家 | 当前行程的下一站名称（无或未乘车时为空）。 |
+| `%metro_direction%` | 玩家 | 当前行驶方向简码（`N`、`S`、`E`、`W`、`NE`、`AE` 等；未乘车时为空）。 |
+| `%metro_speed%` | 玩家 | 当前线路速度，保留两位小数，如 `0.40`（未乘车时为空）。 |
+| `%metro_line_mode%` | 玩家 | 当前线路模式：`normal`、`loop` 或 `oneway`（未乘车时为空）。 |
+| `%metro_lines_count%` | 全局 | 服务器中已注册的地铁线路总数。 |
+| `%metro_stations_count%` | 全局 | 服务器中已注册的站点总数。 |
+| `%metro_platforms_count%` | 全局 | 服务器中已注册的站台总数。 |
+| `%metro_routers_count%` | 全局 | 服务器中已注册的路由器总数。 |
+| `%metro_active_carts%` | 全局 | 当前正在运行或等候的地铁矿车数量。 |
+| `%metro_line_<name>_stations%` | 线路 | 指定线路 `<name>` 的站点数量（忽略大小写；线路不存在时为空）。 |
+| `%metro_line_<name>_speed%` | 线路 | 指定线路 `<name>` 的速度，保留两位小数（线路不存在时为空）。 |
+| `%metro_line_<name>_mode%` | 线路 | 指定线路 `<name>` 的模式（`normal` / `loop` / `oneway`；线路不存在时为空）。 |
+
+### 9.2 领地与区域保护插件
+
+Metro 会在 `CREATE`（创建地铁告示牌）、`DESTROY`（破坏地铁告示牌及支撑方块）、`USE`（选站与发车）和 `ENTER_REGION`（行车跨区检查，及开启 `integration.protection.check-destination-move: true` 时的发车前目的地权限预检）时检查区域保护。
+
+- **Residence**（同时支持 v4 与 v5/v6，基于缓存 `MethodHandle` 自动适配）：
+  - 自动注册自定义权限标志 `metro-use` 与 `metro-build`（标志名可在 `integration.residence.flags` 中自定义）。
+  - 当自定义标志未显式设置且 `fallback-native: true` 时，自动回退检查 Residence 原生 `use`、`destroy`、`build` 标志。
+  - 完整支持领地所有权、**世界级（荒野）全局标志**，以及 `resadmin` 管理员绕过（`resadmin-bypass: true`）。
+  - **`move: false` 矿车看门狗**：Metro 永不取消 `VehicleExitEvent`；若矿车遇到禁止进入（`move: false`）的领地或被 Residence 弹出，跨区检查与卡滞看门狗会立即停止加速、提示玩家一次、结束行程并安全清理矿车。
+- **WorldGuard 7**：
+  - 在 `onLoad()` 阶段自动注册自定义 `StateFlag`：`metro-use`（默认允许）与 `metro-build`（默认未设置，回退到 WorldGuard 原生建筑检查）。
+  - 支持 `SessionManager#hasBypass` 与 `Flags.ENTRY`。
+  - **`entry: deny` 矿车看门狗**：若矿车撞上或被 `entry: deny` 区域边界弹回，跨区检查与位移感知卡滞看门狗会停止加速、提示玩家一次并清理矿车，彻底杜绝边界死循环抖动。
+- **GriefPrevention**：自动适配 `>= 16.18`（`Claim#checkPermission`）与 `< 16.18`（`allowBuild` / `allowAccess`）。
+- **Towny**：通过 `PlayerCacheUtil` 将 `CREATE` / `DESTROY` / `USE` 映射至 Towny 的 `BUILD` / `DESTROY` / `SWITCH`。
+- **Lands**：在 `onLoad()` 阶段注册自定义 `RoleFlag`（`metro_use`、`metro_build`），并通过 `Area#hasRoleFlag` 校验创建、破坏、使用与进入权限。
+- **PlotSquared**（v6 / v7）：校验地皮归属、信任成员、黑名单玩家及 `plots.admin.*` 管理权限。
+- **通用回退探测**（`integration.protection.generic-event-probe: false`）：为未专门适配的保护插件提供的可选模拟 `BlockBreakEvent` 探测。默认关闭，以免触发第三方方块日志或反作弊误报（Metro 自身的破坏监听器会自动忽略该模拟事件）。
+
+### 9.3 CoreProtect
+
+- 配置：`integration.coreprotect.enabled: true`，`actor-name: '#metro'`。
+- 在 CoreProtect 已启用、API 已开启且 `APIVersion() >= 6` 时自动激活。
+- 优先使用 `BlockState` 重载接口，确保执行 `/co rollback` 时可完整恢复告示牌文字（旧版 API v6+ 自动回退）。
+- 告示牌修改与清空会记录 `logRemoval(旧状态)` + `logPlacement(新状态)`，归属到对应玩家，控制台或自动刷新归属到 `#metro`。
+- 发车操作通过 `logInteraction(玩家, 告示牌位置)` 记录交互日志。
+- 破坏拦截运行在 `EventPriority.HIGH`（早于 CoreProtect 的 `MONITOR`），被拦截的破坏不会污染审计日志。
+
+### 9.4 WorldEdit 与 FastAsyncWorldEdit（FAWE）
+
+- 配置：`integration.worldedit.enabled: true`，`protect: false`。
+- 通过轻量级 `AbstractDelegateExtent` 挂载 `EditSessionEvent`（`BEFORE_CHANGE`），对非地铁坐标执行 O(1) 零分配的压缩坐标查询。
+- **自动同步模式（`protect: false`，默认）**：允许 WorldEdit / FAWE 正常编辑，并在提交后调度主线程校验任务，自动清理被清除的地铁告示牌记录、刷新受影响的站台与路由器牌并记录汇总日志（完整兼容同步 WorldEdit 与多 tick / 异步 FAWE 会话）。
+- **保护模式（`protect: true`）**：阻止无 `metro.destroy` 权限的操作者通过 WorldEdit / FAWE 修改已注册的地铁告示牌，并在每次编辑会话中提醒一次。
+
+---
+
+## 10. 从源码构建
+
+Metro 使用 Gradle（内置 Gradle Wrapper 8.5）构建，输出目标为 **Java 8 字节码**（`options.release = 8`）。请使用 JDK 8 或更新版本构建（推荐使用 JDK 17/18+ 以运行完整测试套件并读取 WorldGuard 7 仅编译期依赖元数据）。
+
+```bash
+# Linux / macOS
+./gradlew clean build
+
+# Windows
+gradlew.bat clean build
+```
+
+构建产物输出路径：
+
+```text
+build/libs/Metro-2.0.0.jar
+```
+
+`build` 任务会自动执行：
+
+- `compileJava`（针对 Spigot 1.13.2 API，输出 `--release 8` 字节码）与 `compileV1_20Java`（针对 Spigot 1.20.1 API，输出 `--release 8` 字节码）。
+- `test`（完整 JUnit 5 测试套件，包含 `SourceScanTest` 与 `MessageCatalogIntegrityTest`）。
+- `verifyJar`（校验 JAR 中全部 `.class` 均为 Java 8 字节码 `major <= 52` 且不包含任何 Shade 进来的第三方类）。
