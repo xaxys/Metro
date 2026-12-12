@@ -246,6 +246,9 @@ integration:
     denied-destroy: '&cRegion protection prevents breaking Metro signs here.'
     denied-use: '&cRegion protection prevents using Metro here.'
     denied-destination: '&cRegion protection prevents entering destination &f%1$s&c.'
+    hook-error: 'Protection hook %1$s failed during %2$s check (%3$s).'
+    flags-registered: 'Registered custom protection flags for %1$s: %2$s.'
+    generic-probe-enabled: 'Generic synthetic BlockBreakEvent protection probe is enabled; this may trigger third-party block loggers or anti-cheat plugins.'
   worldedit:
     protected: '&cWorldEdit cannot modify Metro signs without metro.destroy permission.'
     reconciled: 'WorldEdit edit affected %1$d Metro position(s): %2$d removed, %3$d refreshed.'

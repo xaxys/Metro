@@ -246,6 +246,9 @@ integration:
     denied-destroy: '&c区域保护不允许你在此处破坏地铁告示牌。'
     denied-use: '&c区域保护不允许你在此处使用地铁。'
     denied-destination: '&c区域保护不允许进入目的地 &f%1$s&c。'
+    hook-error: '区域保护联动 %1$s 在执行 %2$s 检查时发生错误（%3$s）。'
+    flags-registered: '已为 %1$s 注册自定义保护标志：%2$s。'
+    generic-probe-enabled: '已启用通用模拟 BlockBreakEvent 保护探测，该选项可能触发第三方方块日志或反作弊插件。'
   worldedit:
     protected: '&c没有 metro.destroy 权限，无法通过 WorldEdit 修改地铁告示牌。'
     reconciled: 'WorldEdit 改动影响了 %1$d 个地铁位置：清理 %2$d 处，刷新 %3$d 处。'
