@@ -120,8 +120,13 @@ command:
   debug:
     status: '&7当前调试日志状态：&f%1$s&7。'
     toggled: '&a调试日志已设为 &f%1$s&a。'
+    state-on: '开启 (on)'
+    state-off: '关闭 (off)'
     compat: '&7兼容层：服务端 &f%1$s&7，告示牌适配器 &f%2$s&7。'
     storage: '&7存储：引擎 &f%1$s&7，线路 &f%2$d&7，站点 &f%3$d&7，站台 &f%4$d&7，路由 &f%5$d&7。'
+    entry: '&7- &f%1$s&7: &b%2$s'
+  error:
+    unclosed-quote: '&c命令参数中存在未闭合的引号。'
 
 service:
   sign:
@@ -285,6 +290,8 @@ log:
   plugin:
     enabled: 'Metro v%1$s 已启用（服务端 %2$s）。'
     disabled: 'Metro 已卸载。'
+    startup-failed: 'Metro 启动失败（%1$s），已禁用插件。'
+    command-missing: 'plugin.yml 中未注册 /metro 命令。'
   service:
     mutation: '[%1$s] %2$s'
     chunk-reconciled: '已校验世界 %3$s 区块 (%1$d, %2$d)：刷新 %4$d 块，补全朝向 %5$d 处，缺失 %6$d 块。'

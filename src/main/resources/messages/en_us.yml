@@ -120,8 +120,13 @@ command:
   debug:
     status: '&7Debug logging is currently &f%1$s&7.'
     toggled: '&aDebug logging is now &f%1$s&a.'
+    state-on: 'on'
+    state-off: 'off'
     compat: '&7Compat: server &f%1$s&7, sign adapter &f%2$s&7.'
     storage: '&7Storage: backend &f%1$s&7, lines &f%2$d&7, stations &f%3$d&7, platforms &f%4$d&7, routers &f%5$d&7.'
+    entry: '&7- &f%1$s&7: &b%2$s'
+  error:
+    unclosed-quote: '&cUnclosed quote in command arguments.'
 
 service:
   sign:
@@ -285,6 +290,8 @@ log:
   plugin:
     enabled: 'Metro v%1$s enabled on %2$s.'
     disabled: 'Metro disabled.'
+    startup-failed: 'Metro failed to start (%1$s); disabling plugin.'
+    command-missing: 'Command /metro is not registered in plugin.yml.'
   service:
     mutation: '[%1$s] %2$s'
     chunk-reconciled: 'Chunk (%1$d, %2$d) in %3$s reconciled: %4$d refreshed, %5$d facing fixed, %6$d missing.'
