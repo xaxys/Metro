@@ -1,0 +1,200 @@
+package com.github.xaxys.metro.model;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.UUID;
+
+import org.junit.jupiter.api.Test;
+
+class NameRulesAndEntityTest {
+
+    @Test
+    void lineNameValidation() {
+        assertNull(NameRules.checkLineName("Line1"));
+        assertNull(NameRules.checkLineName("line_1-express"));
+        assertNull(NameRules.checkLineName("\u4e00\u53f7\u7ebf")); // CJK letters
+        assertNull(NameRules.checkLineName("a1234567890123456789012345678901")); // 32 chars
+
+        assertEquals(ErrorCode.LINE_NAME_EMPTY, NameRules.checkLineName(null));
+        assertEquals(ErrorCode.LINE_NAME_EMPTY, NameRules.checkLineName(""));
+        assertEquals(ErrorCode.LINE_NAME_TOO_LONG, NameRules.checkLineName("a12345678901234567890123456789012"));
+        assertEquals(ErrorCode.LINE_NAME_INVALID_CHAR, NameRules.checkLineName("Line 1"));
+        assertEquals(ErrorCode.LINE_NAME_INVALID_CHAR, NameRules.checkLineName("Line\t1"));
+        assertEquals(ErrorCode.LINE_NAME_INVALID_CHAR, NameRules.checkLineName("line.admin"));
+        assertEquals(ErrorCode.LINE_NAME_INVALID_CHAR, NameRules.checkLineName("line*"));
+        assertEquals(ErrorCode.LINE_NAME_INVALID_CHAR, NameRules.checkLineName("*"));
+        assertEquals(ErrorCode.LINE_NAME_INVALID_CHAR, NameRules.checkLineName("a/b"));
+
+        assertEquals("line1", NameRules.lineKey("Line1"));
+    }
+
+    @Test
+    void stationNameValidation() {
+        assertNull(NameRules.checkStationName("Central Station"));
+        assertEquals("Central Station", NameRules.requireStationName("  Central Station  "));
+        assertNull(NameRules.checkStationName("\u4e2d\u592e\u7ad9 1"));
+        assertNull(NameRules.checkStationName("St. Mary's (North)"));
+
+        assertEquals(ErrorCode.STATION_NAME_EMPTY, NameRules.checkStationName(null));
+        assertEquals(ErrorCode.STATION_NAME_EMPTY, NameRules.checkStationName("   "));
+        assertEquals(ErrorCode.STATION_NAME_TOO_LONG, NameRules.checkStationName("123456789012345678901234567890123"));
+        assertEquals(ErrorCode.STATION_NAME_INVALID_CHAR, NameRules.checkStationName("Bad\nName"));
+        String colorName = "Bad" + ((char) 0x00A7) + "aColor";
+        assertEquals(ErrorCode.STATION_NAME_INVALID_CHAR, NameRules.checkStationName(colorName));
+    }
+
+    @Test
+    void metroLineCreatorAndSpeedChecks() {
+        UUID lineId = UUID.randomUUID();
+        UUID creator = UUID.randomUUID();
+        MetroLine line = new MetroLine(lineId, "RedLine", LineMode.NORMAL, MetroLine.DEFAULT_SPEED, creator);
+        assertEquals(creator, line.creatorUuid());
+        assertTrue(line.isCreator(creator));
+        assertFalse(line.isCreator(UUID.randomUUID()));
+
+        MetroLine legacy = line.withCreator(null);
+        assertNull(legacy.creatorUuid());
+        assertFalse(legacy.isCreator(creator));
+
+        assertNull(MetroLine.checkSpeed(0.1, 2.0));
+        assertNull(MetroLine.checkSpeed(2.0, 2.0));
+        assertEquals(ErrorCode.SPEED_NOT_FINITE, MetroLine.checkSpeed(Double.NaN, 2.0));
+        assertEquals(ErrorCode.SPEED_NOT_FINITE, MetroLine.checkSpeed(Double.POSITIVE_INFINITY, 2.0));
+        assertEquals(ErrorCode.SPEED_TOO_LOW, MetroLine.checkSpeed(0.09, 2.0));
+        assertEquals(ErrorCode.SPEED_TOO_HIGH, MetroLine.checkSpeed(2.1, 2.0));
+
+        assertEquals(0.4, MetroLine.requireSpeed(0.4, 2.0));
+        MetroException nanEx = assertThrows(MetroException.class, () -> MetroLine.requireSpeed(Double.NaN, 2.0));
+        assertEquals(ErrorCode.SPEED_NOT_FINITE, nanEx.code());
+        assertEquals(1, nanEx.args().length);
+        assertTrue(Double.isNaN(((Double) nanEx.args()[0]).doubleValue()));
+
+        MetroException lowEx = assertThrows(MetroException.class, () -> MetroLine.requireSpeed(0.05, 2.0));
+        assertEquals(ErrorCode.SPEED_TOO_LOW, lowEx.code());
+        assertEquals(2, lowEx.args().length);
+        assertEquals(Double.valueOf(0.05), lowEx.args()[0]);
+        assertEquals(Double.valueOf(MetroLine.MIN_SPEED), lowEx.args()[1]);
+
+        MetroException highEx = assertThrows(MetroException.class, () -> MetroLine.requireSpeed(2.5, 2.0));
+        assertEquals(ErrorCode.SPEED_TOO_HIGH, highEx.code());
+        assertEquals(2, highEx.args().length);
+        assertEquals(Double.valueOf(2.5), highEx.args()[0]);
+        assertEquals(Double.valueOf(2.0), highEx.args()[1]);
+    }
+
+    @Test
+    void platformSignCodeAndTags() {
+        MetroPlatform.SignCode c1 = MetroPlatform.parseSignCode("1E");
+        assertEquals(Integer.valueOf(1), c1.index());
+        assertEquals(Direction.EAST, c1.launchDirection());
+        assertEquals(PlatformBound.BOTH, c1.bound());
+
+        MetroPlatform.SignCode c2 = MetroPlatform.parseSignCode("0n+");
+        assertEquals(Integer.valueOf(0), c2.index());
+        assertEquals(Direction.NORTH, c2.launchDirection());
+        assertEquals(PlatformBound.FORWARD, c2.bound());
+
+        MetroPlatform.SignCode c3 = MetroPlatform.parseSignCode("12W-");
+        assertEquals(Integer.valueOf(12), c3.index());
+        assertEquals(Direction.WEST, c3.launchDirection());
+        assertEquals(PlatformBound.BACKWARD, c3.bound());
+
+        MetroPlatform.SignCode c4 = MetroPlatform.parseSignCode("w-");
+        assertNull(c4.index());
+        assertEquals(Direction.WEST, c4.launchDirection());
+        assertEquals(PlatformBound.BACKWARD, c4.bound());
+
+        MetroPlatform.SignCode c5 = MetroPlatform.parseSignCode("S");
+        assertNull(c5.index());
+        assertEquals(Direction.SOUTH, c5.launchDirection());
+        assertEquals(PlatformBound.BOTH, c5.bound());
+
+        String[] invalid = {"", "  ", "+", "-", "-1E", "+1E", "1NE", "1E++", "1 E", "999999999999E", "1X"};
+        for (String bad : invalid) {
+            MetroException ex = assertThrows(MetroException.class, () -> MetroPlatform.parseSignCode(bad));
+            assertEquals(ErrorCode.PLATFORM_CODE_INVALID, ex.code(), "Input: " + bad);
+        }
+
+        assertEquals(1, MetroPlatform.parseTagNumber("P1"));
+        assertEquals(14, MetroPlatform.parseTagNumber("p14"));
+        assertEquals(-1, MetroPlatform.parseTagNumber("P0"));
+        assertEquals(-1, MetroPlatform.parseTagNumber("R1"));
+        assertEquals(-1, MetroPlatform.parseTagNumber("P-1"));
+
+        UUID world = UUID.randomUUID();
+        BlockPos signPos = new BlockPos(world, 10, 65, 20);
+        MetroPlatform migrated = new MetroPlatform(
+                UUID.randomUUID(), UUID.randomUUID(), 1, signPos, null, Direction.NORTH, PlatformBound.BOTH, null);
+        assertNull(migrated.signFacing());
+        assertEquals(new BlockPos(world, 10, 64, 20), migrated.railPos());
+        assertEquals("P1", migrated.tag());
+
+        MetroException nonCardinal = assertThrows(MetroException.class, () -> new MetroPlatform(
+                UUID.randomUUID(), UUID.randomUUID(), 1, signPos, Direction.NORTH, Direction.NORTH_EAST,
+                PlatformBound.BOTH, null));
+        assertEquals(ErrorCode.PLATFORM_LAUNCH_NOT_CARDINAL, nonCardinal.code());
+    }
+
+    @Test
+    void routerGeometryAndRuleCount() {
+        UUID world = UUID.randomUUID();
+        BlockPos rail = new BlockPos(world, 100, 70, -50);
+        for (Direction incomingFacing : new Direction[] {
+                Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST}) {
+            BlockPos signPos = MetroRouter.signPosForRail(rail, incomingFacing);
+            MetroRouter router = new MetroRouter(
+                    UUID.randomUUID(),
+                    UUID.randomUUID(),
+                    1,
+                    signPos,
+                    incomingFacing,
+                    RouterRule.parse("0-2E"),
+                    RouterRule.parse("N"));
+            assertEquals(rail, router.targetRailPos());
+            assertEquals(Direction.EAST, router.matchDirection(1));
+            assertEquals(Direction.NORTH, router.matchDirection(5));
+            assertEquals("R1", router.tag());
+        }
+
+        assertEquals(2, MetroRouter.parseTagNumber("R2"));
+        assertEquals(7, MetroRouter.parseTagNumber("r7"));
+        assertEquals(-1, MetroRouter.parseTagNumber("R0"));
+        assertEquals(-1, MetroRouter.parseTagNumber("P1"));
+
+        MetroException badCount = assertThrows(MetroException.class, () -> new MetroRouter(
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                1,
+                rail,
+                Direction.NORTH,
+                Collections.singletonList(RouterRule.empty())));
+        assertEquals(ErrorCode.ROUTER_RULE_COUNT, badCount.code());
+
+        MetroException badFacing = assertThrows(MetroException.class, () -> new MetroRouter(
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                1,
+                rail,
+                Direction.NORTH_EAST,
+                Arrays.asList(RouterRule.empty(), RouterRule.empty())));
+        assertEquals(ErrorCode.ROUTER_FACING_INVALID, badFacing.code());
+    }
+
+    @Test
+    void errorCodesAreAsciiKeys() {
+        for (ErrorCode code : ErrorCode.values()) {
+            String key = code.key();
+            assertTrue(key.startsWith("error."));
+            for (int i = 0; i < key.length(); i++) {
+                char c = key.charAt(i);
+                assertTrue((c >= 'a' && c <= 'z') || c == '.' || c == '-', "Bad key char in " + key);
+            }
+        }
+    }
+}
