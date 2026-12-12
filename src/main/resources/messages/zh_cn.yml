@@ -1,0 +1,234 @@
+# Metro v2.0 简体中文语言文件 (UTF-8)
+# 请使用 '&' 颜色代码与带位置序号的 String.format 占位符 (%1$s, %2$d)。
+# 将任意条目设为 '' 即可静默该提示，缺失的键会自动从插件内默认文件补全。
+
+prefix: '&a[&3&lMetro&a]&r '
+
+common:
+  no-permission: '&c你没有权限执行此操作。'
+  player-only: '&c此操作只能由玩家执行。'
+  world-disabled: '&c当前世界已禁用地铁功能。'
+  unknown-command: '&c未知子命令：&f%1$s&c。请输入 &e/metro&c 查看帮助。'
+  invalid-number: '&c无效的数字：&f%1$s&c。'
+  invalid-speed: '&c无效的速度 &f%1$s&c，允许范围为 &e%2$.2f&c 到 &e%3$.2f&c。'
+  invalid-mode: '&c无效的线路模式 &f%1$s&c，可选值：&enormal&c，&eloop&c，&eoneway&c。'
+  invalid-line-name: '&c无效的线路名 &f%1$s&c，需为 1-32 个字符且不能包含空格、点号或星号。'
+  invalid-station-name: '&c无效的站名 &f%1$s&c，需为 1-32 个非控制字符。'
+  invalid-platform-tag: '&c无效的站台编号 &f%1$s&c，格式应为 &eP<数字>&c。'
+  invalid-router-tag: '&c无效的路由器编号 &f%1$s&c，格式应为 &eR<数字>&c。'
+  line-not-found: '&c未找到地铁线路 &f%1$s&c。'
+  station-not-found: '&c线路 &f%2$s&c 中未找到站点 &f%1$s&c。'
+  platform-not-found: '&c线路 &f%3$s&c 的站点 &f%2$s&c 中未找到站台 &f%1$s&c。'
+  router-not-found: '&c线路 &f%2$s&c 中未找到路由器 &f%1$s&c。'
+  reloaded: '&a已重载配置与 %2$d 个语言文件（默认语言：&f%1$s&a）。'
+  mode:
+    normal: '普通 (normal)'
+    loop: '环线 (loop)'
+    oneway: '单向 (oneway)'
+  bound:
+    both: '双向'
+    forward: '上行 (+)'
+    backward: '下行 (-)'
+
+sign:
+  title: '&a[&3&lMetro&a]'
+  error: '[&4地铁牌格式错误&r]'
+  bound:
+    both: ''
+    forward: '+'
+    backward: '-'
+  platform:
+    line-header: '%1$s &7[%2$d%3$s]'
+    destination: '&8> &5%1$s &8<'
+    arrival-only: '&7[仅限下车]'
+    station: '%1$s'
+  router:
+    title: '&a[&3&lMetro&a]'
+    line: '%1$s'
+    rule: '&l%1$s'
+    rule-empty: ''
+    match-all: '[*]%1$s'
+  gate:
+    title: '&a[&3&lMetro&a]'
+    line-header: '%1$s &7[%2$s]'
+    destination: '&8> &5%1$s &8<'
+    destination-fare: '&8> &5%1$s &6(%2$s)&8<'
+    arrival-only: '&7[仅限下车]'
+    station: '%1$s'
+  signal:
+    title: '&a[&3&lMetro&a]'
+    line: '%1$s'
+    station: '%1$s &7[%2$s]'
+    state-on: '&a[有车]'
+    state-off: '&7[空闲]'
+
+command:
+  help:
+    header: '&8----- &aMetro 命令帮助 &8-----'
+    footer: '&8----------------------------'
+  usage:
+    root:
+      - '&e/metro list &7- 列出所有地铁线路'
+      - '&e/metro info <线路> [verbose] &7- 查看线路的站点与站台信息'
+      - '&e/metro mode <线路> [normal|loop|oneway] &7- 查看或修改线路模式'
+      - '&e/metro speed <线路> [速度] &7- 查看或修改线路速度'
+      - '&e/metro update [线路] [verbose] &7- 校验并刷新告示牌'
+      - '&e/metro remove line <线路> [verbose] &7- 移除整条线路'
+      - '&e/metro remove station <线路> <站点> [站台] [verbose] &7- 移除站点或指定站台'
+      - '&e/metro remove platform <线路> <站点> <站台> [verbose] &7- 移除指定站台'
+      - '&e/metro remove router <线路> <路由器> [verbose] &7- 移除指定路由器'
+      - '&e/metro reload &7- 重载配置与语言文件'
+      - '&e/metro debug [on|off|compat|storage] &7- 开关调试日志或查看状态'
+    list: '&e用法：/metro list'
+    info: '&e用法：/metro info <线路> [verbose]'
+    mode: '&e用法：/metro mode <线路> [normal|loop|oneway]'
+    speed: '&e用法：/metro speed <线路> [速度]'
+    update: '&e用法：/metro update [线路] [verbose]'
+    remove: '&e用法：/metro remove <line|station|platform|router> ...'
+    remove-line: '&e用法：/metro remove line <线路> [verbose]'
+    remove-station: '&e用法：/metro remove station <线路> <站点> [站台] [verbose]'
+    remove-platform: '&e用法：/metro remove platform <线路> <站点> <站台> [verbose]'
+    remove-router: '&e用法：/metro remove router <线路> <路由器> [verbose]'
+    reload: '&e用法：/metro reload'
+    debug: '&e用法：/metro debug [on|off|compat|storage]'
+  list:
+    empty: '&7当前还没有任何地铁线路。'
+    header: '&a地铁线路列表（共 &f%1$d&a 条）：'
+    entry: '&7- &b%1$s &8| &7模式：&f%2$s &8| &7速度：&f%3$.2f &8| &7站点：&f%4$d &8| &7站台：&f%5$d &8| &7路由：&f%6$d'
+  info:
+    header: '&a线路 &b%1$s &8| &7模式：&f%2$s &8| &7速度：&f%3$.2f &8| &7站点：&f%4$d &8| &7站台：&f%5$d &8| &7路由：&f%6$d'
+    station: '&7|- &e#%1$d &f%2$s &7（%3$d 个站台）'
+    platform: '&7|  - &3P%1$d &7[%2$s, %3$s] -> &5%4$s'
+    platform-verbose: '&7|  - &3P%1$d &7[%2$s, %3$s] @ %4$s (%5$d, %6$d, %7$d)'
+    router-verbose: '&7|- &6R%1$d &7@ %2$s (%3$d, %4$d, %5$d) [%6$s | %7$s]'
+  mode:
+    current: '&7线路 &b%1$s&7 当前模式为 &f%2$s&7。'
+    updated: '&a已将线路 &b%1$s&a 的模式修改为 &f%2$s&a。'
+  speed:
+    current: '&7线路 &b%1$s&7 当前速度为 &f%2$.2f&7。'
+    updated: '&a已将线路 &b%1$s&a 的速度修改为 &f%2$.2f&a。'
+  update:
+    done: '&a已更新 %1$d 条线路：刷新 %2$d 块告示牌，缺失 %3$d 块。'
+    line-done: '&a已更新线路 &b%1$s&a：刷新 %2$d 块告示牌，缺失 %3$d 块。'
+  remove:
+    last-platform-refused: '&c无法移除站点 &f%2$s&c 的最后一个站台，请改用 &e/metro remove station %1$s "%2$s"&c。'
+    line-done: '&a已移除线路 &b%1$s&a（%2$d 个站点，%3$d 个站台，%4$d 个路由器）。'
+    station-done: '&a已从线路 &b%2$s&a 移除站点 &f%1$s&a（%3$d 个站台）。'
+    station-and-line-done: '&a已移除最后一个站点 &f%1$s&a 并自动删除空线路 &b%2$s&a（同时清理 %3$d 个路由器）。'
+    platform-done: '&a已从线路 &b%3$s&a 的站点 &f%2$s&a 移除站台 &3%1$s&a。'
+    router-done: '&a已从线路 &b%2$s&a 移除路由器 &6%1$s&a。'
+  debug:
+    status: '&7当前调试日志状态：&f%1$s&7。'
+    toggled: '&a调试日志已设为 &f%1$s&a。'
+    compat: '&7兼容层：服务端 &f%1$s&7，告示牌适配器 &f%2$s&7。'
+    storage: '&7存储：引擎 &f%1$s&7，线路 &f%2$d&7，站点 &f%3$d&7，站台 &f%4$d&7，路由 &f%5$d&7。'
+
+service:
+  sign:
+    duplicate-position: '&c该位置已注册了地铁告示牌。'
+    no-rail-below: '&c请在地铁告示牌正下方放置铁轨。'
+    invalid-format: '&c地铁告示牌格式无效。'
+    invalid-router-rule: '&c路由器规则格式无效：&f%1$s&c。'
+  station:
+    created: '&a已在线路 &b%2$s&a 的 &e#%3$d&a 号位创建站点 &f%1$s&a（站台 &3%4$s&a）。'
+    appended-info: '&7未指定序号，已将站点 &f%1$s&7 追加到末尾 &e#%2$d&7。'
+    index-clamped: '&e请求的序号 %1$d 超出范围，已调整为 %2$d。'
+  platform:
+    attached: '&a已为线路 &b%3$s&a 的站点 &f%2$s&a 添加站台 &3%1$s&a。'
+    existing-index-kept: '&e站点 &f%1$s&e 已存在，保留原序号 &f#%2$d&e。'
+  router:
+    created: '&a已在线路 &b%2$s&a 创建路由器 &6%1$s&a。'
+  destroy:
+    platform-removed: '&e已移除线路 &b%3$s&e 站点 &f%2$s&e 的站台 &3%1$s&e。'
+    station-removed: '&e已从线路 &b%2$s&e 移除站点 &f%1$s&e。'
+    line-removed: '&e线路 &b%1$s&e 已无剩余站点，已自动删除（清理 %2$d 个路由器）。'
+    router-removed: '&e已从线路 &b%2$s&e 移除路由器 &6%1$s&e。'
+  reconcile:
+    summary: '&7已校验 %1$d 块告示牌：刷新 %2$d 块，清理失效 %3$d 块。'
+    detail-sign-missing: '&7- 缺失 %1$s 告示牌 @ %2$s (%3$d, %4$d, %5$d)'
+
+runtime:
+  platform:
+    arrival-only: '&e站点 &f%1$s&e 的此站台仅限下车，请前往对侧站台乘车。'
+    destination-selected: '&a目的地已切换为 &5%1$s&a。'
+    no-destination: '&c当前站台没有可用的目的地。'
+  cart:
+    spawned: '&a已发车 -> &5%1$s&a。'
+    already-waiting: '&e该站台已有矿车正在等候。'
+    board-blocked: '&c你无法在此处乘坐地铁矿车。'
+    passing: '&7正在经过 &f%1$s &8-> &5%2$s'
+    arrived: '&a已到达终点站 &f%1$s&a。'
+    stalled: '&e地铁矿车受阻停滞，行程已结束。'
+    idle-removed: '&7已清理超时未乘坐的空矿车。'
+  sign:
+    edit-protected: '&c无法直接编辑地铁告示牌。'
+
+storage:
+  loaded: '已加载存储（%1$s）：%2$d 条线路，%3$d 个站点，%4$d 个站台，%5$d 个路由器。'
+  sqlite-fallback: 'SQLite 存储不可用（%1$s），已自动回退到 Bitcask WAL。'
+  auto-imported: '已从 %1$s 自动导入现有数据到 %2$s（%3$d 条线路，%4$d 个站点）。'
+  write-failed: '写入地铁存储事务失败：%1$s'
+  compacted: '已完成 Bitcask WAL 压缩：%1$d 条存活记录，%2$d -> %3$d 字节。'
+  codec-unavailable: '请求的 Bitcask 编解码器 %1$s 不可用，已回退到内置编解码器。'
+
+migration:
+  started: '开始从旧版数据文件 %1$s 迁移数据。'
+  backup-created: '已创建旧版备份 %1$s（SHA-256：%2$s）。'
+  completed: '旧版迁移完成：导入 %1$d 条线路与 %2$d 个站点（跳过 %3$d 条）。'
+  skipped-non-empty: '当前存储已有数据，已跳过旧版 db.bin 迁移。'
+  entry-skipped: '跳过无效旧版条目 %1$s：%2$s'
+  failed: '旧版数据迁移失败：%1$s'
+  routers-note: 'v1.4.x 旧版路由器未保存在 db.bin 中，需重新创建或开启 migration.adopt-legacy-routers。'
+
+integration:
+  hook-enabled: '已启用第三方联动：%1$s。'
+  hook-disabled: '已禁用第三方联动 %1$s：%2$s'
+  protection:
+    denied-create: '&c区域保护不允许你在此处创建地铁告示牌。'
+    denied-destroy: '&c区域保护不允许你在此处破坏地铁告示牌。'
+    denied-use: '&c区域保护不允许你在此处使用地铁。'
+    denied-destination: '&c区域保护不允许进入目的地 &f%1$s&c。'
+  worldedit:
+    protected: '&c没有 metro.destroy 权限，无法通过 WorldEdit 修改地铁告示牌。'
+    reconciled: 'WorldEdit 改动影响了 %1$d 个地铁位置：清理 %2$d 处，刷新 %3$d 处。'
+
+fare:
+  charged-money: '&a已支付车费：&6%1$s&a。'
+  charged-item: '&a已支付车费：&6%1$d x %2$s&a。'
+  insufficient-money: '&c余额不足，需支付车费 &6%1$s&c。'
+  insufficient-item: '&c车费物品不足，需要 &6%1$d x %2$s&c。'
+  refunded-money: '&e已退回车费：&6%1$s&e。'
+  refunded-item: '&e已退回车费：&6%1$d x %2$s&e。'
+  free-pass: '&7已享受免票通行。'
+
+psd:
+  disabled: '&c配置文件中未启用屏蔽门与信号功能。'
+  gate:
+    created: '&a已创建闸机牌并绑定至 &b%1$s &f%2$s &7[%3$s]&a。'
+    no-platform: '&c在 %3$d 格范围内未找到 &b%1$s &f%2$s&c 的站台。'
+    door-too-large: '&c屏蔽门面积超过最大限制（%1$d 格）。'
+    removed: '&e已移除 &b%1$s &f%2$s&e 的闸机牌。'
+    place-blocked: '&c无法在打开的屏蔽门内放置方块。'
+  signal:
+    created: '&a已创建信号牌并绑定至 &b%1$s &f%2$s &7[%3$s]&a。'
+    no-platform: '&c在 %3$d 格范围内未找到 &b%1$s &f%2$s&c 的站台。'
+    removed: '&e已移除 &b%1$s &f%2$s&e 的信号牌。'
+  doors-restored: '已从上次会话恢复 %1$d 块未关闭的屏蔽门方块。'
+
+log:
+  config:
+    copy-failed: '无法复制默认 config.yml 到 %1$s：%2$s'
+    file-invalid: '无法解析 %1$s（%2$s），已使用默认配置。'
+    invalid-value: '配置项 %1$s 的值（%2$s）无效，已使用默认值：%3$s。'
+  i18n:
+    copy-failed: '无法复制默认语言文件到 %1$s：%2$s'
+    resource-missing: '缺少内置语言资源：%1$s'
+    bad-file-name: '忽略文件名不符合语言代码规范的文件：%1$s'
+    file-invalid: '无法解析语言文件 %1$s：%2$s'
+    merged-defaults: '已从插件内默认文件向 %1$s 补全 %2$d 个缺失的键。'
+    default-locale-missing: '配置的默认语言 %1$s 未找到，已回退到 en_us。'
+    bad-template: '语言 %2$s 中的键 %1$s 模板格式错误（%3$s），已回退到 en_us。'
+    missing-key: '所有已加载语言文件中均缺少键：%1$s'
+  plugin:
+    enabled: 'Metro v%1$s 已启用（服务端 %2$s）。'
+    disabled: 'Metro 已卸载。'

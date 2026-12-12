@@ -1,0 +1,234 @@
+# Metro v2.0 English (US) message catalog (UTF-8)
+# Use '&' colour codes and positional String.format placeholders (%1$s, %2$d).
+# Set any entry to '' to silence it. Missing keys fall back to jar defaults.
+
+prefix: '&a[&3&lMetro&a]&r '
+
+common:
+  no-permission: '&cYou do not have permission to do that.'
+  player-only: '&cThis action can only be run by a player.'
+  world-disabled: '&cMetro is disabled in this world.'
+  unknown-command: '&cUnknown sub-command: &f%1$s&c. Use &e/metro&c for help.'
+  invalid-number: '&cInvalid number: &f%1$s&c.'
+  invalid-speed: '&cInvalid speed &f%1$s&c. Must be between &e%2$.2f&c and &e%3$.2f&c.'
+  invalid-mode: '&cInvalid mode &f%1$s&c. Allowed values: &enormal&c, &eloop&c, &eoneway&c.'
+  invalid-line-name: '&cInvalid line name &f%1$s&c. Use 1-32 characters without spaces, dots, or asterisks.'
+  invalid-station-name: '&cInvalid station name &f%1$s&c. Use 1-32 non-control characters.'
+  invalid-platform-tag: '&cInvalid platform tag &f%1$s&c. Expected format: &eP<number>&c.'
+  invalid-router-tag: '&cInvalid router tag &f%1$s&c. Expected format: &eR<number>&c.'
+  line-not-found: '&cMetro line &f%1$s&c was not found.'
+  station-not-found: '&cStation &f%1$s&c was not found on line &f%2$s&c.'
+  platform-not-found: '&cPlatform &f%1$s&c was not found at station &f%2$s&c on line &f%3$s&c.'
+  router-not-found: '&cRouter &f%1$s&c was not found on line &f%2$s&c.'
+  reloaded: '&aReloaded Metro config and %2$d locale(s) (default: &f%1$s&a).'
+  mode:
+    normal: 'normal'
+    loop: 'loop'
+    oneway: 'oneway'
+  bound:
+    both: 'both'
+    forward: 'forward (+)'
+    backward: 'backward (-)'
+
+sign:
+  title: '&a[&3&lMetro&a]'
+  error: '[&4Wrong Metro Format&r]'
+  bound:
+    both: ''
+    forward: '+'
+    backward: '-'
+  platform:
+    line-header: '%1$s &7[%2$d%3$s]'
+    destination: '&8> &5%1$s &8<'
+    arrival-only: '&7[Arrival Only]'
+    station: '%1$s'
+  router:
+    title: '&a[&3&lMetro&a]'
+    line: '%1$s'
+    rule: '&l%1$s'
+    rule-empty: ''
+    match-all: '[*]%1$s'
+  gate:
+    title: '&a[&3&lMetro&a]'
+    line-header: '%1$s &7[%2$s]'
+    destination: '&8> &5%1$s &8<'
+    destination-fare: '&8> &5%1$s &6(%2$s)&8<'
+    arrival-only: '&7[Arrival Only]'
+    station: '%1$s'
+  signal:
+    title: '&a[&3&lMetro&a]'
+    line: '%1$s'
+    station: '%1$s &7[%2$s]'
+    state-on: '&a[ON]'
+    state-off: '&7[OFF]'
+
+command:
+  help:
+    header: '&8----- &aMetro Commands &8-----'
+    footer: '&8----------------------------'
+  usage:
+    root:
+      - '&e/metro list &7- List all metro lines'
+      - '&e/metro info <line> [verbose] &7- Show stations and platforms of a line'
+      - '&e/metro mode <line> [normal|loop|oneway] &7- View or change line mode'
+      - '&e/metro speed <line> [value] &7- View or change line speed'
+      - '&e/metro update [line] [verbose] &7- Reconcile and refresh signs'
+      - '&e/metro remove line <line> [verbose] &7- Remove a line'
+      - '&e/metro remove station <line> <station> [platform] [verbose] &7- Remove a station or platform'
+      - '&e/metro remove platform <line> <station> <platform> [verbose] &7- Remove a platform'
+      - '&e/metro remove router <line> <router> [verbose] &7- Remove a router'
+      - '&e/metro reload &7- Reload config and messages'
+      - '&e/metro debug [on|off|compat|storage] &7- Toggle or inspect debug info'
+    list: '&eUsage: /metro list'
+    info: '&eUsage: /metro info <line> [verbose]'
+    mode: '&eUsage: /metro mode <line> [normal|loop|oneway]'
+    speed: '&eUsage: /metro speed <line> [value]'
+    update: '&eUsage: /metro update [line] [verbose]'
+    remove: '&eUsage: /metro remove <line|station|platform|router> ...'
+    remove-line: '&eUsage: /metro remove line <line> [verbose]'
+    remove-station: '&eUsage: /metro remove station <line> <station> [platform] [verbose]'
+    remove-platform: '&eUsage: /metro remove platform <line> <station> <platform> [verbose]'
+    remove-router: '&eUsage: /metro remove router <line> <router> [verbose]'
+    reload: '&eUsage: /metro reload'
+    debug: '&eUsage: /metro debug [on|off|compat|storage]'
+  list:
+    empty: '&7No metro lines exist yet.'
+    header: '&aMetro Lines (&f%1$d&a):'
+    entry: '&7- &b%1$s &8| &7mode: &f%2$s &8| &7speed: &f%3$.2f &8| &7stations: &f%4$d &8| &7platforms: &f%5$d &8| &7routers: &f%6$d'
+  info:
+    header: '&aLine &b%1$s &8| &7mode: &f%2$s &8| &7speed: &f%3$.2f &8| &7stations: &f%4$d &8| &7platforms: &f%5$d &8| &7routers: &f%6$d'
+    station: '&7|- &e#%1$d &f%2$s &7(%3$d platform(s))'
+    platform: '&7|  - &3P%1$d &7[%2$s, %3$s] -> &5%4$s'
+    platform-verbose: '&7|  - &3P%1$d &7[%2$s, %3$s] @ %4$s (%5$d, %6$d, %7$d)'
+    router-verbose: '&7|- &6R%1$d &7@ %2$s (%3$d, %4$d, %5$d) [%6$s | %7$s]'
+  mode:
+    current: '&7Line &b%1$s&7 mode is currently &f%2$s&7.'
+    updated: '&aLine &b%1$s&a mode changed to &f%2$s&a.'
+  speed:
+    current: '&7Line &b%1$s&7 speed is currently &f%2$.2f&7.'
+    updated: '&aLine &b%1$s&a speed changed to &f%2$.2f&a.'
+  update:
+    done: '&aUpdated %1$d line(s): refreshed %2$d sign(s), missing %3$d.'
+    line-done: '&aUpdated line &b%1$s&a: refreshed %2$d sign(s), missing %3$d.'
+  remove:
+    last-platform-refused: '&cCannot remove the last platform of station &f%2$s&c. Use &e/metro remove station %1$s "%2$s"&c instead.'
+    line-done: '&aRemoved line &b%1$s&a (%2$d station(s), %3$d platform(s), %4$d router(s)).'
+    station-done: '&aRemoved station &f%1$s&a from line &b%2$s&a (%3$d platform(s)).'
+    station-and-line-done: '&aRemoved last station &f%1$s&a and deleted empty line &b%2$s&a (%3$d router(s) removed).'
+    platform-done: '&aRemoved platform &3%1$s&a from station &f%2$s&a on line &b%3$s&a.'
+    router-done: '&aRemoved router &6%1$s&a from line &b%2$s&a.'
+  debug:
+    status: '&7Debug logging is currently &f%1$s&7.'
+    toggled: '&aDebug logging is now &f%1$s&a.'
+    compat: '&7Compat: server &f%1$s&7, sign adapter &f%2$s&7.'
+    storage: '&7Storage: backend &f%1$s&7, lines &f%2$d&7, stations &f%3$d&7, platforms &f%4$d&7, routers &f%5$d&7.'
+
+service:
+  sign:
+    duplicate-position: '&cA Metro sign is already registered at this location.'
+    no-rail-below: '&cPlace a rail block directly below the Metro sign.'
+    invalid-format: '&cInvalid Metro sign format.'
+    invalid-router-rule: '&cInvalid router rule: &f%1$s&c.'
+  station:
+    created: '&aCreated station &f%1$s&a on line &b%2$s&a at index &e#%3$d&a (&3%4$s&a).'
+    appended-info: '&7Index omitted; appended station &f%1$s&7 at index &e#%2$d&7.'
+    index-clamped: '&eRequested index %1$d was clamped to %2$d.'
+  platform:
+    attached: '&aAttached platform &3%1$s&a to station &f%2$s&a on line &b%3$s&a.'
+    existing-index-kept: '&eStation &f%1$s&e already exists; kept existing index &f#%2$d&e.'
+  router:
+    created: '&aCreated router &6%1$s&a on line &b%2$s&a.'
+  destroy:
+    platform-removed: '&eRemoved platform &3%1$s&e of station &f%2$s&e on line &b%3$s&e.'
+    station-removed: '&eRemoved station &f%1$s&e from line &b%2$s&e.'
+    line-removed: '&eLine &b%1$s&e had no remaining stations and was deleted (%2$d router(s) removed).'
+    router-removed: '&eRemoved router &6%1$s&e from line &b%2$s&e.'
+  reconcile:
+    summary: '&7Reconciled %1$d sign(s): %2$d refreshed, %3$d missing removed.'
+    detail-sign-missing: '&7- Missing %1$s sign @ %2$s (%3$d, %4$d, %5$d)'
+
+runtime:
+  platform:
+    arrival-only: '&eThis platform at &f%1$s&e is arrival-only. Please use the opposite platform.'
+    destination-selected: '&aDestination set to &5%1$s&a.'
+    no-destination: '&cNo valid destination is available from this platform.'
+  cart:
+    spawned: '&aCart spawned -> &5%1$s&a.'
+    already-waiting: '&eA cart is already waiting at this platform.'
+    board-blocked: '&cYou cannot board a metro cart here.'
+    passing: '&7Passing &f%1$s &8-> &5%2$s'
+    arrived: '&aArrived at &f%1$s&a.'
+    stalled: '&eYour metro cart was blocked and the trip ended.'
+    idle-removed: '&7Removed idle metro cart.'
+  sign:
+    edit-protected: '&cMetro signs cannot be edited directly.'
+
+storage:
+  loaded: 'Loaded storage (%1$s): %2$d line(s), %3$d station(s), %4$d platform(s), %5$d router(s).'
+  sqlite-fallback: 'SQLite storage unavailable (%1$s); falling back to Bitcask WAL.'
+  auto-imported: 'Imported existing data from %1$s into %2$s (%3$d line(s), %4$d station(s)).'
+  write-failed: 'Failed to persist metro storage batch: %1$s'
+  compacted: 'Compacted Bitcask WAL: %1$d live key(s), %2$d -> %3$d bytes.'
+  codec-unavailable: 'Requested Bitcask codec %1$s is not available; falling back to builtin.'
+
+migration:
+  started: 'Starting legacy migration from %1$s.'
+  backup-created: 'Created legacy backup %1$s (SHA-256: %2$s).'
+  completed: 'Migrated %1$d line(s) and %2$d station(s) (%3$d skipped).'
+  skipped-non-empty: 'Skipped legacy db.bin migration because storage already contains data.'
+  entry-skipped: 'Skipped legacy entry %1$s: %2$s'
+  failed: 'Legacy migration failed: %1$s'
+  routers-note: 'Legacy v1.4.x routers were not stored in db.bin and must be recreated or enabled via migration.adopt-legacy-routers.'
+
+integration:
+  hook-enabled: 'Enabled integration hook: %1$s.'
+  hook-disabled: 'Disabled integration hook %1$s: %2$s'
+  protection:
+    denied-create: '&cRegion protection prevents creating Metro signs here.'
+    denied-destroy: '&cRegion protection prevents breaking Metro signs here.'
+    denied-use: '&cRegion protection prevents using Metro here.'
+    denied-destination: '&cRegion protection prevents entering destination &f%1$s&c.'
+  worldedit:
+    protected: '&cWorldEdit cannot modify Metro signs without metro.destroy permission.'
+    reconciled: 'WorldEdit edit affected %1$d Metro position(s): %2$d removed, %3$d refreshed.'
+
+fare:
+  charged-money: '&aPaid fare: &6%1$s&a.'
+  charged-item: '&aPaid fare: &6%1$d x %2$s&a.'
+  insufficient-money: '&cInsufficient funds. Required fare: &6%1$s&c.'
+  insufficient-item: '&cMissing fare item. Required: &6%1$d x %2$s&c.'
+  refunded-money: '&eRefunded fare: &6%1$s&e.'
+  refunded-item: '&eRefunded fare: &6%1$d x %2$s&e.'
+  free-pass: '&7Fare waived (free pass).'
+
+psd:
+  disabled: '&cPlatform screen doors and signals are disabled in config.yml.'
+  gate:
+    created: '&aCreated gate sign bound to &b%1$s &f%2$s &7[%3$s]&a.'
+    no-platform: '&cNo platform for &b%1$s &f%2$s&c found within %3$d blocks.'
+    door-too-large: '&cScreen door exceeds the maximum size of %1$d blocks.'
+    removed: '&eRemoved gate sign for &b%1$s &f%2$s&e.'
+    place-blocked: '&cYou cannot place blocks inside an open screen door.'
+  signal:
+    created: '&aCreated signal sign bound to &b%1$s &f%2$s &7[%3$s]&a.'
+    no-platform: '&cNo platform for &b%1$s &f%2$s&c found within %3$d blocks.'
+    removed: '&eRemoved signal sign for &b%1$s &f%2$s&e.'
+  doors-restored: 'Restored %1$d open screen door block(s) from previous session.'
+
+log:
+  config:
+    copy-failed: 'Could not copy default config.yml to %1$s: %2$s'
+    file-invalid: 'Could not parse %1$s (%2$s); using defaults.'
+    invalid-value: 'Invalid config value at %1$s (%2$s); using default: %3$s.'
+  i18n:
+    copy-failed: 'Could not copy default message file to %1$s: %2$s'
+    resource-missing: 'Missing bundled message resource: %1$s'
+    bad-file-name: 'Ignoring message file with invalid locale name: %1$s'
+    file-invalid: 'Could not parse message file %1$s: %2$s'
+    merged-defaults: 'Merged %2$d missing key(s) from jar defaults into %1$s.'
+    default-locale-missing: 'Configured default locale %1$s was not found; falling back to en_us.'
+    bad-template: 'Invalid format template for key %1$s in locale %2$s (%3$s); falling back to en_us.'
+    missing-key: 'Missing message key in all loaded locales: %1$s'
+  plugin:
+    enabled: 'Metro v%1$s enabled on %2$s.'
+    disabled: 'Metro disabled.'

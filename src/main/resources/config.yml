@@ -1,0 +1,179 @@
+# Metro v2.0 Configuration
+# This file is copied once when absent and is never overwritten by the plugin.
+# Invalid values fall back to their defaults with a single console warning.
+
+# Enable verbose debug logging. Can also be toggled at runtime via /metro debug.
+debug: false
+
+# ------------------------------------------------------------------------------
+# Localization
+# Message files live in plugins/Metro/messages/<locale>.yml (UTF-8).
+# Admins may add extra locale files (for example ja_jp.yml).
+# ------------------------------------------------------------------------------
+locale:
+  # Default locale for console logs, sign text, and players without a matching client locale.
+  default: en_us
+  # Detect each player's Minecraft client locale (Player#getLocale + PlayerLocaleChangeEvent).
+  use-client-locale: true
+
+# ------------------------------------------------------------------------------
+# Storage
+# If the selected backend is empty and the other backend has data, Metro imports
+# it automatically once on startup.
+# ------------------------------------------------------------------------------
+storage:
+  # Backend engine: sqlite (default, uses server-bundled SQLite WAL) or bitcask (pure-Java WAL).
+  backend: sqlite
+  sqlite:
+    file: metro.db
+    # SQLite PRAGMA synchronous: NORMAL (fast, WAL-safe) or FULL (strictest durability).
+    synchronous: NORMAL
+    # Lock wait timeout in milliseconds (0..60000).
+    busy-timeout-ms: 5000
+  bitcask:
+    file: metro.wal
+    # Record codec: builtin (default) or bubbler.
+    codec: builtin
+    # Minimum WAL size in bytes before automatic compaction may run.
+    compact-min-bytes: 262144
+    # Fraction of obsolete records (0.05..0.95) required to trigger compaction.
+    compact-dead-ratio: 0.5
+
+# ------------------------------------------------------------------------------
+# Minecart physics, lifecycle, and station announcements
+# ------------------------------------------------------------------------------
+cart:
+  # Default speed of newly created lines (0.1 .. max-speed).
+  default-speed: 0.4
+  # Maximum allowed line speed (0.1 .. 10.0).
+  max-speed: 2.0
+  # Maximum speed when climbing ascending rails (0.1 .. 10.0).
+  ascending-max-speed: 0.6
+  # Maximum speed when descending rails (0.1 .. 10.0).
+  descending-max-speed: 1.2
+  # Lookahead distance in blocks used to ease speed before slopes and curves (0..64).
+  adjust-length: 12
+  # Buffer distance in blocks before stopping at the destination station (0..32).
+  buffer-length: 3
+  # Seconds an empty waiting cart stays at a platform before automatic cleanup (1..3600).
+  idle-timeout-seconds: 15
+  # Ticks a riding cart may stay stalled away from a station before watchdog stops it (10..1200).
+  stall-timeout-ticks: 40
+  # Automatically seat the player into the cart when spawning from a platform or gate.
+  auto-board: false
+  # How passing and arriving stations are announced: actionbar, title, or none.
+  announce-mode: actionbar
+
+# ------------------------------------------------------------------------------
+# Signs
+# Sign text and title templates live in messages/<locale>.yml under the sign.* section.
+# ------------------------------------------------------------------------------
+sign:
+  # Allow hanging signs on Minecraft 1.20+ in addition to wall signs.
+  allow-hanging-signs: true
+  # Wax managed signs on Minecraft 1.20+ to prevent accidental player edits.
+  wax-signs: true
+
+# Worlds where creating, destroying, and using Metro signs are disabled.
+disabled-worlds: []
+# Example:
+# disabled-worlds:
+#   - disabled_world
+
+# ------------------------------------------------------------------------------
+# Legacy data migration (v1.1.x - v1.4.4 plugins/Metro/db.bin)
+# ------------------------------------------------------------------------------
+migration:
+  # Automatically migrate legacy db.bin once when the configured storage is empty.
+  enabled: true
+  # Lazily adopt legacy v1.4.x plain-world [Metro:router] signs when encountered.
+  adopt-legacy-routers: false
+
+# ------------------------------------------------------------------------------
+# Optional third-party integrations (only activated when the plugin is enabled)
+# ------------------------------------------------------------------------------
+integration:
+  placeholderapi:
+    enabled: true
+  protection:
+    # Pre-check whether the rider can enter the destination platform before departure.
+    check-destination-move: false
+    # Opt-in synthetic BlockBreakEvent probe for unsupported protection plugins.
+    # Leave false unless needed, as synthetic events may trigger third-party loggers.
+    generic-event-probe: false
+  residence:
+    enabled: true
+    flags:
+      # Custom Residence flags registered by Metro.
+      use: metro-use
+      build: metro-build
+      # Fall back to native Residence use/build flags when custom flags are unset.
+      fallback-native: true
+      # Honor Residence admin mode (resadmin) bypass.
+      resadmin-bypass: true
+  worldguard:
+    enabled: true
+  griefprevention:
+    enabled: true
+  towny:
+    enabled: true
+  lands:
+    enabled: true
+  plotsquared:
+    enabled: true
+  coreprotect:
+    enabled: true
+    # Actor name recorded for console or automated sign updates.
+    actor-name: '#metro'
+  worldedit:
+    enabled: true
+    # When true, cancel WorldEdit changes to Metro signs unless the actor has metro.destroy.
+    # When false, Metro reconciles affected signs automatically after WorldEdit finishes.
+    protect: false
+
+# ------------------------------------------------------------------------------
+# Phase 2: Boarding fares (disabled by default)
+# ------------------------------------------------------------------------------
+fare:
+  enabled: false
+  # Pricing mode: fixed (flat fare per ride) or per-station (price * stops travelled).
+  mode: fixed
+  # Default fare amount (0.0 means free).
+  default-price: 0.0
+  # Optional per-line overrides, for example:
+  # line-prices:
+  #   Line1: 5.0
+  line-prices: {}
+  # Charge through Vault economy when available; falls back to item payment otherwise.
+  use-vault: true
+  item:
+    # Bukkit Material name used when Vault is unavailable or disabled.
+    material: EMERALD
+    # Number of items charged per unit fare (1..2304).
+    amount: 1
+
+# ------------------------------------------------------------------------------
+# Phase 2: Platform screen doors [Metro:gate] and signals [Metro:signal] (disabled by default)
+# ------------------------------------------------------------------------------
+psd:
+  enabled: false
+  # Maximum distance in blocks to auto-bind a [Metro:gate] sign to a platform sign (1..32).
+  gate-search-radius: 8
+  # Maximum distance in blocks to auto-bind a [Metro:signal] sign to a platform sign (1..32).
+  signal-search-radius: 8
+  # Maximum number of connected glass/bar blocks in one sliding screen door (1..128).
+  max-door-blocks: 24
+  # Ticks between sliding animation steps when opening or closing a screen door (1..20).
+  open-step-ticks: 2
+  # Ticks to wait before closing the screen door after a cart departs or clears (0..1200).
+  close-delay-ticks: 50
+  # Maximum seconds a screen door stays open before closing automatically (1..300).
+  open-timeout-seconds: 15
+  # Allowed block materials (supports * wildcard prefix/suffix) for flood-fill screen doors.
+  door-materials:
+    - GLASS
+    - GLASS_PANE
+    - '*_STAINED_GLASS'
+    - '*_STAINED_GLASS_PANE'
+    - TINTED_GLASS
+    - IRON_BARS
