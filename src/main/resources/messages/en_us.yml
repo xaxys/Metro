@@ -165,11 +165,18 @@ runtime:
 
 storage:
   loaded: 'Loaded storage (%1$s): %2$d line(s), %3$d station(s), %4$d platform(s), %5$d router(s).'
+  sqlite-opened: 'Opened SQLite WAL storage (SQLite %1$s, schema v%2$d, sync=%3$s).'
   sqlite-fallback: 'SQLite storage unavailable (%1$s); falling back to Bitcask WAL.'
   auto-imported: 'Imported existing data from %1$s into %2$s (%3$d line(s), %4$d station(s)).'
+  auto-import-failed: 'Could not inspect %1$s backend for auto-import: %2$s'
   write-failed: 'Failed to persist metro storage batch: %1$s'
   compacted: 'Compacted Bitcask WAL: %1$d live key(s), %2$d -> %3$d bytes.'
+  compact-failed: 'Bitcask WAL compaction failed (batch already committed): %1$s'
+  wal-recovered: 'Recovered Bitcask WAL (%1$s): truncated %2$d trailing byte(s).'
+  wal-corrupt-backup: 'Saved corrupt Bitcask WAL copy to %1$s before truncation.'
   codec-unavailable: 'Requested Bitcask codec %1$s is not available; falling back to builtin.'
+  shutdown-timeout: 'Timed out after %1$d ms waiting for %2$d pending storage batch(es) to flush.'
+  close-failed: 'Failed to close metro storage cleanly: %1$s'
 
 migration:
   started: 'Starting legacy migration from %1$s.'

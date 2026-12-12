@@ -1,0 +1,326 @@
+package com.github.xaxys.metro.storage;
+
+import com.github.xaxys.metro.config.StorageConfig;
+import com.github.xaxys.metro.i18n.CatalogLoader;
+import com.github.xaxys.metro.i18n.LocaleCatalog;
+import com.github.xaxys.metro.i18n.LocaleResolver;
+import com.github.xaxys.metro.i18n.LocalizedMessage;
+import com.github.xaxys.metro.i18n.MessageService;
+import com.github.xaxys.metro.i18n.MessageTemplate;
+import com.github.xaxys.metro.model.BlockPos;
+import com.github.xaxys.metro.model.Direction;
+import com.github.xaxys.metro.model.LineMode;
+import com.github.xaxys.metro.model.MetroLine;
+import com.github.xaxys.metro.model.MetroPlatform;
+import com.github.xaxys.metro.model.MetroRouter;
+import com.github.xaxys.metro.model.MetroStation;
+import com.github.xaxys.metro.model.PlatformBound;
+import com.github.xaxys.metro.model.RouterRule;
+import com.github.xaxys.metro.storage.bitcask.BitcaskMetroStorage;
+import com.github.xaxys.metro.storage.sqlite.SqliteBootstrap;
+import com.github.xaxys.metro.storage.sqlite.SqliteDriverProbe;
+import com.github.xaxys.metro.storage.sqlite.SqliteMetroStorage;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.File;
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class StorageFactoryAndExecutorTest {
+
+    @TempDir
+    Path tempDir;
+
+    @Test
+    void fallsBackToBitcaskWhenSqliteDriverProbeFailsAndLogsViaMessageService() throws StorageException {
+        List<String> logs = new ArrayList<String>();
+        MessageService messages = createMessageService(logs);
+        StorageLogger logger = StorageLogger.of(messages);
+
+        StorageFactory.OpenedStorage opened = StorageFactory.open(
+                tempDir,
+                StorageConfig.defaults(),
+                () -> false,
+                logger);
+        try (MetroStorage storage = opened.storage()) {
+            assertEquals(StorageConfig.Backend.BITCASK, opened.activeBackend());
+            assertTrue(opened.fellBackToBitcask());
+            assertEquals(BitcaskMetroStorage.BACKEND_NAME, storage.backendName());
+            assertTrue(containsMessage(logs, "falling back to Bitcask WAL"));
+            assertTrue(containsMessage(logs, "Loaded storage (bitcask)"));
+        }
+    }
+
+    @Test
+    void doesNotFallBackWhenSqliteHasNewerSchemaVersion() throws Exception {
+        Path dbFile = tempDir.resolve(StorageConfig.DEFAULT_SQLITE_FILE);
+        SqliteBootstrap.OpenedDatabase db = SqliteBootstrap.open(
+                dbFile, StorageConfig.SqliteSyncMode.NORMAL, 5000, SqliteDriverProbe.DEFAULT);
+        try (Connection conn = db.connection()) {
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "UPDATE schema_meta SET value = ? WHERE key = ?")) {
+                ps.setString(1, "99");
+                ps.setString(2, SqliteBootstrap.SCHEMA_VERSION_KEY);
+                ps.executeUpdate();
+            }
+            conn.commit();
+        }
+
+        StorageException ex = assertThrows(StorageException.class, () -> StorageFactory.open(
+                tempDir, StorageConfig.defaults(), SqliteDriverProbe.DEFAULT, StorageLogger.NOOP));
+        assertEquals("storage.error.schema-newer", ex.errorKey());
+    }
+
+    @Test
+    void fallsBackToBitcaskWhenSqliteNativeLibraryLoadFailsWithPlainSqlException() throws StorageException {
+        SQLException nativeLoadErr = new SQLException(
+                "Error opening connection",
+                (String) null,
+                new Exception("Error loading native library: /tmp/sqlite-3.46.so (Permission denied)"));
+        assertTrue(SqliteBootstrap.isDriverOrNativeLoadFailure(nativeLoadErr));
+        assertFalse(SqliteBootstrap.isDriverOrNativeLoadFailure(
+                new SQLException("database disk image is malformed")));
+
+        List<String> logs = new ArrayList<String>();
+        StorageLogger logger = StorageLogger.of(createMessageService(logs));
+
+        StorageFactory.OpenedStorage opened = StorageFactory.open(
+                tempDir,
+                StorageConfig.defaults(),
+                () -> true,
+                (file, cfg, probe, log) -> {
+                    throw new StorageException("storage.error.sqlite-open", nativeLoadErr, file.toString());
+                },
+                logger);
+        try (MetroStorage storage = opened.storage()) {
+            assertEquals(StorageConfig.Backend.BITCASK, opened.activeBackend());
+            assertTrue(opened.fellBackToBitcask());
+            assertEquals(BitcaskMetroStorage.BACKEND_NAME, storage.backendName());
+            assertTrue(containsMessage(logs, "falling back to Bitcask WAL"));
+        }
+
+        // Genuine database corruption error must NOT fall back to Bitcask.
+        SQLException corruptDbErr = new SQLException("database disk image is malformed");
+        StorageException rethrown = assertThrows(StorageException.class, () -> StorageFactory.open(
+                tempDir.resolve("corrupt-case"),
+                StorageConfig.defaults(),
+                () -> true,
+                (file, cfg, probe, log) -> {
+                    throw new StorageException("storage.error.sqlite-open", corruptDbErr, file.toString());
+                },
+                StorageLogger.NOOP));
+        assertEquals("storage.error.sqlite-open", rethrown.errorKey());
+    }
+
+    @Test
+    void autoImportsOnceFromBitcaskToSqliteAndDoesNotReimportAfterClear() throws StorageException {
+        UUID worldId = UUID.randomUUID();
+        MetroLine line = new MetroLine(UUID.randomUUID(), "Express", LineMode.LOOP, 0.9d, UUID.randomUUID());
+        MetroStation station = new MetroStation(UUID.randomUUID(), line.id(), 0, "Main");
+        MetroPlatform platform = new MetroPlatform(
+                UUID.randomUUID(), station.id(), 1, new BlockPos(worldId, 1, 64, 2),
+                Direction.EAST, Direction.NORTH, PlatformBound.FORWARD, null);
+        MetroRouter router = new MetroRouter(
+                UUID.randomUUID(), line.id(), 1, new BlockPos(worldId, 5, 62, 2),
+                Direction.SOUTH, RouterRule.parse("0-E"), RouterRule.empty());
+        OpenDoorRecord door = new OpenDoorRecord(new BlockPos(worldId, 1, 65, 3), "minecraft:glass", 42L);
+
+        // Seed Bitcask backend first.
+        StorageConfig bitcaskCfg = configFor(StorageConfig.Backend.BITCASK, StorageConfig.BitcaskCodec.BUBBLER);
+        StorageFactory.OpenedStorage seeded = StorageFactory.open(tempDir, bitcaskCfg, StorageLogger.NOOP);
+        try (MetroStorage bitcask = seeded.storage()) {
+            bitcask.apply(Arrays.asList(
+                    StorageOp.putLine(line),
+                    StorageOp.putStation(station),
+                    StorageOp.putPlatform(platform),
+                    StorageOp.putRouter(router),
+                    StorageOp.putOpenDoor(door)));
+        }
+
+        // Switch config to SQLite: must automatically import once and log it.
+        List<String> logs = new ArrayList<String>();
+        StorageLogger logger = StorageLogger.of(createMessageService(logs));
+        StorageConfig sqliteCfg = configFor(StorageConfig.Backend.SQLITE, StorageConfig.BitcaskCodec.BUILTIN);
+        StorageFactory.OpenedStorage imported = StorageFactory.open(tempDir, sqliteCfg, logger);
+        try (MetroStorage sqlite = imported.storage()) {
+            assertEquals(StorageConfig.Backend.SQLITE, imported.activeBackend());
+            assertTrue(imported.wasAutoImported());
+            assertEquals("bitcask", imported.importedFrom());
+            assertEquals(Collections.singletonList(line), imported.initialSnapshot().lines());
+            assertEquals(Collections.singletonList(station), imported.initialSnapshot().stations());
+            assertEquals(Collections.singletonList(platform), imported.initialSnapshot().platforms());
+            assertEquals(Collections.singletonList(router), imported.initialSnapshot().routers());
+            assertEquals(Collections.singletonList(door), imported.initialSnapshot().openDoors());
+            assertTrue(containsMessage(logs, "Imported existing data from bitcask into sqlite"));
+
+            // Delete all entities from SQLite.
+            sqlite.apply(Arrays.asList(
+                    StorageOp.deleteRouter(router.id()),
+                    StorageOp.deletePlatform(platform.id()),
+                    StorageOp.deleteStation(station.id()),
+                    StorageOp.deleteLine(line.id()),
+                    StorageOp.deleteOpenDoor(door.pos())));
+        }
+
+        // Reopen SQLite: must NOT re-import from the untouched Bitcask WAL.
+        StorageFactory.OpenedStorage reopened = StorageFactory.open(tempDir, sqliteCfg, StorageLogger.NOOP);
+        try (MetroStorage sqlite = reopened.storage()) {
+            assertFalse(reopened.wasAutoImported());
+            assertNull(reopened.importedFrom());
+            assertFalse(reopened.initialSnapshot().hasDomainData());
+        }
+    }
+
+    @Test
+    void autoImportsFromSqliteToBitcask() throws StorageException {
+        MetroLine line = new MetroLine(UUID.randomUUID(), "SouthLine", LineMode.NORMAL, 0.5d, null);
+        MetroStation station = new MetroStation(UUID.randomUUID(), line.id(), 0, "South");
+
+        StorageConfig sqliteCfg = configFor(StorageConfig.Backend.SQLITE, StorageConfig.BitcaskCodec.BUILTIN);
+        StorageFactory.OpenedStorage seeded = StorageFactory.open(tempDir, sqliteCfg, StorageLogger.NOOP);
+        try (MetroStorage sqlite = seeded.storage()) {
+            sqlite.apply(Arrays.asList(StorageOp.putLine(line), StorageOp.putStation(station)));
+        }
+
+        StorageConfig bitcaskCfg = configFor(StorageConfig.Backend.BITCASK, StorageConfig.BitcaskCodec.BUILTIN);
+        StorageFactory.OpenedStorage imported = StorageFactory.open(tempDir, bitcaskCfg, StorageLogger.NOOP);
+        try (MetroStorage bitcask = imported.storage()) {
+            assertEquals(StorageConfig.Backend.BITCASK, imported.activeBackend());
+            assertTrue(imported.wasAutoImported());
+            assertEquals("sqlite", imported.importedFrom());
+            assertEquals(Collections.singletonList(line), imported.initialSnapshot().lines());
+            assertEquals(Collections.singletonList(station), imported.initialSnapshot().stations());
+        }
+    }
+
+    @Test
+    void persistenceExecutorMaintainsFifoOrderDrainsOnShutdownAndLogsFailures() throws Exception {
+        List<String> logs = new ArrayList<String>();
+        StorageLogger logger = StorageLogger.of(createMessageService(logs));
+
+        MetroStorage sqlite = SqliteMetroStorage.open(
+                tempDir.resolve("exec.db"),
+                StorageConfig.defaults(),
+                logger);
+        PersistenceExecutor executor = new PersistenceExecutor(sqlite, logger);
+
+        MetroLine base = new MetroLine(UUID.randomUUID(), "FifoLine", LineMode.NORMAL, 0.4d, null);
+        List<CompletableFuture<Void>> futures = new ArrayList<CompletableFuture<Void>>();
+        futures.add(executor.submit(Collections.singletonList(StorageOp.putLine(base))));
+        for (int i = 1; i <= 10; i++) {
+            MetroLine updated = base.withSpeed(0.4d + (i * 0.1d));
+            futures.add(executor.submit(Collections.singletonList(StorageOp.putLine(updated))));
+        }
+
+        // Submit an intentionally failing batch (orphan FK violation).
+        MetroStation orphan = new MetroStation(UUID.randomUUID(), UUID.randomUUID(), 0, "Bad");
+        CompletableFuture<Void> failedFuture = executor.submit(
+                Collections.singletonList(StorageOp.putStation(orphan)));
+
+        // Submit one more valid batch after the failing one to prove the queue keeps running.
+        MetroLine finalLine = base.withSpeed(1.9d).withMode(LineMode.LOOP);
+        futures.add(executor.submit(Collections.singletonList(StorageOp.putLine(finalLine))));
+
+        assertTrue(executor.shutdownAndClose(5000L));
+
+        for (CompletableFuture<Void> f : futures) {
+            f.get();
+        }
+        assertThrows(ExecutionException.class, failedFuture::get);
+        assertEquals(12L, executor.completedBatches());
+        assertEquals(1L, executor.failedBatches());
+        assertEquals("storage.error.sqlite-apply", executor.lastErrorKey());
+        assertTrue(containsMessage(logs, "Failed to persist metro storage batch"));
+
+        // New submissions after shutdown fail cleanly.
+        CompletableFuture<Void> afterShutdown = executor.submit(
+                Collections.singletonList(StorageOp.putLine(base)));
+        assertThrows(ExecutionException.class, afterShutdown::get);
+
+        // Reopen DB and verify final FIFO state survived cleanly.
+        try (MetroStorage reopened = SqliteMetroStorage.open(
+                tempDir.resolve("exec.db"), StorageConfig.defaults(), StorageLogger.NOOP)) {
+            StorageSnapshot snap = reopened.loadAll();
+            assertEquals(Collections.singletonList(finalLine), snap.lines());
+            assertTrue(snap.stations().isEmpty());
+        }
+        Map<String, String> diag = executor.diagnostics();
+        assertEquals("sqlite", diag.get("backend"));
+        assertEquals("12", diag.get("queue.completed"));
+        assertEquals("1", diag.get("queue.failed"));
+        assertNotNull(diag.get("queue.last_error"));
+    }
+
+    private static StorageConfig configFor(
+            StorageConfig.Backend backend,
+            StorageConfig.BitcaskCodec codec) {
+        return new StorageConfig(
+                backend,
+                StorageConfig.DEFAULT_SQLITE_FILE,
+                StorageConfig.DEFAULT_SQLITE_SYNC,
+                StorageConfig.DEFAULT_SQLITE_BUSY_TIMEOUT_MS,
+                StorageConfig.DEFAULT_BITCASK_FILE,
+                codec,
+                StorageConfig.DEFAULT_BITCASK_COMPACT_MIN_BYTES,
+                StorageConfig.DEFAULT_BITCASK_COMPACT_DEAD_RATIO);
+    }
+
+    private static MessageService createMessageService(List<String> sink) {
+        CatalogLoader loader = new CatalogLoader(
+                new File("unused"),
+                path -> StorageFactoryAndExecutorTest.class.getClassLoader().getResourceAsStream(path));
+        List<LocalizedMessage> issues = new ArrayList<LocalizedMessage>();
+        Map<String, Map<String, MessageTemplate>> defaults = loader.loadJarDefaults(issues);
+        assertEquals(Collections.emptyList(), issues);
+
+        Logger jul = Logger.getLogger("metro-storage-test-" + UUID.randomUUID());
+        jul.setUseParentHandlers(false);
+        jul.setLevel(Level.ALL);
+        jul.addHandler(new Handler() {
+            @Override
+            public void publish(LogRecord record) {
+                sink.add(record.getLevel().getName() + ":" + record.getMessage());
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+        });
+        return new MessageService(LocaleCatalog.of(defaults), "en_us", new LocaleResolver(), jul);
+    }
+
+    private static boolean containsMessage(List<String> logs, String fragment) {
+        for (String line : logs) {
+            if (line.contains(fragment)) {
+                return true;
+            }
+        }
+        return false;
+    }
+}

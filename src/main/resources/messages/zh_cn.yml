@@ -165,11 +165,18 @@ runtime:
 
 storage:
   loaded: '已加载存储（%1$s）：%2$d 条线路，%3$d 个站点，%4$d 个站台，%5$d 个路由器。'
+  sqlite-opened: '已打开 SQLite WAL 存储（SQLite %1$s，架构 v%2$d，同步=%3$s）。'
   sqlite-fallback: 'SQLite 存储不可用（%1$s），已自动回退到 Bitcask WAL。'
   auto-imported: '已从 %1$s 自动导入现有数据到 %2$s（%3$d 条线路，%4$d 个站点）。'
+  auto-import-failed: '无法读取 %1$s 后端以执行自动导入：%2$s'
   write-failed: '写入地铁存储事务失败：%1$s'
   compacted: '已完成 Bitcask WAL 压缩：%1$d 条存活记录，%2$d -> %3$d 字节。'
+  compact-failed: 'Bitcask WAL 压缩失败（事务已提交）：%1$s'
+  wal-recovered: '已恢复 Bitcask WAL（%1$s）：截断尾部 %2$d 字节。'
+  wal-corrupt-backup: '截断前已将损坏的 Bitcask WAL 备份至 %1$s。'
   codec-unavailable: '请求的 Bitcask 编解码器 %1$s 不可用，已回退到内置编解码器。'
+  shutdown-timeout: '等待 %2$d 个待写入存储事务刷新超时（%1$d 毫秒）。'
+  close-failed: '关闭地铁存储时发生错误：%1$s'
 
 migration:
   started: '开始从旧版数据文件 %1$s 迁移数据。'
