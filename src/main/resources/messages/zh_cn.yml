@@ -128,11 +128,18 @@ service:
     duplicate-position: '&c该位置已注册了地铁告示牌。'
     no-rail-below: '&c请在地铁告示牌正下方放置铁轨。'
     invalid-format: '&c地铁告示牌格式无效。'
+    invalid-platform-code: '&c站台代码 &f%1$s&c 无效，格式应为 &e<序号><N|S|E|W>[+|-]&c。'
     invalid-router-rule: '&c路由器规则格式无效：&f%1$s&c。'
+    invalid-router-facing: '&c路由器告示牌必须朝向 N、S、E 或 W。'
+    unsupported-type: '&c地铁告示牌必须为墙上告示牌（或在启用时使用悬挂告示牌）。'
+    not-registered: '&c该位置未注册任何地铁告示牌。'
+  line:
+    name-taken: '&c地铁线路 &f%1$s&c 已存在。'
   station:
     created: '&a已在线路 &b%2$s&a 的 &e#%3$d&a 号位创建站点 &f%1$s&a（站台 &3%4$s&a）。'
     appended-info: '&7未指定序号，已将站点 &f%1$s&7 追加到末尾 &e#%2$d&7。'
     index-clamped: '&e请求的序号 %1$d 超出范围，已调整为 %2$d。'
+    name-taken: '&c该线路中已存在站点 &f%1$s&c。'
   platform:
     attached: '&a已为线路 &b%3$s&a 的站点 &f%2$s&a 添加站台 &3%1$s&a。'
     existing-index-kept: '&e站点 &f%1$s&e 已存在，保留原序号 &f#%2$d&e。'
@@ -146,6 +153,12 @@ service:
   reconcile:
     summary: '&7已校验 %1$d 块告示牌：刷新 %2$d 块，清理失效 %3$d 块。'
     detail-sign-missing: '&7- 缺失 %1$s 告示牌 @ %2$s (%3$d, %4$d, %5$d)'
+    detail-sign-cleared: '&7- 已清空 %1$s 告示牌 @ %2$s (%3$d, %4$d, %5$d)'
+    detail-sign-skipped: '&7- 跳过未加载区块的 %1$s 告示牌 @ %2$s (%3$d, %4$d, %5$d)'
+    detail-sign-refreshed: '&7- 已刷新 %1$s 告示牌 @ %2$s (%3$d, %4$d, %5$d)'
+    detail-rail-missing: '&7- 缺失 %1$s 对应的铁轨 @ %2$s (%3$d, %4$d, %5$d)'
+    detail-world-unloaded: '&7- 跳过未加载世界 %2$s 中的 %1$s (%3$d, %4$d, %5$d)'
+    detail-facing-resolved: '&7- 已为 %1$s 解析朝向 %2$s @ %3$s (%4$d, %5$d, %6$d)'
 
 runtime:
   platform:
@@ -266,3 +279,6 @@ log:
   plugin:
     enabled: 'Metro v%1$s 已启用（服务端 %2$s）。'
     disabled: 'Metro 已卸载。'
+  service:
+    mutation: '[%1$s] %2$s'
+    chunk-reconciled: '已校验世界 %3$s 区块 (%1$d, %2$d)：刷新 %4$d 块，补全朝向 %5$d 处，缺失 %6$d 块。'

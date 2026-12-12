@@ -128,11 +128,18 @@ service:
     duplicate-position: '&cA Metro sign is already registered at this location.'
     no-rail-below: '&cPlace a rail block directly below the Metro sign.'
     invalid-format: '&cInvalid Metro sign format.'
+    invalid-platform-code: '&cInvalid platform code &f%1$s&c. Expected &e<index><N|S|E|W>[+|-]&c.'
     invalid-router-rule: '&cInvalid router rule: &f%1$s&c.'
+    invalid-router-facing: '&cRouter sign must face N, S, E, or W.'
+    unsupported-type: '&cMetro signs must be wall signs (or hanging signs when enabled).'
+    not-registered: '&cNo Metro sign is registered at this location.'
+  line:
+    name-taken: '&cMetro line &f%1$s&c already exists.'
   station:
     created: '&aCreated station &f%1$s&a on line &b%2$s&a at index &e#%3$d&a (&3%4$s&a).'
     appended-info: '&7Index omitted; appended station &f%1$s&7 at index &e#%2$d&7.'
     index-clamped: '&eRequested index %1$d was clamped to %2$d.'
+    name-taken: '&cStation &f%1$s&c already exists on this line.'
   platform:
     attached: '&aAttached platform &3%1$s&a to station &f%2$s&a on line &b%3$s&a.'
     existing-index-kept: '&eStation &f%1$s&e already exists; kept existing index &f#%2$d&e.'
@@ -146,6 +153,12 @@ service:
   reconcile:
     summary: '&7Reconciled %1$d sign(s): %2$d refreshed, %3$d missing removed.'
     detail-sign-missing: '&7- Missing %1$s sign @ %2$s (%3$d, %4$d, %5$d)'
+    detail-sign-cleared: '&7- Cleared %1$s sign @ %2$s (%3$d, %4$d, %5$d)'
+    detail-sign-skipped: '&7- Skipped unloaded %1$s sign @ %2$s (%3$d, %4$d, %5$d)'
+    detail-sign-refreshed: '&7- Refreshed %1$s sign @ %2$s (%3$d, %4$d, %5$d)'
+    detail-rail-missing: '&7- Missing rail for %1$s @ %2$s (%3$d, %4$d, %5$d)'
+    detail-world-unloaded: '&7- Skipped %1$s in unloaded world %2$s (%3$d, %4$d, %5$d)'
+    detail-facing-resolved: '&7- Resolved facing %2$s for %1$s @ %3$s (%4$d, %5$d, %6$d)'
 
 runtime:
   platform:
@@ -266,3 +279,6 @@ log:
   plugin:
     enabled: 'Metro v%1$s enabled on %2$s.'
     disabled: 'Metro disabled.'
+  service:
+    mutation: '[%1$s] %2$s'
+    chunk-reconciled: 'Chunk (%1$d, %2$d) in %3$s reconciled: %4$d refreshed, %5$d facing fixed, %6$d missing.'
