@@ -1,0 +1,79 @@
+name: Metro
+main: com.github.xaxys.metro.MetroPlugin
+version: '${version}'
+api-version: 1.13
+description: Adds a simple, vanilla-friendly working metro to Minecraft.
+authors: [xaxys]
+website: https://github.com/xaxys/Metro
+softdepend: [PlaceholderAPI, WorldEdit, FastAsyncWorldEdit, WorldGuard, CoreProtect, Residence, GriefPrevention, Towny, Lands, PlotSquared, Vault]
+
+commands:
+  metro:
+    description: Metro plugin command.
+    usage: /metro <list|info|mode|speed|update|remove|reload|debug>
+
+permissions:
+  metro.use:
+    description: Allows you to select a destination, spawn and ride metro carts, and use gates.
+    default: true
+  metro.info:
+    description: Allows you to use /metro list and /metro info.
+    default: true
+  metro.info.verbose:
+    description: Allows you to see verbose details in /metro info.
+    default: op
+  metro.create:
+    description: Allow player to create a metro station or router.
+    default: op
+  metro.destroy:
+    description: Allows you to destroy a metro station or router by breaking its sign.
+    default: op
+  metro.remove:
+    description: Allows you to remove lines/stations/platforms via commands (SHOULD be a OP command).
+    default: op
+  metro.speed:
+    description: Allows you to change the speed of any metro line.
+    default: op
+  metro.mode:
+    description: Allows you to change the mode of any metro line.
+    default: op
+  metro.update:
+    description: Allows you to update and reconcile any metro line.
+    default: op
+  metro.own.speed:
+    description: Allows you to change the speed of metro lines you created.
+    default: false
+  metro.own.mode:
+    description: Allows you to change the mode of metro lines you created.
+    default: false
+  metro.own.update:
+    description: Allows you to update and reconcile metro lines you created.
+    default: false
+  metro.own.remove:
+    description: Allows you to remove metro lines, stations, platforms and routers you created.
+    default: false
+  metro.fare.free:
+    description: Allows you to ride without paying a fare.
+    default: false
+  metro.reload:
+    description: Allows you to use /metro reload and /metro debug.
+    default: op
+  metro.admin:
+    description: Grants every Metro permission.
+    default: op
+    children:
+      metro.use: true
+      metro.info: true
+      metro.info.verbose: true
+      metro.create: true
+      metro.destroy: true
+      metro.remove: true
+      metro.speed: true
+      metro.mode: true
+      metro.update: true
+      metro.own.speed: true
+      metro.own.mode: true
+      metro.own.update: true
+      metro.own.remove: true
+      metro.fare.free: true
+      metro.reload: true

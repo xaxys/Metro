@@ -1,0 +1,195 @@
+plugins {
+    id 'java'
+}
+
+group = 'com.github.xaxys'
+version = '2.0.0'
+
+def spigotLegacyVersion = '1.13.2-R0.1-SNAPSHOT'
+def spigotModernVersion = '1.20.1-R0.1-SNAPSHOT'
+
+repositories {
+    maven {
+        name = 'aliyunPublic'
+        url = uri('https://maven.aliyun.com/repository/public')
+    }
+    maven {
+        name = 'spigot'
+        url = uri('https://hub.spigotmc.org/nexus/content/groups/public/')
+    }
+    maven {
+        name = 'extendedClip'
+        url = uri('https://repo.extendedclip.com/releases/')
+        content { includeGroup 'me.clip' }
+    }
+    maven {
+        name = 'engineHub'
+        url = uri('https://maven.enginehub.org/repo/')
+    }
+    maven {
+        name = 'playPro'
+        url = uri('https://maven.playpro.com/')
+        content { includeGroup 'net.coreprotect' }
+    }
+    maven {
+        name = 'jitpack'
+        url = uri('https://jitpack.io')
+        content { includeGroupByRegex 'com\\.github\\..*' }
+    }
+}
+
+sourceSets {
+    // 1.20+ only APIs (SignSide, waxing, PlayerSignOpenEvent). Compiled against the
+    // 1.20.1 API, packaged into the main jar, loaded only after a capability probe.
+    v1_20 {
+        java.srcDir 'src/v1_20/java'
+        compileClasspath += sourceSets.main.output
+    }
+}
+
+dependencies {
+    compileOnly("org.spigotmc:spigot-api:${spigotLegacyVersion}") { exclude group: 'junit', module: 'junit' }
+
+    compileOnly('me.clip:placeholderapi:2.11.6') { transitive = false }
+    compileOnly('com.sk89q.worldedit:worldedit-core:7.2.15') { transitive = false }
+    compileOnly('com.sk89q.worldedit:worldedit-bukkit:7.2.15') { transitive = false }
+    // WorldGuard 7.0.9 publishes Java 17 Gradle metadata (class major 61, readable by
+    // the JDK 18 compiler). Request the Java 17 variant; Metro itself stays Java 8.
+    compileOnly('com.sk89q.worldguard:worldguard-core:7.0.9') {
+        transitive = false
+        attributes { attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, 17) }
+    }
+    compileOnly('com.sk89q.worldguard:worldguard-bukkit:7.0.9') {
+        transitive = false
+        attributes { attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, 17) }
+    }
+    compileOnly('net.coreprotect:coreprotect:22.4') { transitive = false }
+    compileOnly('com.github.MilkBowl:VaultAPI:1.7') {
+        exclude group: 'org.bukkit', module: 'bukkit'
+    }
+
+    v1_20CompileOnly "org.spigotmc:spigot-api:${spigotModernVersion}"
+
+    testImplementation("org.spigotmc:spigot-api:${spigotLegacyVersion}") { exclude group: 'junit', module: 'junit' }
+    testImplementation platform('org.junit:junit-bom:5.10.3')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    testImplementation 'org.mockito:mockito-core:4.11.0'
+    testImplementation 'org.mockito:mockito-inline:4.11.0'
+    testImplementation 'org.mockito:mockito-junit-jupiter:4.11.0'
+    testImplementation 'org.xerial:sqlite-jdbc:3.46.1.3'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 8
+    options.compilerArgs.addAll(['-Xlint:deprecation', '-Xlint:unchecked', '-Xlint:-options'])
+}
+
+tasks.withType(Javadoc).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+tasks.withType(Test).configureEach {
+    useJUnitPlatform()
+    systemProperty 'file.encoding', 'UTF-8'
+}
+
+processResources {
+    filteringCharset = 'UTF-8'
+    inputs.property('version', project.version)
+    filesMatching('plugin.yml') {
+        expand(version: project.version)
+    }
+}
+
+jar {
+    archiveBaseName.set('Metro')
+    from sourceSets.v1_20.output
+    from('LICENSE') {
+        into 'META-INF'
+    }
+}
+
+tasks.withType(AbstractArchiveTask).configureEach {
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+}
+
+// ---------------------------------------------------------------------------
+// Build checks: Java 8 bytecode only, and nothing shaded into the jar.
+// ---------------------------------------------------------------------------
+
+def verifyJar = tasks.register('verifyJar') {
+    group = 'verification'
+    description = 'Fails if the jar contains classes newer than Java 8 or anything outside com/github/xaxys/metro, resources and META-INF.'
+    dependsOn tasks.named('jar')
+    def jarFile = tasks.named('jar').flatMap { it.archiveFile }
+    def resourceDirs = sourceSets.main.resources.srcDirs + sourceSets.v1_20.resources.srcDirs
+    inputs.file(jarFile)
+    inputs.files(resourceDirs).withPropertyName('resources').optional()
+    doLast {
+        Set<String> allowedResources = new HashSet<>()
+        resourceDirs.each { File dir ->
+            if (dir.exists()) {
+                dir.eachFileRecurse(groovy.io.FileType.FILES) { File f ->
+                    allowedResources.add(dir.toPath().relativize(f.toPath()).toString().replace('\\', '/'))
+                }
+            }
+        }
+        List<String> violations = []
+        java.util.zip.ZipFile zip = new java.util.zip.ZipFile(jarFile.get().asFile)
+        try {
+            zip.entries().each { java.util.zip.ZipEntry entry ->
+                String name = entry.name
+                if (entry.directory) {
+                    return
+                }
+                if (name.endsWith('.class')) {
+                    if (!name.startsWith('com/github/xaxys/metro/')) {
+                        violations.add('foreign class: ' + name)
+                        return
+                    }
+                    byte[] header = new byte[8]
+                    InputStream stream = zip.getInputStream(entry)
+                    try {
+                        int read = 0
+                        while (read < 8) {
+                            int n = stream.read(header, read, 8 - read)
+                            if (n < 0) {
+                                break
+                            }
+                            read += n
+                        }
+                        if (read != 8) {
+                            violations.add('truncated class: ' + name)
+                            return
+                        }
+                    } finally {
+                        stream.close()
+                    }
+                    int major = ((header[6] & 0xff) << 8) | (header[7] & 0xff)
+                    if (major > 52) {
+                        violations.add('class major ' + major + ' > 52: ' + name)
+                    }
+                    return
+                }
+                if (name.startsWith('META-INF/') || name.startsWith('com/github/xaxys/metro/')) {
+                    return
+                }
+                if (!allowedResources.contains(name)) {
+                    violations.add('unexpected entry: ' + name)
+                }
+            }
+        } finally {
+            zip.close()
+        }
+        if (!violations.isEmpty()) {
+            throw new GradleException('Jar verification failed:\n  ' + violations.join('\n  '))
+        }
+    }
+}
+
+tasks.named('check') {
+    dependsOn verifyJar
+}
