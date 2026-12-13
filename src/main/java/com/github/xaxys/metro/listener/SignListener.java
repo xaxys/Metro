@@ -12,11 +12,14 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.SignChangeEvent;
 
+import com.github.xaxys.metro.command.PermissionService;
 import com.github.xaxys.metro.compat.SignAccess;
 import com.github.xaxys.metro.config.MetroConfig;
+import com.github.xaxys.metro.fare.CreationCostService;
 import com.github.xaxys.metro.i18n.MessageService;
 import com.github.xaxys.metro.model.BlockPos;
 import com.github.xaxys.metro.model.Direction;
+import com.github.xaxys.metro.model.MetroLine;
 import com.github.xaxys.metro.model.MetroPlatform;
 import com.github.xaxys.metro.model.MetroRouter;
 import com.github.xaxys.metro.runtime.SchedulerAdapter;
@@ -44,6 +47,7 @@ public final class SignListener implements Listener {
     private final MessageService messages;
     private final SchedulerAdapter scheduler;
     private final Predicate<BlockPos> externalSignPositionGuard;
+    private final CreationCostService creationCostService;
 
     public SignListener(
             MetroService metroService,
@@ -52,7 +56,7 @@ public final class SignListener implements Listener {
             Supplier<MetroConfig> configSupplier,
             MessageService messages,
             SchedulerAdapter scheduler) {
-        this(metroService, registry, signAccess, configSupplier, messages, scheduler, null);
+        this(metroService, registry, signAccess, configSupplier, messages, scheduler, null, null);
     }
 
     public SignListener(
@@ -63,6 +67,18 @@ public final class SignListener implements Listener {
             MessageService messages,
             SchedulerAdapter scheduler,
             Predicate<BlockPos> externalSignPositionGuard) {
+        this(metroService, registry, signAccess, configSupplier, messages, scheduler, externalSignPositionGuard, null);
+    }
+
+    public SignListener(
+            MetroService metroService,
+            MetroRegistry registry,
+            SignAccess signAccess,
+            Supplier<MetroConfig> configSupplier,
+            MessageService messages,
+            SchedulerAdapter scheduler,
+            Predicate<BlockPos> externalSignPositionGuard,
+            CreationCostService creationCostService) {
         this.metroService = Objects.requireNonNull(metroService, "metroService");
         this.registry = Objects.requireNonNull(registry, "registry");
         this.signAccess = Objects.requireNonNull(signAccess, "signAccess");
@@ -72,6 +88,7 @@ public final class SignListener implements Listener {
         this.externalSignPositionGuard = externalSignPositionGuard != null
                 ? externalSignPositionGuard
                 : pos -> false;
+        this.creationCostService = creationCostService;
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
@@ -106,7 +123,8 @@ public final class SignListener implements Listener {
             return;
         }
 
-        if (!player.hasPermission(PERM_CREATE)) {
+        PermissionService permissions = metroService.permissionService();
+        if (!permissions.canCreate(player)) {
             event.setCancelled(true);
             messages.send(player, "common.no-permission");
             return;
@@ -126,9 +144,9 @@ public final class SignListener implements Listener {
         }
 
         if (kind == SignParser.Kind.PLATFORM) {
-            handlePlatformSign(event, player, block, signPos, lines, renderer);
+            handlePlatformSign(event, player, block, signPos, lines, renderer, permissions);
         } else {
-            handleRouterSign(event, player, block, signPos, lines, renderer);
+            handleRouterSign(event, player, block, signPos, lines, renderer, permissions);
         }
     }
 
@@ -138,7 +156,8 @@ public final class SignListener implements Listener {
             Block block,
             final BlockPos signPos,
             String[] lines,
-            final SignRenderer renderer) {
+            final SignRenderer renderer,
+            PermissionService permissions) {
         SignParser.ParseResult<SignParser.ParsedPlatformSign> parsed = SignParser.parsePlatformSign(lines);
         if (!parsed.isSuccess()) {
             applyLines(event, renderer.renderErrorLines());
@@ -147,17 +166,49 @@ public final class SignListener implements Listener {
         }
 
         SignParser.ParsedPlatformSign data = parsed.value();
+        MetroLine existingLine = registry.lineByName(data.lineName());
+        if (existingLine != null && !permissions.canEditLine(player, existingLine)) {
+            event.setCancelled(true);
+            messages.send(player, "service.line.not-owner", existingLine.name());
+            return;
+        }
+
+        CreationCostService.ChargeDecision charge = CreationCostService.ChargeDecision.allow();
+        if (creationCostService != null) {
+            CreationCostService.Kind creationKind = null;
+            if (existingLine == null) {
+                creationKind = CreationCostService.Kind.LINE;
+            } else if (registry.stationByName(existingLine.id(), data.stationName()) == null) {
+                creationKind = CreationCostService.Kind.STATION;
+            }
+            if (creationKind != null) {
+                charge = creationCostService.checkAndCharge(player, creationKind, existingLine);
+                if (!charge.allowed()) {
+                    event.setCancelled(true);
+                    messages.send(player, charge.denialMessage());
+                    return;
+                }
+            }
+        }
+
         Direction signFacing = renderer.resolveSignFacing(block);
-        OperationReport report = metroService.createOrAttachPlatform(
-                player,
-                signPos,
-                signFacing,
-                data.lineName(),
-                data.index(),
-                data.launchDirection(),
-                data.bound(),
-                data.stationName());
+        OperationReport report;
+        try {
+            report = metroService.createOrAttachPlatform(
+                    player,
+                    signPos,
+                    signFacing,
+                    data.lineName(),
+                    data.index(),
+                    data.launchDirection(),
+                    data.bound(),
+                    data.stationName());
+        } catch (RuntimeException e) {
+            charge.refundOnce();
+            throw e;
+        }
         if (!report.success()) {
+            charge.refundOnce();
             applyLines(event, renderer.renderErrorLines());
             return;
         }
@@ -178,7 +229,8 @@ public final class SignListener implements Listener {
             Block block,
             final BlockPos signPos,
             String[] lines,
-            final SignRenderer renderer) {
+            final SignRenderer renderer,
+            PermissionService permissions) {
         SignParser.ParseResult<SignParser.ParsedRouterSign> parsed = SignParser.parseRouterSign(lines);
         if (!parsed.isSuccess()) {
             applyLines(event, renderer.renderErrorLines());
@@ -187,15 +239,39 @@ public final class SignListener implements Listener {
         }
 
         SignParser.ParsedRouterSign data = parsed.value();
+        MetroLine existingLine = registry.lineByName(data.lineName());
+        if (existingLine != null && !permissions.canEditLine(player, existingLine)) {
+            event.setCancelled(true);
+            messages.send(player, "service.line.not-owner", existingLine.name());
+            return;
+        }
+
+        CreationCostService.ChargeDecision charge = CreationCostService.ChargeDecision.allow();
+        if (creationCostService != null && existingLine != null) {
+            charge = creationCostService.checkAndCharge(player, CreationCostService.Kind.ROUTER, existingLine);
+            if (!charge.allowed()) {
+                event.setCancelled(true);
+                messages.send(player, charge.denialMessage());
+                return;
+            }
+        }
+
         Direction facing = renderer.resolveCardinalFacing(block);
-        OperationReport report = metroService.createRouter(
-                player,
-                signPos,
-                facing,
-                data.lineName(),
-                data.rule0(),
-                data.rule1());
+        OperationReport report;
+        try {
+            report = metroService.createRouter(
+                    player,
+                    signPos,
+                    facing,
+                    data.lineName(),
+                    data.rule0(),
+                    data.rule1());
+        } catch (RuntimeException e) {
+            charge.refundOnce();
+            throw e;
+        }
         if (!report.success()) {
+            charge.refundOnce();
             applyLines(event, renderer.renderErrorLines());
             return;
         }

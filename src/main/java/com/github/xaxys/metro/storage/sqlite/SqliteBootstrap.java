@@ -12,15 +12,18 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.HashSet;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * Opens a SQLite connection, configures WAL/durability PRAGMAs, validates the schema version
- * without ever downgrading a newer database, and creates tables using SQLite 3.18 compatible SQL.
+ * without ever downgrading a newer database, auto-upgrades schema v1 to v2 in a transaction,
+ * and creates tables using SQLite 3.18 compatible SQL.
  */
 public final class SqliteBootstrap {
 
-    public static final int CURRENT_SCHEMA_VERSION = 1;
+    public static final int CURRENT_SCHEMA_VERSION = 2;
     public static final String SCHEMA_VERSION_KEY = "schema_version";
     public static final int BUSY_TIMEOUT_MILLIS = 5000;
 
@@ -36,7 +39,10 @@ public final class SqliteBootstrap {
                     + "name TEXT NOT NULL, "
                     + "mode TEXT NOT NULL, "
                     + "speed REAL NOT NULL, "
-                    + "creator_uuid TEXT"
+                    + "creator_uuid TEXT, "
+                    + "managers TEXT NOT NULL DEFAULT '', "
+                    + "fare_override TEXT, "
+                    + "public_line INTEGER NOT NULL DEFAULT 0"
                     + ")";
 
     private static final String SQL_CREATE_STATIONS =
@@ -239,15 +245,58 @@ public final class SqliteBootstrap {
             }
             if (existingVersion == null) {
                 writeSchemaVersion(connection, CURRENT_SCHEMA_VERSION);
+            } else if (existingVersion.intValue() < CURRENT_SCHEMA_VERSION) {
+                migrateSchema(connection, existingVersion.intValue());
+                writeSchemaVersion(connection, CURRENT_SCHEMA_VERSION);
             }
             connection.commit();
-            return existingVersion == null ? CURRENT_SCHEMA_VERSION : existingVersion.intValue();
+            return CURRENT_SCHEMA_VERSION;
         } catch (SQLException e) {
             rollbackQuietly(connection);
             throw e;
         } finally {
             connection.setAutoCommit(previousAutoCommit);
         }
+    }
+
+    private static void migrateSchema(Connection connection, int fromVersion) throws SQLException {
+        if (fromVersion < 2) {
+            migrateV1ToV2(connection);
+        }
+    }
+
+    private static void migrateV1ToV2(Connection connection) throws SQLException {
+        Set<String> existingColumns = readTableColumns(connection, "metro_lines");
+        boolean addedPublicColumn = false;
+        try (Statement stmt = connection.createStatement()) {
+            if (!existingColumns.contains("managers")) {
+                stmt.execute("ALTER TABLE metro_lines ADD COLUMN managers TEXT NOT NULL DEFAULT ''");
+            }
+            if (!existingColumns.contains("fare_override")) {
+                stmt.execute("ALTER TABLE metro_lines ADD COLUMN fare_override TEXT");
+            }
+            if (!existingColumns.contains("public_line")) {
+                stmt.execute("ALTER TABLE metro_lines ADD COLUMN public_line INTEGER NOT NULL DEFAULT 0");
+                addedPublicColumn = true;
+            }
+            if (addedPublicColumn) {
+                stmt.execute("UPDATE metro_lines SET public_line = 1 WHERE creator_uuid IS NULL");
+            }
+        }
+    }
+
+    private static Set<String> readTableColumns(Connection connection, String tableName) throws SQLException {
+        Set<String> columns = new HashSet<String>();
+        try (Statement stmt = connection.createStatement();
+             ResultSet rs = stmt.executeQuery("PRAGMA table_info(" + tableName + ")")) {
+            while (rs.next()) {
+                String col = rs.getString("name");
+                if (col != null) {
+                    columns.add(col.toLowerCase(Locale.ROOT));
+                }
+            }
+        }
+        return columns;
     }
 
     private static Integer readSchemaVersion(Connection connection)

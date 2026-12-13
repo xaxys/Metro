@@ -8,12 +8,15 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.logging.Level;
 
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.OfflinePlayer;
 import org.bukkit.Server;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
@@ -22,6 +25,7 @@ import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.plugin.PluginManager;
 
 import com.github.xaxys.metro.compat.BlockCompat;
+import com.github.xaxys.metro.config.CreationConfig;
 import com.github.xaxys.metro.config.FareConfig;
 import com.github.xaxys.metro.config.MetroConfig;
 import com.github.xaxys.metro.i18n.LocalizedMessage;
@@ -91,6 +95,7 @@ public final class FareService implements BoardingGatekeeper {
     private final MessageService messages;
     private final Server server;
     private final VaultLoader vaultLoader;
+    private final Function<UUID, OfflinePlayer> offlinePlayerResolver;
     private final Set<String> loggedInvalidMaterials = ConcurrentHashMap.newKeySet();
 
     private volatile EconomyGateway vaultEconomy;
@@ -102,7 +107,7 @@ public final class FareService implements BoardingGatekeeper {
             Supplier<MetroConfig> configSupplier,
             MessageService messages,
             Server server) {
-        this(registry, configSupplier, messages, server, DEFAULT_VAULT_LOADER);
+        this(registry, configSupplier, messages, server, DEFAULT_VAULT_LOADER, defaultOfflinePlayerResolver(server));
     }
 
     public FareService(
@@ -111,11 +116,36 @@ public final class FareService implements BoardingGatekeeper {
             MessageService messages,
             Server server,
             VaultLoader vaultLoader) {
+        this(registry, configSupplier, messages, server, vaultLoader, defaultOfflinePlayerResolver(server));
+    }
+
+    public FareService(
+            MetroRegistry registry,
+            Supplier<MetroConfig> configSupplier,
+            MessageService messages,
+            Server server,
+            VaultLoader vaultLoader,
+            Function<UUID, OfflinePlayer> offlinePlayerResolver) {
         this.registry = Objects.requireNonNull(registry, "registry");
         this.configSupplier = Objects.requireNonNull(configSupplier, "configSupplier");
         this.messages = Objects.requireNonNull(messages, "messages");
         this.server = server;
         this.vaultLoader = Objects.requireNonNull(vaultLoader, "vaultLoader");
+        this.offlinePlayerResolver = offlinePlayerResolver != null
+                ? offlinePlayerResolver
+                : defaultOfflinePlayerResolver(server);
+    }
+
+    private static Function<UUID, OfflinePlayer> defaultOfflinePlayerResolver(final Server server) {
+        return new Function<UUID, OfflinePlayer>() {
+            @Override
+            public OfflinePlayer apply(UUID uuid) {
+                if (uuid == null || server == null) {
+                    return null;
+                }
+                return server.getOfflinePlayer(uuid);
+            }
+        };
     }
 
     /**
@@ -127,9 +157,17 @@ public final class FareService implements BoardingGatekeeper {
         vaultLoggedEnabled = false;
         loggedInvalidMaterials.clear();
         FareConfig fare = currentFareConfig();
-        if (fare.enabled() && fare.useVault()) {
+        CreationConfig creation = currentCreationConfig();
+        if ((fare.enabled() && fare.useVault()) || (creation.enabled() && creation.useVault())) {
             resolveActiveEconomy();
         }
+    }
+
+    /**
+     * Resolves the active Vault {@link EconomyGateway} if available (shared with {@link CreationCostService}).
+     */
+    public EconomyGateway resolveVaultEconomy() {
+        return resolveActiveEconomy();
     }
 
     /** Returns {@code true} when a Vault economy provider is currently active. */
@@ -194,6 +232,9 @@ public final class FareService implements BoardingGatekeeper {
         if (fare.useVault()) {
             EconomyGateway economy = resolveActiveEconomy();
             if (economy != null) {
+                if (player != null && isSelfCreatorRevenueRide(fare, line, player)) {
+                    return "";
+                }
                 try {
                     return safeFormatMoney(economy, quote.moneyAmount());
                 } catch (Throwable t) {
@@ -240,7 +281,11 @@ public final class FareService implements BoardingGatekeeper {
         if (fare.useVault()) {
             EconomyGateway economy = resolveActiveEconomy();
             if (economy != null) {
-                BoardingDecision vaultDecision = tryChargeVault(economy, player, quote);
+                if (isSelfCreatorRevenueRide(fare, line, player)) {
+                    messages.send(player, "fare.owner-free");
+                    return BoardingDecision.allow();
+                }
+                BoardingDecision vaultDecision = tryChargeVault(economy, player, line, fare, quote);
                 if (vaultDecision != null) {
                     return vaultDecision;
                 }
@@ -250,11 +295,25 @@ public final class FareService implements BoardingGatekeeper {
         return chargePhysicalItem(player, quote);
     }
 
+    private static boolean isSelfCreatorRevenueRide(FareConfig fare, MetroLine line, Player rider) {
+        return fare.revenueMode() == FareConfig.RevenueMode.CREATOR
+                && line != null
+                && !line.publicLine()
+                && rider != null
+                && line.isCreator(rider.getUniqueId());
+    }
+
     /**
-     * Attempts Vault withdrawal; returns {@code null} only if Vault threw a linkage/runtime error
-     * prior to completing withdrawal so caller falls back to physical items.
+     * Attempts Vault withdrawal (plus 100% creator payout when {@code fare.revenue-mode} is
+     * {@code creator} on a non-public player-owned line); returns {@code null} only if Vault threw
+     * a linkage/runtime error prior to completing withdrawal so caller falls back to physical items.
      */
-    private BoardingDecision tryChargeVault(EconomyGateway economy, Player player, FareQuote quote) {
+    private BoardingDecision tryChargeVault(
+            EconomyGateway economy,
+            Player player,
+            MetroLine line,
+            FareConfig fare,
+            FareQuote quote) {
         double amount = quote.moneyAmount();
         try {
             double balance = economy.getBalance(player);
@@ -265,8 +324,41 @@ public final class FareService implements BoardingGatekeeper {
             if (!economy.withdraw(player, amount)) {
                 return BoardingDecision.deny(LocalizedMessage.of("fare.payment-failed"));
             }
+
+            OfflinePlayer paidCreator = null;
+            if (fare.revenueMode() == FareConfig.RevenueMode.CREATOR
+                    && !line.publicLine()
+                    && line.creatorUuid() != null
+                    && !line.isCreator(player.getUniqueId())) {
+                OfflinePlayer creator = offlinePlayerResolver.apply(line.creatorUuid());
+                if (creator != null) {
+                    boolean deposited = false;
+                    boolean loggedError = false;
+                    try {
+                        deposited = economy.deposit(creator, amount);
+                    } catch (Throwable t) {
+                        loggedError = true;
+                        messages.log(Level.WARNING, t, "fare.payout-failed", formatted, line.name());
+                    }
+                    if (deposited) {
+                        paidCreator = creator;
+                        Player onlineCreator = creator.isOnline() ? creator.getPlayer() : null;
+                        if (onlineCreator != null) {
+                            messages.send(
+                                    onlineCreator,
+                                    "fare.revenue-received",
+                                    formatted,
+                                    line.name(),
+                                    player.getName());
+                        }
+                    } else if (!loggedError) {
+                        messages.log(Level.WARNING, "fare.payout-failed", formatted, line.name());
+                    }
+                }
+            }
+
             messages.send(player, "fare.charged-money", formatted);
-            return BoardingDecision.allow(createMoneyRefund(economy, player, amount, formatted));
+            return BoardingDecision.allow(createMoneyRefund(economy, player, paidCreator, amount, formatted));
         } catch (Throwable t) {
             disableVaultHook(t);
             return null;
@@ -276,11 +368,14 @@ public final class FareService implements BoardingGatekeeper {
     private Runnable createMoneyRefund(
             final EconomyGateway economy,
             final Player player,
+            final OfflinePlayer paidCreator,
             final double amount,
             final String formatted) {
         return new Runnable() {
             @Override
             public void run() {
+                // Refund the rider FIRST so a failing creator clawback can never disable Vault
+                // before the rider gets their money back.
                 boolean refunded = false;
                 try {
                     refunded = economy.deposit(player, amount);
@@ -291,6 +386,13 @@ public final class FareService implements BoardingGatekeeper {
                     messages.send(player, "fare.refunded-money", formatted);
                 } else {
                     messages.log(Level.WARNING, "fare.refund-money-failed", formatted, player.getName());
+                }
+                if (refunded && paidCreator != null) {
+                    try {
+                        economy.withdraw(paidCreator, amount);
+                    } catch (Throwable ignored) {
+                        // Best-effort creator clawback after rider refund succeeded.
+                    }
                 }
             }
         };
@@ -345,7 +447,7 @@ public final class FareService implements BoardingGatekeeper {
         };
     }
 
-    private void returnItemsToPlayer(Player player, Material material, int totalAmount) {
+    static void returnItemsToPlayer(Player player, Material material, int totalAmount) {
         if (player == null || material == null || totalAmount <= 0) {
             return;
         }
@@ -516,7 +618,7 @@ public final class FareService implements BoardingGatekeeper {
         }
     }
 
-    private static String safeFormatMoney(EconomyGateway economy, double amount) {
+    static String safeFormatMoney(EconomyGateway economy, double amount) {
         String formatted = economy.format(amount);
         if (formatted != null && !formatted.trim().isEmpty()) {
             return formatted;
@@ -524,7 +626,7 @@ public final class FareService implements BoardingGatekeeper {
         return formatPlainMoney(amount);
     }
 
-    private static String formatPlainMoney(double amount) {
+    public static String formatPlainMoney(double amount) {
         if (!Double.isFinite(amount) || amount <= 0.0) {
             return "0";
         }
@@ -538,5 +640,10 @@ public final class FareService implements BoardingGatekeeper {
     private FareConfig currentFareConfig() {
         MetroConfig cfg = configSupplier.get();
         return cfg != null ? cfg.fare() : FareConfig.defaults();
+    }
+
+    private CreationConfig currentCreationConfig() {
+        MetroConfig cfg = configSupplier.get();
+        return cfg != null ? cfg.creation() : CreationConfig.defaults();
     }
 }

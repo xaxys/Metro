@@ -76,8 +76,9 @@ public final class ConfigLoader {
         IntegrationConfig integration = reader.readIntegration();
         FareConfig fare = reader.readFare();
         PsdConfig psd = reader.readPsd();
+        CreationConfig creation = reader.readCreation();
         MetroConfig config = new MetroConfig(
-                debug, locale, storage, cart, sign, disabledWorlds, migration, integration, fare, psd);
+                debug, locale, storage, cart, sign, disabledWorlds, migration, integration, fare, psd, creation);
         return new MetroConfig.LoadResult(config, warnings);
     }
 
@@ -184,12 +185,17 @@ public final class ConfigLoader {
                 "integration.residence.flags.use", IntegrationConfig.DEFAULT_RESIDENCE_USE_FLAG);
         String resBuild = readNonEmptyString(
                 "integration.residence.flags.build", IntegrationConfig.DEFAULT_RESIDENCE_BUILD_FLAG);
+        String resAdminFlag = readNonEmptyString(
+                "integration.residence.flags.admin", IntegrationConfig.DEFAULT_RESIDENCE_ADMIN_FLAG);
         boolean resFallback = readBoolean(
                 "integration.residence.flags.fallback-native",
                 IntegrationConfig.DEFAULT_RESIDENCE_FALLBACK_NATIVE);
         boolean resAdmin = readBoolean(
                 "integration.residence.flags.resadmin-bypass",
                 IntegrationConfig.DEFAULT_RESIDENCE_RESADMIN_BYPASS);
+        boolean resDelegate = readBoolean(
+                "integration.residence.delegate-line-management",
+                IntegrationConfig.DEFAULT_RESIDENCE_DELEGATE_LINE_MANAGEMENT);
         boolean wg = readBoolean("integration.worldguard.enabled", IntegrationConfig.DEFAULT_ENABLED);
         boolean gp = readBoolean("integration.griefprevention.enabled", IntegrationConfig.DEFAULT_ENABLED);
         boolean towny = readBoolean("integration.towny.enabled", IntegrationConfig.DEFAULT_ENABLED);
@@ -208,8 +214,10 @@ public final class ConfigLoader {
                 resEnabled,
                 resUse,
                 resBuild,
+                resAdminFlag,
                 resFallback,
                 resAdmin,
+                resDelegate,
                 wg,
                 gp,
                 towny,
@@ -230,7 +238,62 @@ public final class ConfigLoader {
         String itemMaterial = readNonEmptyString("fare.item.material", FareConfig.DEFAULT_ITEM_MATERIAL)
                 .toUpperCase(Locale.ROOT);
         int itemAmount = readInt("fare.item.amount", FareConfig.DEFAULT_ITEM_AMOUNT, 1, 2304);
-        return new FareConfig(enabled, mode, defaultPrice, linePrices, useVault, itemMaterial, itemAmount);
+        FareConfig.RevenueMode revenueMode = readEnum(
+                "fare.revenue-mode", FareConfig.RevenueMode.class, FareConfig.DEFAULT_REVENUE_MODE);
+        boolean allowOwnerPricing = readBoolean(
+                "fare.allow-owner-pricing", FareConfig.DEFAULT_ALLOW_OWNER_PRICING);
+        double minPrice = readDouble("fare.min-price", FareConfig.DEFAULT_MIN_PRICE, 0.0, 1_000_000_000.0);
+        double maxPrice = readDouble("fare.max-price", FareConfig.DEFAULT_MAX_PRICE, 0.0, 1_000_000_000.0);
+        if (maxPrice > 0.0 && maxPrice < minPrice) {
+            warnInvalid("fare.max-price", Double.valueOf(maxPrice), Double.valueOf(FareConfig.DEFAULT_MAX_PRICE));
+            maxPrice = FareConfig.DEFAULT_MAX_PRICE;
+        }
+        return new FareConfig(
+                enabled,
+                mode,
+                defaultPrice,
+                linePrices,
+                useVault,
+                itemMaterial,
+                itemAmount,
+                revenueMode,
+                allowOwnerPricing,
+                minPrice,
+                maxPrice);
+    }
+
+    private CreationConfig readCreation() {
+        boolean enabled = readBoolean("creation.enabled", CreationConfig.DEFAULT_ENABLED);
+        boolean useVault = readBoolean("creation.use-vault", CreationConfig.DEFAULT_USE_VAULT);
+        double lineCost = readDouble("creation.cost.line", CreationConfig.DEFAULT_LINE_COST, 0.0, 1_000_000_000.0);
+        double stationCost = readDouble(
+                "creation.cost.station", CreationConfig.DEFAULT_STATION_COST, 0.0, 1_000_000_000.0);
+        double routerCost = readDouble(
+                "creation.cost.router", CreationConfig.DEFAULT_ROUTER_COST, 0.0, 1_000_000_000.0);
+        String itemMaterial = readNonEmptyString("creation.item.material", CreationConfig.DEFAULT_ITEM_MATERIAL)
+                .toUpperCase(Locale.ROOT);
+        int lineItemAmount = readInt(
+                "creation.item.line-amount", CreationConfig.DEFAULT_LINE_ITEM_AMOUNT, 0, 2304);
+        int stationItemAmount = readInt(
+                "creation.item.station-amount", CreationConfig.DEFAULT_STATION_ITEM_AMOUNT, 0, 2304);
+        int routerItemAmount = readInt(
+                "creation.item.router-amount", CreationConfig.DEFAULT_ROUTER_ITEM_AMOUNT, 0, 2304);
+        int maxLines = readInt(
+                "creation.limits.max-lines-per-player", CreationConfig.DEFAULT_MAX_LINES_PER_PLAYER, 0, 100000);
+        int maxStations = readInt(
+                "creation.limits.max-stations-per-line", CreationConfig.DEFAULT_MAX_STATIONS_PER_LINE, 0, 100000);
+        return new CreationConfig(
+                enabled,
+                useVault,
+                lineCost,
+                stationCost,
+                routerCost,
+                itemMaterial,
+                lineItemAmount,
+                stationItemAmount,
+                routerItemAmount,
+                maxLines,
+                maxStations);
     }
 
     private PsdConfig readPsd() {

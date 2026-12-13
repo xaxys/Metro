@@ -18,21 +18,29 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 /**
  * Default versioned binary {@link RecordCodec} built on {@link DataOutputStream}/{@link DataInputStream}.
  *
- * <p>Wire format: {@code codecId(1) = 1 | schemaVersion(1) = 1 | big-endian fields}. Strings are
- * written as 32-bit UTF-8 byte lengths followed by UTF-8 bytes.
+ * <p>Wire format: {@code codecId(1) = 1 | schemaVersion(1) = 2 | big-endian fields}. Strings are
+ * written as 32-bit UTF-8 byte lengths followed by UTF-8 bytes. Decoders transparently read both
+ * {@code schemaVersion = 1} (legacy) and {@code schemaVersion = 2} (franchise line fields) blobs.
  */
 public final class BuiltinBinaryCodec implements RecordCodec {
 
     public static final byte CODEC_ID = 1;
     public static final String CODEC_NAME = "builtin";
+    public static final byte SCHEMA_VERSION_V1 = 1;
+    public static final byte SCHEMA_VERSION_V2 = 2;
     private static final int MAX_STRING_BYTES = 1024 * 1024;
+    private static final int MAX_MANAGERS = 65536;
 
     @Override
     public byte codecId() {
@@ -45,9 +53,14 @@ public final class BuiltinBinaryCodec implements RecordCodec {
     }
 
     @Override
+    public byte schemaVersion() {
+        return SCHEMA_VERSION_V2;
+    }
+
+    @Override
     public byte[] encodeLine(MetroLine line) throws StorageException {
         Objects.requireNonNull(line, "line");
-        ByteArrayOutputStream baos = new ByteArrayOutputStream(96);
+        ByteArrayOutputStream baos = new ByteArrayOutputStream(128);
         try (DataOutputStream out = new DataOutputStream(baos)) {
             writeHeader(out);
             writeUuid(out, line.id());
@@ -55,6 +68,19 @@ public final class BuiltinBinaryCodec implements RecordCodec {
             out.writeByte(CodecMappings.encodeLineMode(line.mode()));
             out.writeDouble(line.speed());
             writeNullableUuid(out, line.creatorUuid());
+            Set<UUID> managers = line.managers();
+            out.writeInt(managers.size());
+            for (UUID managerId : managers) {
+                writeUuid(out, managerId);
+            }
+            BigDecimal fare = line.fareOverride();
+            if (fare == null) {
+                out.writeBoolean(false);
+            } else {
+                out.writeBoolean(true);
+                writeString(out, fare.toPlainString());
+            }
+            out.writeBoolean(line.publicLine());
             return baos.toByteArray();
         } catch (IOException e) {
             throw new StorageException("storage.error.codec-encode", e);
@@ -63,15 +89,34 @@ public final class BuiltinBinaryCodec implements RecordCodec {
 
     @Override
     public MetroLine decodeLine(byte[] encoded) throws StorageException {
-        CodecMappings.validateHeader(encoded, CODEC_ID, CURRENT_SCHEMA_VERSION);
+        byte version = CodecMappings.validateHeader(encoded, CODEC_ID, SCHEMA_VERSION_V2);
         try (DataInputStream in = openPayload(encoded)) {
             UUID id = readUuid(in);
             String name = readString(in);
             LineMode mode = CodecMappings.decodeLineMode(in.readByte());
             double speed = in.readDouble();
             UUID creatorUuid = readNullableUuid(in);
+            Set<UUID> managers = Collections.emptySet();
+            BigDecimal fareOverride = null;
+            boolean publicLine = (creatorUuid == null);
+            if (version >= SCHEMA_VERSION_V2) {
+                int managerCount = in.readInt();
+                if (managerCount < 0 || managerCount > MAX_MANAGERS) {
+                    throw new StorageException("storage.error.codec-decode");
+                }
+                if (managerCount > 0) {
+                    managers = new LinkedHashSet<UUID>(managerCount);
+                    for (int i = 0; i < managerCount; i++) {
+                        managers.add(readUuid(in));
+                    }
+                }
+                if (in.readBoolean()) {
+                    fareOverride = MetroLine.parseFareOverride(readString(in));
+                }
+                publicLine = in.readBoolean();
+            }
             ensureFullyConsumed(in);
-            return new MetroLine(id, name, mode, speed, creatorUuid);
+            return new MetroLine(id, name, mode, speed, creatorUuid, managers, fareOverride, publicLine);
         } catch (StorageException e) {
             throw e;
         } catch (IOException | MetroException | IllegalArgumentException e) {
@@ -97,7 +142,7 @@ public final class BuiltinBinaryCodec implements RecordCodec {
 
     @Override
     public MetroStation decodeStation(byte[] encoded) throws StorageException {
-        CodecMappings.validateHeader(encoded, CODEC_ID, CURRENT_SCHEMA_VERSION);
+        CodecMappings.validateHeader(encoded, CODEC_ID, SCHEMA_VERSION_V2);
         try (DataInputStream in = openPayload(encoded)) {
             UUID id = readUuid(in);
             UUID lineId = readUuid(in);
@@ -134,7 +179,7 @@ public final class BuiltinBinaryCodec implements RecordCodec {
 
     @Override
     public MetroPlatform decodePlatform(byte[] encoded) throws StorageException {
-        CodecMappings.validateHeader(encoded, CODEC_ID, CURRENT_SCHEMA_VERSION);
+        CodecMappings.validateHeader(encoded, CODEC_ID, SCHEMA_VERSION_V2);
         try (DataInputStream in = openPayload(encoded)) {
             UUID id = readUuid(in);
             UUID stationId = readUuid(in);
@@ -175,7 +220,7 @@ public final class BuiltinBinaryCodec implements RecordCodec {
 
     @Override
     public MetroRouter decodeRouter(byte[] encoded) throws StorageException {
-        CodecMappings.validateHeader(encoded, CODEC_ID, CURRENT_SCHEMA_VERSION);
+        CodecMappings.validateHeader(encoded, CODEC_ID, SCHEMA_VERSION_V2);
         try (DataInputStream in = openPayload(encoded)) {
             UUID id = readUuid(in);
             UUID lineId = readUuid(in);
@@ -210,7 +255,7 @@ public final class BuiltinBinaryCodec implements RecordCodec {
 
     @Override
     public OpenDoorRecord decodeOpenDoor(byte[] encoded) throws StorageException {
-        CodecMappings.validateHeader(encoded, CODEC_ID, CURRENT_SCHEMA_VERSION);
+        CodecMappings.validateHeader(encoded, CODEC_ID, SCHEMA_VERSION_V2);
         try (DataInputStream in = openPayload(encoded)) {
             BlockPos pos = readBlockPos(in);
             String blockData = readString(in);
@@ -239,7 +284,7 @@ public final class BuiltinBinaryCodec implements RecordCodec {
 
     @Override
     public String decodeMeta(byte[] encoded) throws StorageException {
-        CodecMappings.validateHeader(encoded, CODEC_ID, CURRENT_SCHEMA_VERSION);
+        CodecMappings.validateHeader(encoded, CODEC_ID, SCHEMA_VERSION_V2);
         try (DataInputStream in = openPayload(encoded)) {
             String value = readString(in);
             ensureFullyConsumed(in);
@@ -253,7 +298,7 @@ public final class BuiltinBinaryCodec implements RecordCodec {
 
     private static void writeHeader(DataOutputStream out) throws IOException {
         out.writeByte(CODEC_ID);
-        out.writeByte(CURRENT_SCHEMA_VERSION);
+        out.writeByte(SCHEMA_VERSION_V2);
     }
 
     private static DataInputStream openPayload(byte[] encoded) {

@@ -31,11 +31,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.SortedMap;
 import java.util.UUID;
 
@@ -156,7 +159,7 @@ class BubblerTlvFrameTest {
         nestedStruct.setMetaValue("franchise-ext-payload");
 
         List<TlvExtension> extensions = Arrays.asList(
-                TlvExtension.of(1, nestedStruct.encode()),
+                TlvExtension.of(100, nestedStruct.encode()),
                 TlvExtension.of(999, arbitrary),
                 TlvExtension.of(0, new byte[0]),
                 TlvExtension.of(32768, new byte[] {0x11, 0x22, 0x33}),
@@ -170,7 +173,7 @@ class BubblerTlvFrameTest {
         // Inspect decoded frame extensions directly, including nested Bubbler struct decoding.
         BubblerTlvFrame decodedFrame = BubblerTlvFrame.decode(framedLine, BubblerTlvFrame.ENTITY_LINE);
         assertEquals(5, decodedFrame.extensionCount());
-        assertTrue(decodedFrame.hasExtension(1));
+        assertTrue(decodedFrame.hasExtension(100));
         assertTrue(decodedFrame.hasExtension(999));
         assertTrue(decodedFrame.hasExtension(0));
         assertTrue(decodedFrame.hasExtension(32768));
@@ -178,11 +181,11 @@ class BubblerTlvFrameTest {
         assertFalse(decodedFrame.hasExtension(42));
         assertNull(decodedFrame.findExtension(42));
         assertNull(decodedFrame.findExtensionPayload(42));
-        assertNull(BubblerTlvFrame.findExtension(null, 1));
-        assertNotNull(BubblerTlvFrame.findExtension(decodedFrame, 1));
+        assertNull(BubblerTlvFrame.findExtension(null, 100));
+        assertNotNull(BubblerTlvFrame.findExtension(decodedFrame, 100));
 
         BbMeta decodedNested = new BbMeta();
-        decodedFrame.findExtension(1).decodePayload(decodedNested::decodeSize, decodedNested::decode);
+        decodedFrame.findExtension(100).decodePayload(decodedNested::decodeSize, decodedNested::decode);
         assertEquals("franchise-ext-payload", decodedNested.getMetaValue());
         assertArrayEquals(arbitrary, decodedFrame.findExtensionPayload(999));
         assertEquals(0, decodedFrame.findExtension(0).payloadLength());
@@ -488,7 +491,7 @@ class BubblerTlvFrameTest {
         byte[] validWithExts = codec.encodeLine(
                 line,
                 Arrays.asList(
-                        TlvExtension.of(1, new byte[] {1, 2, 3, 4}),
+                        TlvExtension.of(100, new byte[] {1, 2, 3, 4}),
                         TlvExtension.of(999, new byte[] {5, 6, 7, 8, 9})));
 
         // Null and every truncated prefix from 0 .. length-1 must throw StorageException (never AIOOBE).
@@ -650,6 +653,81 @@ class BubblerTlvFrameTest {
         byte[] returned = ext.payload();
         returned[1] = 88;
         assertArrayEquals(new byte[] {1, 2, 3}, ext.payload());
+    }
+
+    @Test
+    void lineTlvExtensionsCompactlyOmitDefaultsRoundTripAllFieldsAndRejectCorruptPayloads()
+            throws StorageException {
+        UUID owner = UUID.randomUUID();
+        UUID m1 = UUID.randomUUID();
+        UUID m2 = UUID.randomUUID();
+
+        // Default player line (private, no managers, no fare) -> 0 extensions
+        MetroLine defaultPlayer = new MetroLine(UUID.randomUUID(), "CompactPlayer", LineMode.NORMAL, 0.4d, owner);
+        assertFramedHeader(codec.encodeLine(defaultPlayer), BubblerTlvFrame.ENTITY_LINE, 0);
+
+        // Default console line (public, no managers, no fare) -> 0 extensions
+        MetroLine defaultConsole = new MetroLine(UUID.randomUUID(), "CompactConsole", LineMode.LOOP, 0.6d, null);
+        assertFramedHeader(codec.encodeLine(defaultConsole), BubblerTlvFrame.ENTITY_LINE, 0);
+
+        // All 3 extensions active + unknown future extId=999
+        Set<UUID> managers = new LinkedHashSet<UUID>(Arrays.asList(m1, m2));
+        MetroLine rich = new MetroLine(
+                UUID.randomUUID(), "FranchiseTLV", LineMode.ONEWAY, 1.4d,
+                owner, managers, new BigDecimal("9.25"), true);
+        byte[] richEncoded = codec.encodeLine(rich);
+        BubblerTlvFrame richFrame = BubblerTlvFrame.decode(richEncoded, BubblerTlvFrame.ENTITY_LINE);
+        assertEquals(3, richFrame.extensionCount());
+        assertEquals(32, richFrame.findExtension(BubblerRecordCodec.EXT_LINE_MANAGERS).payloadLength());
+        assertEquals("9.25", new String(
+                richFrame.findExtensionPayload(BubblerRecordCodec.EXT_LINE_FARE_OVERRIDE),
+                StandardCharsets.UTF_8));
+        assertArrayEquals(new byte[] {1}, richFrame.findExtensionPayload(BubblerRecordCodec.EXT_LINE_PUBLIC_LINE));
+        assertEquals(rich, codec.decodeLine(richEncoded));
+
+        // Coexistence with future unknown extension
+        byte[] richWithFuture = codec.encodeLine(
+                rich, Collections.singletonList(TlvExtension.of(999, new byte[] {42, 43})));
+        assertFramedHeader(richWithFuture, BubblerTlvFrame.ENTITY_LINE, 4);
+        assertEquals(rich, codec.decodeLine(richWithFuture));
+
+        // Console line explicitly set private -> 1 extension (extId=3, payload [0])
+        MetroLine privateConsole = defaultConsole.withPublicLine(false);
+        byte[] privBytes = codec.encodeLine(privateConsole);
+        BubblerTlvFrame privFrame = BubblerTlvFrame.decode(privBytes, BubblerTlvFrame.ENTITY_LINE);
+        assertEquals(1, privFrame.extensionCount());
+        assertArrayEquals(new byte[] {0}, privFrame.findExtensionPayload(BubblerRecordCodec.EXT_LINE_PUBLIC_LINE));
+        assertEquals(privateConsole, codec.decodeLine(privBytes));
+
+        // Corrupt known extension payloads must fail cleanly with storage.error.codec-decode
+        byte[] badManagers = codec.encodeLine(
+                defaultPlayer,
+                Collections.singletonList(TlvExtension.of(BubblerRecordCodec.EXT_LINE_MANAGERS, new byte[] {1, 2, 3})));
+        assertEquals("storage.error.codec-decode",
+                assertThrows(StorageException.class, () -> codec.decodeLine(badManagers)).errorKey());
+
+        byte[] badFareNeg = codec.encodeLine(
+                defaultPlayer,
+                Collections.singletonList(TlvExtension.of(
+                        BubblerRecordCodec.EXT_LINE_FARE_OVERRIDE, "-5".getBytes(StandardCharsets.UTF_8))));
+        assertEquals("storage.error.codec-decode",
+                assertThrows(StorageException.class, () -> codec.decodeLine(badFareNeg)).errorKey());
+
+        for (String badFareStr : new String[] {"1e-100000000", "1E+9", "0.00001"}) {
+            byte[] badFareExt = codec.encodeLine(
+                    defaultPlayer,
+                    Collections.singletonList(TlvExtension.of(
+                            BubblerRecordCodec.EXT_LINE_FARE_OVERRIDE,
+                            badFareStr.getBytes(StandardCharsets.UTF_8))));
+            assertEquals("storage.error.codec-decode",
+                    assertThrows(StorageException.class, () -> codec.decodeLine(badFareExt)).errorKey());
+        }
+
+        byte[] badPublicFlag = codec.encodeLine(
+                defaultPlayer,
+                Collections.singletonList(TlvExtension.of(BubblerRecordCodec.EXT_LINE_PUBLIC_LINE, new byte[] {2})));
+        assertEquals("storage.error.codec-decode",
+                assertThrows(StorageException.class, () -> codec.decodeLine(badPublicFlag)).errorKey());
     }
 
     private static void assertFramedHeader(byte[] encoded, byte expectedEntityType, int expectedExtCount)

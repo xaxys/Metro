@@ -11,16 +11,22 @@ import static org.mockito.Mockito.when;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 
+import org.bukkit.Location;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.junit.jupiter.api.Test;
 
 import com.github.xaxys.metro.command.PermissionService.LineAction;
+import com.github.xaxys.metro.config.FareConfig;
+import com.github.xaxys.metro.config.MetroConfig;
 import com.github.xaxys.metro.model.LineMode;
 import com.github.xaxys.metro.model.MetroLine;
+import com.github.xaxys.metro.service.ProtectionGateway;
 
 class PermissionServiceTest {
 
@@ -132,6 +138,153 @@ class PermissionServiceTest {
         Player player = playerWithPerms(ALICE_ID, "metro.remove.*");
         assertFalse(perms.hasPerLineNode(player, LineAction.REMOVE, "*"));
         assertFalse(perms.hasPerLineNode(player, LineAction.REMOVE, "a.b"));
+    }
+
+    @Test
+    void franchiseAuthorizationPathsManagersResidenceDelegationAndManageableLines() {
+        UUID charlieId = UUID.fromString("00000000-0000-0000-0000-000000000003");
+        UUID daveId = UUID.fromString("00000000-0000-0000-0000-000000000004");
+        Location redAnchor = mock(Location.class);
+        Location blueAnchor = mock(Location.class);
+
+        MetroLine red = new MetroLine(
+                UUID.randomUUID(), "Red", LineMode.NORMAL, 0.4, ALICE_ID,
+                Collections.singleton(BOB_ID), null, false);
+        MetroLine blue = new MetroLine(UUID.randomUUID(), "Blue", LineMode.NORMAL, 0.4, daveId);
+        List<MetroLine> allLines = Arrays.asList(red, blue);
+
+        ProtectionGateway resGateway = new ProtectionGateway() {
+            @Override
+            public boolean allows(Player player, Action action, Location location) {
+                return true;
+            }
+
+            @Override
+            public boolean canEnter(Player player, Location location) {
+                return true;
+            }
+
+            @Override
+            public boolean hasLineAdminDelegation(Player player, Location anchorLocation) {
+                return charlieId.equals(player.getUniqueId()) && anchorLocation == redAnchor;
+            }
+        };
+
+        AtomicReference<MetroConfig> cfgRef = new AtomicReference<MetroConfig>(MetroConfig.defaults());
+        PermissionService franchisePerms = new PermissionService(
+                () -> resGateway,
+                line -> line.id().equals(red.id()) ? redAnchor : blueAnchor,
+                cfgRef::get,
+                () -> allLines);
+
+        // 1. Admin and metro.line.edit.any
+        Player editorAny = playerWithPerms(daveId, PermissionService.LINE_EDIT_ANY, PermissionService.CREATE_FREE);
+        assertTrue(franchisePerms.canEditLine(editorAny, red));
+        assertTrue(franchisePerms.canManageLine(editorAny, red));
+        assertTrue(franchisePerms.hasFreeCreation(editorAny));
+        assertEquals(2, franchisePerms.getManageableLines(editorAny).size());
+        assertTrue(franchisePerms.canManageAnyLine(editorAny));
+
+        // 2. Per-line metro.edit.<line> grants edit and line-scoped actions on Red only
+        Player perLineEditor = playerWithPerms(UUID.randomUUID(), "metro.edit.red");
+        assertTrue(franchisePerms.canEditLine(perLineEditor, red));
+        assertTrue(franchisePerms.canActOnLine(perLineEditor, LineAction.SPEED, red));
+        assertTrue(franchisePerms.canConfigureFare(perLineEditor, red));
+        assertTrue(franchisePerms.canManageTrust(perLineEditor, red));
+        assertFalse(franchisePerms.canEditLine(perLineEditor, blue));
+        assertEquals(Collections.singletonList(red), franchisePerms.getManageableLines(perLineEditor));
+
+        // 3. Creator can edit own line and manage trust/speed/mode with metro.own.*
+        Player alice = playerWithPerms(ALICE_ID, "metro.own.speed", PermissionService.OWN_TRUST);
+        assertTrue(franchisePerms.canEditLine(alice, red));
+        assertFalse(franchisePerms.canEditLine(alice, blue));
+        assertTrue(franchisePerms.canActOnLine(alice, LineAction.SPEED, red));
+        assertTrue(franchisePerms.canManageTrust(alice, red));
+        assertFalse(franchisePerms.canManageTrust(alice, blue));
+        assertEquals(Collections.singletonList(red), franchisePerms.getManageableLines(alice));
+
+        // 4. Manager works with ZERO Residence dependency, but CANNOT escalate into TRUST!
+        PermissionService noResPerms = new PermissionService(
+                () -> ProtectionGateway.ALLOW_ALL, line -> null, cfgRef::get, () -> allLines);
+        Player bob = playerWithPerms(BOB_ID, "metro.own.speed", PermissionService.OWN_TRUST);
+        assertTrue(noResPerms.canEditLine(bob, red));
+        assertTrue(noResPerms.canActOnLine(bob, LineAction.SPEED, red));
+        assertFalse(noResPerms.canManageTrust(bob, red), "Manager must not escalate into trust management");
+        assertEquals(Collections.singletonList(red), noResPerms.getManageableLines(bob));
+
+        // 5. Residence metro-admin delegation grants edit + metro.own.* actions on Red only
+        Player charlie = playerWithPerms(charlieId, "metro.own.mode", PermissionService.OWN_TRUST);
+        assertTrue(franchisePerms.hasResidenceDelegation(charlie, red));
+        assertFalse(franchisePerms.hasResidenceDelegation(charlie, blue));
+        assertTrue(franchisePerms.canEditLine(charlie, red));
+        assertTrue(franchisePerms.canActOnLine(charlie, LineAction.MODE, red));
+        assertTrue(franchisePerms.canManageTrust(charlie, red));
+        assertFalse(franchisePerms.canEditLine(charlie, blue));
+
+        // Stranger has zero authority over Red
+        Player stranger = playerWithPerms(UUID.randomUUID(), PermissionService.CREATE, PermissionService.DESTROY);
+        assertFalse(franchisePerms.canEditLine(stranger, red));
+        assertFalse(franchisePerms.canManageLine(stranger, red));
+        assertFalse(franchisePerms.canManageAnyLine(stranger));
+        assertTrue(franchisePerms.getManageableLines(stranger).isEmpty());
+    }
+
+    @Test
+    void ownerPricingFlagNegationAndFareFreeLineCollisionSafety() {
+        MetroLine aliceLine = new MetroLine(
+                UUID.randomUUID(), "Express", LineMode.NORMAL, 0.4, ALICE_ID,
+                Collections.singleton(BOB_ID), null, false);
+        MetroLine freeNamedLine = new MetroLine(UUID.randomUUID(), "free", LineMode.NORMAL, 0.4, BOB_ID);
+
+        AtomicReference<MetroConfig> cfgRef = new AtomicReference<MetroConfig>(MetroConfig.defaults());
+        PermissionService p = new PermissionService(null, null, cfgRef::get, null);
+
+        // Collision safety: metro.fare.free MUST NOT grant fare management on a line named "free"!
+        assertNull(LineAction.FARE.lineNode("free"));
+        assertNull(LineAction.FARE.lineNode("FREE"));
+        Player vipRider = playerWithPerms(ALICE_ID, PermissionService.FARE_FREE);
+        assertTrue(p.hasFreeFare(vipRider));
+        assertFalse(p.canConfigureFare(vipRider, freeNamedLine));
+
+        // allow-owner-pricing=false: creator/manager needs metro.own.fare
+        Player aliceNoPerm = playerWithPerms(ALICE_ID);
+        Player aliceWithOwnFare = playerWithPerms(ALICE_ID, PermissionService.OWN_FARE);
+        assertFalse(p.canConfigureFare(aliceNoPerm, aliceLine));
+        assertTrue(p.canConfigureFare(aliceWithOwnFare, aliceLine));
+
+        // allow-owner-pricing=true: creator and manager can set fares without metro.own.fare
+        MetroConfig base = MetroConfig.defaults();
+        FareConfig ownerPricingOn = new FareConfig(
+                true, FareConfig.FareMode.FIXED, 5.0, Collections.<String, Double>emptyMap(),
+                true, "EMERALD", 1, FareConfig.RevenueMode.CREATOR, true, 1.0, 20.0);
+        cfgRef.set(new MetroConfig(
+                base.debug(), base.locale(), base.storage(), base.cart(), base.sign(),
+                base.disabledWorlds(), base.migration(), base.integration(), ownerPricingOn,
+                base.psd(), base.creation()));
+
+        Player bobManager = playerWithPerms(BOB_ID);
+        assertTrue(p.canConfigureFare(aliceNoPerm, aliceLine));
+        assertTrue(p.canConfigureFare(bobManager, aliceLine));
+        assertFalse(p.canConfigureFare(aliceNoPerm, freeNamedLine));
+
+        // canTogglePublic excludes trusted managers even when allow-owner-pricing=true or metro.own.fare is set!
+        Player bobManagerWithOwnFare = playerWithPerms(BOB_ID, PermissionService.OWN_FARE);
+        assertTrue(p.canTogglePublic(aliceNoPerm, aliceLine));
+        assertFalse(p.canTogglePublic(bobManager, aliceLine));
+        assertFalse(p.canTogglePublic(bobManagerWithOwnFare, aliceLine));
+
+        Player globalFareAdmin = playerWithPerms(UUID.randomUUID(), PermissionService.FARE);
+        Player perLineFareMod = playerWithPerms(UUID.randomUUID(), "metro.fare.express");
+        Player perLineEditMod = playerWithPerms(UUID.randomUUID(), "metro.edit.express");
+        assertTrue(p.canTogglePublic(globalFareAdmin, aliceLine));
+        assertTrue(p.canTogglePublic(perLineFareMod, aliceLine));
+        assertTrue(p.canTogglePublic(perLineEditMod, aliceLine));
+
+        // Explicit negative node (-metro.own.fare) overrides allow-owner-pricing=true!
+        Player negatedAlice = playerWithPerms(ALICE_ID);
+        when(negatedAlice.isPermissionSet(PermissionService.OWN_FARE)).thenReturn(true);
+        assertFalse(p.canConfigureFare(negatedAlice, aliceLine));
+        assertFalse(p.canTogglePublic(negatedAlice, aliceLine));
     }
 
     private static Player playerWithPerms(UUID id, String... nodes) {

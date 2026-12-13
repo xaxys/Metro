@@ -279,6 +279,29 @@ public final class ProtectionService implements ProtectionGateway {
         return allows(player, ProtectionAction.ENTER_REGION, location);
     }
 
+    @Override
+    public boolean hasLineAdminDelegation(Player player, Location anchorLocation) {
+        if (player == null || anchorLocation == null || anchorLocation.getWorld() == null) {
+            return false;
+        }
+        for (ProtectionHook hook : activeHooks) {
+            try {
+                if (hook.hasLineAdminDelegation(player, anchorLocation)) {
+                    return true;
+                }
+            } catch (Throwable error) {
+                log(
+                        Level.WARNING,
+                        error,
+                        "integration.protection.hook-error",
+                        hook.name(),
+                        "LINE_ADMIN_DELEGATION",
+                        error.getClass().getSimpleName());
+            }
+        }
+        return false;
+    }
+
     /**
      * Pre-checks whether {@code player} may enter a destination platform location, honoring
      * {@code integration.protection.check-destination-move}.

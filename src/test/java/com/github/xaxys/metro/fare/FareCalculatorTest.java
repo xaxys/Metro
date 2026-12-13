@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -171,6 +172,39 @@ class FareCalculatorTest {
         List<MetroStation> stations = createStations(line.id(), 2);
 
         assertTrue(FareCalculator.calculate(config, line, stations, stations.get(0), null, stations.get(0)).isFree());
+    }
+
+    @Test
+    void lineFareOverrideTakesPriorityOverConfigLineAndDefaultPrices() {
+        Map<String, Double> configOverrides = new LinkedHashMap<String, Double>();
+        configOverrides.put("Express", Double.valueOf(10.0));
+        FareConfig config = new FareConfig(
+                true, FareConfig.FareMode.PER_STATION, 4.0, configOverrides, true, "EMERALD", 10);
+
+        UUID owner = UUID.randomUUID();
+        // 1. Non-null line fareOverride overrides config line-prices
+        MetroLine customPriced = new MetroLine(
+                UUID.randomUUID(), "Express", LineMode.NORMAL, 0.4, owner,
+                Collections.<UUID>emptySet(), new BigDecimal("0.1"), false);
+        List<MetroStation> stations = createStations(customPriced.id(), 4);
+        assertEquals(0.1, FareCalculator.resolveUnitPrice(config, customPriced), 1e-12);
+        FareQuote customQuote = FareCalculator.calculate(
+                config, customPriced, stations, stations.get(0), null, stations.get(3));
+        assertEquals(0.3, customQuote.moneyAmount(), 1e-12);
+        assertEquals(3, customQuote.itemAmount(), "Exact BigDecimal override avoids double rounding inflation");
+
+        // 2. Explicit ZERO fareOverride makes line free even when config price > 0
+        MetroLine freeOverride = customPriced.withFareOverride(BigDecimal.ZERO);
+        assertEquals(0.0, FareCalculator.resolveUnitPrice(config, freeOverride), 1e-12);
+        assertTrue(FareCalculator.calculate(
+                config, freeOverride, stations, stations.get(0), null, stations.get(3)).isFree());
+
+        // 3. Null fareOverride falls back to config.linePrices() -> config.defaultPrice()
+        MetroLine configBacked = customPriced.withFareOverride(null);
+        assertEquals(10.0, FareCalculator.resolveUnitPrice(config, configBacked), 1e-12);
+
+        MetroLine defaultBacked = new MetroLine(UUID.randomUUID(), "Local", LineMode.NORMAL, 0.4, owner);
+        assertEquals(4.0, FareCalculator.resolveUnitPrice(config, defaultBacked), 1e-12);
     }
 
     private static List<MetroStation> createStations(UUID lineId, int count) {

@@ -13,6 +13,7 @@ import static org.mockito.Mockito.when;
 
 import java.io.File;
 import java.io.InputStream;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -25,6 +26,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -52,6 +54,7 @@ import com.github.xaxys.metro.compat.BlockCompat;
 import com.github.xaxys.metro.compat.CompatReport;
 import com.github.xaxys.metro.compat.LegacySignAccess;
 import com.github.xaxys.metro.compat.SignAccess;
+import com.github.xaxys.metro.config.FareConfig;
 import com.github.xaxys.metro.config.MetroConfig;
 import com.github.xaxys.metro.i18n.CatalogLoader;
 import com.github.xaxys.metro.i18n.LocaleCatalog;
@@ -87,6 +90,9 @@ class MetroCommandAndCompletionsTest {
     private MetroService metroService;
     private MessageService messages;
     private PermissionService perms;
+    private AtomicReference<MetroConfig> configRef;
+    private List<UUID> fareRefreshLineIds;
+    private StubPlayerLookup playerLookup;
     private World world;
     private Map<BlockPos, Block> blocks;
     private AtomicBoolean debugEnabled;
@@ -151,20 +157,17 @@ class MetroCommandAndCompletionsTest {
 
         logs = new ArrayList<String>();
         messages = createMessages(logs);
-        perms = new PermissionService();
-        final MetroConfig config = MetroConfig.defaults();
-        Supplier<MetroConfig> cfgSupplier = new Supplier<MetroConfig>() {
-            @Override
-            public MetroConfig get() {
-                return config;
-            }
-        };
+        configRef = new AtomicReference<MetroConfig>(MetroConfig.defaults());
+        fareRefreshLineIds = new ArrayList<UUID>();
+        playerLookup = new StubPlayerLookup();
+        Supplier<MetroConfig> cfgSupplier = configRef::get;
         SignAccess signAccess = new LegacySignAccess();
         BlockCompat blockCompat = BlockCompat.createDefault();
         SignRenderer renderer = new SignRenderer(
                 registry, lookup, signAccess, blockCompat, cfgSupplier, AuditGateway.NOOP);
         metroService = new MetroService(
                 registry, persistence, renderer, messages, signAccess, blockCompat, lookup, cfgSupplier);
+        perms = metroService.permissionService();
 
         debugEnabled = new AtomicBoolean(false);
         reloadCalls = new AtomicInteger(0);
@@ -215,7 +218,10 @@ class MetroCommandAndCompletionsTest {
                     public void accept(Boolean enabled) {
                         debugEnabled.set(Boolean.TRUE.equals(enabled));
                     }
-                });
+                },
+                null,
+                fareRefreshLineIds::add,
+                playerLookup);
 
         command = new MetroCommand(ctx);
         bukkitCmd = mock(Command.class);
@@ -446,7 +452,7 @@ class MetroCommandAndCompletionsTest {
 
         // Root subcommands filtered by permissions
         List<String> guestRoot = command.onTabComplete(guest.player, bukkitCmd, "metro", new String[] {""});
-        assertEquals(Arrays.asList("list", "info", "mode", "speed"), guestRoot);
+        assertEquals(Arrays.asList("list", "info", "mode", "speed", "fare"), guestRoot);
 
         List<String> ownerRoot = command.onTabComplete(owner.player, bukkitCmd, "metro", new String[] {""});
         assertTrue(ownerRoot.contains("remove"));
@@ -535,7 +541,10 @@ class MetroCommandAndCompletionsTest {
             {"remove", "station", "Red"},
             {"update", "a", "b", "c"},
             {"mode"},
-            {"speed"}
+            {"speed"},
+            {"fare"},
+            {"trust"},
+            {"untrust"}
         };
         for (String[] invocation : unauthorizedInvocations) {
             nobody.clear();
@@ -546,6 +555,237 @@ class MetroCommandAndCompletionsTest {
             assertFalse(out.contains("Usage:"),
                     "Must not leak usage before permission check for " + Arrays.toString(invocation));
         }
+    }
+
+    @Test
+    void handlesFareBoundsPublicPrivateGateRefreshAndOwnerPricing() {
+        MetroConfig base = configRef.get();
+        FareConfig boundedFare = new FareConfig(
+                true, FareConfig.FareMode.FIXED, 5.0, Collections.<String, Double>emptyMap(),
+                true, "EMERALD", 1, FareConfig.RevenueMode.CREATOR, true, 2.0, 10.0);
+        configRef.set(new MetroConfig(
+                base.debug(), base.locale(), base.storage(), base.cart(), base.sign(),
+                base.disabledWorlds(), base.migration(), base.integration(), boundedFare,
+                base.psd(), base.creation()));
+
+        TestSender admin = new TestSender("Admin", ADMIN_ID, PermissionService.ADMIN);
+        TestSender owner = new TestSender("Owner", OWNER_ID, PermissionService.INFO);
+        TestSender guest = new TestSender("Guest", GUEST_ID, PermissionService.INFO);
+
+        seedSampleLines(owner.player); // Red owned by Owner (private by default)
+        UUID redId = registry.lineByName("Red").id();
+
+        // Guest with metro.info can view fare, cannot mutate
+        command.onCommand(guest.player, bukkitCmd, "metro", new String[] {"fare", "Red"});
+        assertTrue(guest.joinedPlain().contains("5"));
+        assertTrue(guest.joinedPlain().contains("private"));
+        guest.clear();
+
+        command.onCommand(guest.player, bukkitCmd, "metro", new String[] {"fare", "Red", "6"});
+        assertTrue(guest.joinedPlain().contains("do not have permission"));
+        assertNull(registry.lineByName("Red").fareOverride());
+        assertTrue(fareRefreshLineIds.isEmpty());
+
+        // Owner (with allow-owner-pricing=true) enforces min-price=2.0 and max-price=10.0
+        command.onCommand(owner.player, bukkitCmd, "metro", new String[] {"fare", "Red", "1.5"});
+        assertTrue(owner.joinedPlain().contains("below the minimum allowed price (2)"));
+        assertNull(registry.lineByName("Red").fareOverride());
+        owner.clear();
+
+        command.onCommand(owner.player, bukkitCmd, "metro", new String[] {"fare", "Red", "15"});
+        assertTrue(owner.joinedPlain().contains("exceeds the maximum allowed price (10)"));
+        assertNull(registry.lineByName("Red").fareOverride());
+        owner.clear();
+
+        // Valid in-range price succeeds and triggers gate sign refresh
+        command.onCommand(owner.player, bukkitCmd, "metro", new String[] {"fare", "Red", "6.50"});
+        assertEquals(0, new BigDecimal("6.5").compareTo(registry.lineByName("Red").fareOverride()));
+        assertEquals(Collections.singletonList(redId), fareRefreshLineIds);
+        owner.clear();
+
+        // Admin bypasses min/max bounds!
+        command.onCommand(admin.player, bukkitCmd, "metro", new String[] {"fare", "Red", "99"});
+        assertEquals(0, new BigDecimal("99").compareTo(registry.lineByName("Red").fareOverride()));
+        assertEquals(2, fareRefreshLineIds.size());
+        admin.clear();
+
+        // Public / private / default toggles persist and trigger gate refresh
+        command.onCommand(owner.player, bukkitCmd, "metro", new String[] {"fare", "Red", "public"});
+        assertTrue(registry.lineByName("Red").publicLine());
+        command.onCommand(owner.player, bukkitCmd, "metro", new String[] {"fare", "Red", "private"});
+        assertFalse(registry.lineByName("Red").publicLine());
+        command.onCommand(owner.player, bukkitCmd, "metro", new String[] {"fare", "Red", "default"});
+        assertNull(registry.lineByName("Red").fareOverride());
+        assertEquals(5, fareRefreshLineIds.size());
+
+        // Tab completions for fare
+        assertEquals(
+                Arrays.asList("default", "public", "private"),
+                command.onTabComplete(owner.player, bukkitCmd, "metro", new String[] {"fare", "Red", ""}));
+        assertEquals(
+                Collections.emptyList(),
+                command.onTabComplete(guest.player, bukkitCmd, "metro", new String[] {"fare", "Red", ""}));
+
+        // Trusted manager can edit numeric price & default, but MUST NOT toggle public/private!
+        UUID mgrId = UUID.fromString("00000000-0000-0000-0000-0000000000m9".replace('m', '9'));
+        TestSender manager = new TestSender("Manager", mgrId, PermissionService.INFO, PermissionService.OWN_FARE);
+        metroService.addLineManager(owner.player, "Red", mgrId, "Manager");
+
+        command.onCommand(manager.player, bukkitCmd, "metro", new String[] {"fare", "Red", "public"});
+        assertTrue(manager.joinedPlain().contains("do not have permission"));
+        assertFalse(registry.lineByName("Red").publicLine());
+        manager.clear();
+
+        command.onCommand(manager.player, bukkitCmd, "metro", new String[] {"fare", "Red", "private"});
+        assertTrue(manager.joinedPlain().contains("do not have permission"));
+        manager.clear();
+
+        assertEquals(
+                Collections.singletonList("default"),
+                command.onTabComplete(manager.player, bukkitCmd, "metro", new String[] {"fare", "Red", ""}));
+
+        command.onCommand(manager.player, bukkitCmd, "metro", new String[] {"fare", "Red", "7.25"});
+        assertEquals(0, new BigDecimal("7.25").compareTo(registry.lineByName("Red").fareOverride()));
+        manager.clear();
+
+        // Creatorless (console) line CANNOT be marked private, and omits "private" from tab completions!
+        placeSignWithRail(pos(90, 65, 90));
+        metroService.createOrAttachPlatform(
+                null, pos(90, 65, 90), Direction.SOUTH, "ConsoleLine", 0, Direction.EAST, PlatformBound.BOTH, "Hub");
+        assertTrue(registry.lineByName("ConsoleLine").publicLine());
+        int refreshesBefore = fareRefreshLineIds.size();
+        admin.clear();
+        command.onCommand(admin.player, bukkitCmd, "metro", new String[] {"fare", "ConsoleLine", "private"});
+        assertTrue(admin.joinedPlain().contains("has no creator"));
+        assertTrue(registry.lineByName("ConsoleLine").publicLine());
+        assertEquals(refreshesBefore, fareRefreshLineIds.size());
+        assertEquals(
+                Arrays.asList("default", "public"),
+                command.onTabComplete(admin.player, bukkitCmd, "metro", new String[] {"fare", "ConsoleLine", ""}));
+
+        // Reject scientific-notation DoS and >4 decimal places in both command and MetroService!
+        for (String badPrice : new String[] {"1e-100000000", "1E-100000000", "1e5", "0.00001", "1000000001", "-1"}) {
+            owner.clear();
+            command.onCommand(owner.player, bukkitCmd, "metro", new String[] {"fare", "Red", badPrice});
+            assertTrue(owner.joinedPlain().contains("Invalid fare price"),
+                    "Expected invalid-price for " + badPrice + " but got: " + owner.joinedPlain());
+            assertEquals(0, new BigDecimal("7.25").compareTo(registry.lineByName("Red").fareOverride()));
+        }
+        assertFalse(metroService.setLineFareOverride(admin.player, "Red", new BigDecimal("1e-100000000")).success());
+        assertFalse(metroService.setLineFareOverride(admin.player, "Red", new BigDecimal("0.00001")).success());
+        assertEquals(0, new BigDecimal("7.25").compareTo(registry.lineByName("Red").fareOverride()));
+    }
+
+    @Test
+    void handlesTrustUntrustListMarkersAndCompletions() {
+        UUID onlineId = UUID.fromString("00000000-0000-0000-0000-0000000000d4");
+        UUID offlineId = UUID.fromString("00000000-0000-0000-0000-0000000000e5");
+        UUID literalUuid = UUID.fromString("00000000-0000-0000-0000-0000000000f6");
+        playerLookup.addOnline(onlineId, "Alice");
+        playerLookup.addKnownOffline(offlineId, "OfflineBob");
+
+        TestSender admin = new TestSender("Admin", ADMIN_ID, PermissionService.ADMIN);
+        TestSender owner = new TestSender("Owner", OWNER_ID, PermissionService.INFO, PermissionService.OWN_TRUST);
+        TestSender manager = new TestSender("Alice", onlineId, PermissionService.INFO, PermissionService.OWN_TRUST);
+        TestSender guest = new TestSender("Guest", GUEST_ID, PermissionService.INFO);
+
+        seedSampleLines(owner.player); // Red owned by Owner
+        placeSignWithRail(pos(80, 65, 80));
+        metroService.createOrAttachPlatform(
+                admin.player, pos(80, 65, 80), Direction.SOUTH, "Blue", 0, Direction.EAST, PlatformBound.BOTH, "End");
+
+        // Owner trusts online player, known offline player, and raw UUID literal
+        command.onCommand(owner.player, bukkitCmd, "metro", new String[] {"trust", "Red", "Alice"});
+        assertTrue(registry.lineByName("Red").isManager(onlineId));
+        owner.clear();
+
+        command.onCommand(owner.player, bukkitCmd, "metro", new String[] {"trust", "Red", "OfflineBob"});
+        assertTrue(registry.lineByName("Red").isManager(offlineId));
+        owner.clear();
+
+        command.onCommand(owner.player, bukkitCmd, "metro", new String[] {"trust", "Red", literalUuid.toString()});
+        assertTrue(registry.lineByName("Red").isManager(literalUuid));
+        owner.clear();
+
+        // Unknown typo rejected without blocking Mojang lookup
+        command.onCommand(owner.player, bukkitCmd, "metro", new String[] {"trust", "Red", "NoSuchPlayerTypo"});
+        assertTrue(owner.joinedPlain().contains("not found"));
+        owner.clear();
+
+        // Owner self-trust and duplicate trust rejected cleanly
+        playerLookup.addOnline(OWNER_ID, "Owner");
+        command.onCommand(owner.player, bukkitCmd, "metro", new String[] {"trust", "Red", "Owner"});
+        assertTrue(owner.joinedPlain().contains("already the creator"));
+        owner.clear();
+
+        command.onCommand(owner.player, bukkitCmd, "metro", new String[] {"trust", "Red", "Alice"});
+        assertTrue(owner.joinedPlain().contains("already a trusted manager"));
+        owner.clear();
+
+        // Manager cannot escalate to trust/untrust others!
+        command.onCommand(manager.player, bukkitCmd, "metro", new String[] {"trust", "Red", "OfflineBob"});
+        assertTrue(manager.joinedPlain().contains("do not have permission"));
+        manager.clear();
+
+        // /metro list shows [Own] for Owner on Red, [Mgr] for Manager on Red, and localized zh_cn markers!
+        command.onCommand(owner.player, bukkitCmd, "metro", new String[] {"list"});
+        String ownerList = owner.joinedPlain();
+        assertTrue(ownerList.contains("Red") && ownerList.contains("[Own]"));
+        assertTrue(ownerList.contains("Blue"));
+        owner.clear();
+
+        command.onCommand(manager.player, bukkitCmd, "metro", new String[] {"list"});
+        String mgrList = manager.joinedPlain();
+        assertTrue(mgrList.contains("Red") && mgrList.contains("[Mgr]"));
+        assertTrue(mgrList.contains("Blue"));
+        manager.clear();
+
+        when(manager.player.getLocale()).thenReturn("zh_CN");
+        command.onCommand(manager.player, bukkitCmd, "metro", new String[] {"list"});
+        String expectedZhMgr = ChatColor.stripColor(messages.format("zh_cn", "command.list.tag-manager"));
+        assertTrue(manager.joinedPlain().contains(expectedZhMgr));
+        when(manager.player.getLocale()).thenReturn("en_us");
+        manager.clear();
+
+        // /metro list own & /metro list mine filter ONLY manageable lines!
+        command.onCommand(owner.player, bukkitCmd, "metro", new String[] {"list", "own"});
+        assertTrue(owner.joinedPlain().contains("Red"));
+        assertFalse(owner.joinedPlain().contains("Blue"));
+        owner.clear();
+
+        command.onCommand(manager.player, bukkitCmd, "metro", new String[] {"list", "mine"});
+        assertTrue(manager.joinedPlain().contains("Red"));
+        assertFalse(manager.joinedPlain().contains("Blue"));
+        manager.clear();
+
+        command.onCommand(guest.player, bukkitCmd, "metro", new String[] {"list", "own"});
+        assertTrue(guest.joinedPlain().contains("do not own or manage any metro lines"));
+        guest.clear();
+
+        // Completions for list own, trust, untrust
+        assertEquals(
+                Collections.singletonList("own"),
+                command.onTabComplete(owner.player, bukkitCmd, "metro", new String[] {"list", ""}));
+        List<String> untrustTargets = command.onTabComplete(
+                owner.player, bukkitCmd, "metro", new String[] {"untrust", "Red", ""});
+        assertTrue(untrustTargets.contains("Alice"));
+        assertTrue(untrustTargets.contains("OfflineBob"));
+        assertTrue(untrustTargets.contains(literalUuid.toString()));
+
+        UUID charlieId = UUID.fromString("00000000-0000-0000-0000-0000000000c7");
+        playerLookup.addOnline(charlieId, "Charlie");
+        List<String> trustTargets = command.onTabComplete(
+                owner.player, bukkitCmd, "metro", new String[] {"trust", "Red", ""});
+        assertEquals(Collections.singletonList("Charlie"), trustTargets,
+                "trust completion must exclude line creator and existing managers");
+
+        // Untrust removes by name and rejects non-manager cleanly
+        command.onCommand(owner.player, bukkitCmd, "metro", new String[] {"untrust", "Red", "Alice"});
+        assertFalse(registry.lineByName("Red").isManager(onlineId));
+        owner.clear();
+
+        command.onCommand(owner.player, bukkitCmd, "metro", new String[] {"untrust", "Red", "Alice"});
+        assertTrue(owner.joinedPlain().contains("not a trusted manager"));
     }
 
     private void seedSampleLines(Player creator) {
@@ -664,6 +904,57 @@ class MetroCommandAndCompletionsTest {
                 sb.append(ChatColor.stripColor(msg)).append('\n');
             }
             return sb.toString();
+        }
+    }
+
+    private static final class StubPlayerLookup implements CommandContext.PlayerLookup {
+        private final Map<UUID, String> online = new LinkedHashMap<UUID, String>();
+        private final Map<UUID, String> offline = new LinkedHashMap<UUID, String>();
+
+        void addOnline(UUID id, String name) {
+            online.put(id, name);
+        }
+
+        void addKnownOffline(UUID id, String name) {
+            offline.put(id, name);
+        }
+
+        @Override
+        public CommandContext.ResolvedPlayer findOnline(String name) {
+            for (Map.Entry<UUID, String> entry : online.entrySet()) {
+                if (entry.getValue().equalsIgnoreCase(name)) {
+                    return new CommandContext.ResolvedPlayer(entry.getKey(), entry.getValue());
+                }
+            }
+            return null;
+        }
+
+        @Override
+        public CommandContext.ResolvedPlayer findKnownOffline(String name) {
+            for (Map.Entry<UUID, String> entry : offline.entrySet()) {
+                if (entry.getValue().equalsIgnoreCase(name)) {
+                    return new CommandContext.ResolvedPlayer(entry.getKey(), entry.getValue());
+                }
+            }
+            return null;
+        }
+
+        @Override
+        public String nameForUuid(UUID uuid) {
+            if (online.containsKey(uuid)) {
+                return online.get(uuid);
+            }
+            if (offline.containsKey(uuid)) {
+                return offline.get(uuid);
+            }
+            return uuid == null ? null : uuid.toString();
+        }
+
+        @Override
+        public List<String> onlinePlayerNames() {
+            List<String> names = new ArrayList<String>(online.values());
+            Collections.sort(names, String.CASE_INSENSITIVE_ORDER);
+            return names;
         }
     }
 }

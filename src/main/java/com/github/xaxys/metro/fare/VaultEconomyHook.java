@@ -94,7 +94,8 @@ public final class VaultEconomyHook implements EconomyGateway {
     }
 
     /**
-     * Withdraws {@code amount} from {@code player} through Vault.
+     * Withdraws {@code amount} from {@code player} through Vault, falling back to the legacy
+     * name-based overload if the provider does not support {@link OfflinePlayer} withdrawals.
      *
      * @param player target player
      * @param amount non-negative amount to charge
@@ -106,7 +107,29 @@ public final class VaultEconomyHook implements EconomyGateway {
         }
         try {
             EconomyResponse response = economy.withdrawPlayer(player, amount);
-            return response != null && response.transactionSuccess();
+            if (response != null && response.transactionSuccess()) {
+                return true;
+            }
+            return withdrawByNameFallback(player, amount);
+        } catch (AbstractMethodError | NoSuchMethodError | RuntimeException e) {
+            return withdrawByNameFallback(player, amount);
+        } catch (Throwable t) {
+            broken = true;
+            throw new EconomyLinkException("vault.withdrawPlayer", t);
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private boolean withdrawByNameFallback(OfflinePlayer player, double amount) {
+        String name = player.getName();
+        if (name == null || name.isEmpty()) {
+            return false;
+        }
+        try {
+            EconomyResponse fallback = economy.withdrawPlayer(name, amount);
+            return fallback != null && fallback.transactionSuccess();
+        } catch (RuntimeException e) {
+            return false;
         } catch (Throwable t) {
             broken = true;
             throw new EconomyLinkException("vault.withdrawPlayer", t);
@@ -114,10 +137,11 @@ public final class VaultEconomyHook implements EconomyGateway {
     }
 
     /**
-     * Deposits {@code amount} into {@code player}'s account through Vault.
+     * Deposits {@code amount} into {@code player}'s account through Vault, falling back to the
+     * legacy name-based overload if the provider does not support {@link OfflinePlayer} deposits.
      *
      * @param player target player
-     * @param amount non-negative amount to refund
+     * @param amount non-negative amount to deposit
      * @return {@code true} if the transaction succeeded
      */
     public boolean depositPlayer(OfflinePlayer player, double amount) {
@@ -126,7 +150,29 @@ public final class VaultEconomyHook implements EconomyGateway {
         }
         try {
             EconomyResponse response = economy.depositPlayer(player, amount);
-            return response != null && response.transactionSuccess();
+            if (response != null && response.transactionSuccess()) {
+                return true;
+            }
+            return depositByNameFallback(player, amount);
+        } catch (AbstractMethodError | NoSuchMethodError | RuntimeException e) {
+            return depositByNameFallback(player, amount);
+        } catch (Throwable t) {
+            broken = true;
+            return false;
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private boolean depositByNameFallback(OfflinePlayer player, double amount) {
+        String name = player.getName();
+        if (name == null || name.isEmpty()) {
+            return false;
+        }
+        try {
+            EconomyResponse fallback = economy.depositPlayer(name, amount);
+            return fallback != null && fallback.transactionSuccess();
+        } catch (RuntimeException e) {
+            return false;
         } catch (Throwable t) {
             broken = true;
             return false;

@@ -28,7 +28,8 @@ final class RemoveCommandHandler {
         MessageService messages = ctx.messages();
         PermissionService perms = ctx.permissions();
         boolean eligible = perms.canActOnAnyLine(sender, PermissionService.LineAction.REMOVE, ctx.registry().lines())
-                || (args.size() >= 3 && perms.hasPerLineNode(sender, PermissionService.LineAction.REMOVE, args.get(2)));
+                || (args.size() >= 3 && (perms.hasPerLineNode(sender, PermissionService.LineAction.REMOVE, args.get(2))
+                        || perms.hasPerLineEditNode(sender, args.get(2))));
         if (!eligible) {
             messages.send(sender, "common.no-permission");
             return;
@@ -159,6 +160,7 @@ final class RemoveCommandHandler {
         if (line == null) {
             boolean mayQuery = perms.hasGlobal(sender, PermissionService.LineAction.REMOVE)
                     || perms.hasPerLineNode(sender, PermissionService.LineAction.REMOVE, lineName)
+                    || perms.hasPerLineEditNode(sender, lineName)
                     || perms.canActOnAnyLine(sender, PermissionService.LineAction.REMOVE, ctx.registry().lines());
             if (!mayQuery) {
                 messages.send(sender, "common.no-permission");

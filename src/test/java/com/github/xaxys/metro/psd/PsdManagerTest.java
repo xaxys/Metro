@@ -62,6 +62,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import com.github.xaxys.metro.command.PermissionService;
 import com.github.xaxys.metro.compat.BlockCompat;
 import com.github.xaxys.metro.compat.ChatCompat;
 import com.github.xaxys.metro.compat.LegacySignAccess;
@@ -1086,6 +1087,80 @@ class PsdManagerTest {
         assertFalse(registry.asyncSnapshot().isTrackedSignPosition(WORLD_ID, sigPos.x(), sigPos.y(), sigPos.z()));
     }
 
+    @Test
+    void antiHijackGuardsGateAndSignalSignCreationAndBreak() {
+        Player owner = mockPlayer("Owner", true, true, true, false);
+        Player manager = mockPlayer("Manager", true, true, true, false);
+        Player stranger = mockPlayer("Stranger", true, true, true, false);
+
+        // Create a player-owned line "PrivateLine" at (30, 65, 0)
+        putRail(30, 64, 0);
+        putWallSign(30, 65, 0, BlockFace.NORTH);
+        metroService.createOrAttachPlatform(
+                owner, new BlockPos(WORLD_ID, 30, 65, 0), Direction.NORTH,
+                "PrivateLine", Integer.valueOf(0), Direction.EAST, PlatformBound.FORWARD, "Origin");
+
+        putBlock(30, 65, 2, Material.STONE, "minecraft:stone");
+        Block gateSign = putWallSign(30, 65, 3, BlockFace.SOUTH);
+        putBlock(30, 65, -2, Material.STONE, "minecraft:stone");
+        Block sigSign = putWallSign(30, 65, -3, BlockFace.NORTH);
+        putLever(30, 66, -2, false);
+
+        List<String> strangerMsgs = new ArrayList<String>();
+        doAnswer(inv -> {
+            strangerMsgs.add(inv.getArgument(0));
+            return null;
+        }).when(stranger).sendMessage(anyString());
+
+        // 1. Stranger with metro.create cannot place [Metro:gate] or [Metro:signal] on PrivateLine
+        SignChangeEvent hijackGate = new SignChangeEvent(
+                gateSign, stranger, new String[] {"[Metro:gate]", "PrivateLine", "Origin", ""});
+        psdManager.listener().onSignChange(hijackGate);
+        assertTrue(hijackGate.isCancelled());
+        assertEquals(0, psdManager.gateService().gateCount());
+
+        SignChangeEvent hijackSig = new SignChangeEvent(
+                sigSign, stranger, new String[] {"[Metro:signal]", "PrivateLine", "Origin", ""});
+        psdManager.listener().onSignChange(hijackSig);
+        assertTrue(hijackSig.isCancelled());
+        assertEquals(0, psdManager.signalService().signalCount());
+
+        String expectedNotOwner = messages.formatPrefixed(stranger, "service.line.not-owner", "PrivateLine");
+        assertEquals(2, strangerMsgs.size());
+        assertEquals(expectedNotOwner, strangerMsgs.get(0));
+        assertEquals(expectedNotOwner, strangerMsgs.get(1));
+
+        // 2. Owner CAN place [Metro:gate], trusted manager CAN place [Metro:signal]
+        SignChangeEvent ownerGate = new SignChangeEvent(
+                gateSign, owner, new String[] {"[Metro:gate]", "PrivateLine", "Origin", ""});
+        psdManager.listener().onSignChange(ownerGate);
+        assertFalse(ownerGate.isCancelled());
+        assertEquals(1, psdManager.gateService().gateCount());
+
+        metroService.addLineManager(owner, "PrivateLine", manager.getUniqueId(), "Manager");
+        SignChangeEvent mgrSig = new SignChangeEvent(
+                sigSign, manager, new String[] {"[Metro:signal]", "PrivateLine", "Origin", ""});
+        psdManager.listener().onSignChange(mgrSig);
+        assertFalse(mgrSig.isCancelled());
+        assertEquals(1, psdManager.signalService().signalCount());
+
+        // 3. Stranger with metro.destroy CANNOT break gate or signal on PrivateLine
+        BlockBreakEvent strangerBreakGate = new BlockBreakEvent(gateSign, stranger);
+        psdManager.listener().onBlockBreak(strangerBreakGate);
+        assertTrue(strangerBreakGate.isCancelled());
+
+        BlockBreakEvent strangerBreakSig = new BlockBreakEvent(sigSign, stranger);
+        psdManager.listener().onBlockBreak(strangerBreakSig);
+        assertTrue(strangerBreakSig.isCancelled());
+
+        // 4. Trusted manager with metro.destroy CAN break gate & signal
+        BlockBreakEvent mgrBreakGate = new BlockBreakEvent(gateSign, manager);
+        psdManager.listener().onBlockBreak(mgrBreakGate);
+        assertFalse(mgrBreakGate.isCancelled());
+        psdManager.listener().onBlockBreakMonitor(mgrBreakGate);
+        assertEquals(0, psdManager.gateService().gateCount());
+    }
+
     private MetroConfig configWithPsd(
             boolean enabled, int radius, int maxBlocks, int stepTicks, int closeDelay, int openTimeout) {
         MetroConfig base = MetroConfig.defaults();
@@ -1098,6 +1173,15 @@ class PsdManagerTest {
     }
 
     private Player mockPlayer(String name, boolean createPerm, boolean destroyPerm, boolean usePerm) {
+        return mockPlayer(name, createPerm, destroyPerm, usePerm, createPerm && destroyPerm);
+    }
+
+    private Player mockPlayer(
+            String name,
+            boolean createPerm,
+            boolean destroyPerm,
+            boolean usePerm,
+            boolean editAnyPerm) {
         Player p = mock(Player.class);
         when(p.getUniqueId()).thenReturn(UUID.randomUUID());
         when(p.getName()).thenReturn(name);
@@ -1105,6 +1189,7 @@ class PsdManagerTest {
         when(p.hasPermission(SignListener.PERM_CREATE)).thenReturn(createPerm);
         when(p.hasPermission(SignProtectListener.PERM_DESTROY)).thenReturn(destroyPerm);
         when(p.hasPermission(CartService.PERM_USE)).thenReturn(usePerm);
+        when(p.hasPermission(PermissionService.LINE_EDIT_ANY)).thenReturn(editAnyPerm);
         when(p.getLocation()).thenReturn(new Location(world, 0.5, 65.0, 0.5));
         when(p.spigot()).thenReturn(mock(Player.Spigot.class));
         return p;

@@ -39,6 +39,7 @@ public final class MetroConfig {
     private final IntegrationConfig integration;
     private final FareConfig fare;
     private final PsdConfig psd;
+    private final CreationConfig creation;
 
     public MetroConfig(
             boolean debug,
@@ -51,6 +52,32 @@ public final class MetroConfig {
             IntegrationConfig integration,
             FareConfig fare,
             PsdConfig psd) {
+        this(
+                debug,
+                locale,
+                storage,
+                cart,
+                sign,
+                disabledWorlds,
+                migration,
+                integration,
+                fare,
+                psd,
+                CreationConfig.defaults());
+    }
+
+    public MetroConfig(
+            boolean debug,
+            LocaleConfig locale,
+            StorageConfig storage,
+            CartConfig cart,
+            SignConfig sign,
+            Set<String> disabledWorlds,
+            MigrationConfig migration,
+            IntegrationConfig integration,
+            FareConfig fare,
+            PsdConfig psd,
+            CreationConfig creation) {
         this.debug = debug;
         this.locale = Objects.requireNonNull(locale, "locale");
         this.storage = Objects.requireNonNull(storage, "storage");
@@ -74,6 +101,7 @@ public final class MetroConfig {
         this.integration = Objects.requireNonNull(integration, "integration");
         this.fare = Objects.requireNonNull(fare, "fare");
         this.psd = Objects.requireNonNull(psd, "psd");
+        this.creation = Objects.requireNonNull(creation, "creation");
     }
 
     public static MetroConfig defaults() {
@@ -87,7 +115,8 @@ public final class MetroConfig {
                 MigrationConfig.defaults(),
                 IntegrationConfig.defaults(),
                 FareConfig.defaults(),
-                PsdConfig.defaults());
+                PsdConfig.defaults(),
+                CreationConfig.defaults());
     }
 
     /**
@@ -162,6 +191,10 @@ public final class MetroConfig {
 
     public PsdConfig psd() {
         return psd;
+    }
+
+    public CreationConfig creation() {
+        return creation;
     }
 
     /** Result of loading {@code config.yml}: the immutable snapshot and any validation warnings. */

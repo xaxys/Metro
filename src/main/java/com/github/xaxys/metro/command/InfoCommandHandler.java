@@ -1,10 +1,13 @@
 package com.github.xaxys.metro.command;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
+import java.util.UUID;
 
 import org.bukkit.ChatColor;
 import org.bukkit.command.CommandSender;
+import org.bukkit.entity.Player;
 
 import com.github.xaxys.metro.i18n.MessageService;
 import com.github.xaxys.metro.model.BlockPos;
@@ -29,26 +32,61 @@ final class InfoCommandHandler {
 
     void handleList(CommandSender sender, List<String> args) {
         MessageService messages = ctx.messages();
-        if (!ctx.permissions().canInfo(sender)) {
-            messages.send(sender, "common.no-permission");
-            return;
-        }
-        if (args.size() != 1) {
+        PermissionService perms = ctx.permissions();
+        MetroRegistry registry = ctx.registry();
+
+        if (args.size() > 2) {
+            if (!perms.canInfo(sender) && !perms.canManageAnyLine(sender, registry.lines())) {
+                messages.send(sender, "common.no-permission");
+                return;
+            }
             messages.send(sender, "command.usage.list");
             return;
         }
-        MetroRegistry registry = ctx.registry();
-        List<MetroLine> lines = registry.lines();
-        if (lines.isEmpty()) {
-            messages.send(sender, "command.list.empty");
+
+        boolean ownOnly = false;
+        if (args.size() == 2) {
+            String filter = args.get(1).toLowerCase(Locale.ROOT);
+            if ("own".equals(filter) || "mine".equals(filter)) {
+                ownOnly = true;
+            } else {
+                if (!perms.canInfo(sender) && !perms.canManageAnyLine(sender, registry.lines())) {
+                    messages.send(sender, "common.no-permission");
+                    return;
+                }
+                messages.send(sender, "command.usage.list");
+                return;
+            }
+        }
+
+        if (ownOnly) {
+            if (!perms.canInfo(sender) && !perms.canManageAnyLine(sender, registry.lines())) {
+                messages.send(sender, "common.no-permission");
+                return;
+            }
+        } else if (!perms.canInfo(sender)) {
+            messages.send(sender, "common.no-permission");
             return;
         }
-        messages.sendRaw(sender, "command.list.header", Integer.valueOf(lines.size()));
+
+        List<MetroLine> lines = ownOnly
+                ? perms.getManageableLines(sender, registry.lines())
+                : registry.lines();
+        if (lines.isEmpty()) {
+            messages.send(sender, ownOnly ? "command.list.own-empty" : "command.list.empty");
+            return;
+        }
+        messages.sendRaw(
+                sender,
+                ownOnly ? "command.list.own-header" : "command.list.header",
+                Integer.valueOf(lines.size()));
+        UUID senderUuid = (sender instanceof Player) ? ((Player) sender).getUniqueId() : null;
         for (MetroLine line : lines) {
             List<MetroStation> stations = registry.stations(line.id());
             int platformCount = countPlatforms(registry, stations);
             int routerCount = registry.routers(line.id()).size();
             String modeLabel = messages.format(sender, "common.mode." + line.mode().key());
+            String roleTag = formatRoleTag(sender, senderUuid, line, messages);
             messages.sendRaw(
                     sender,
                     "command.list.entry",
@@ -57,8 +95,26 @@ final class InfoCommandHandler {
                     Double.valueOf(line.speed()),
                     Integer.valueOf(stations.size()),
                     Integer.valueOf(platformCount),
-                    Integer.valueOf(routerCount));
+                    Integer.valueOf(routerCount),
+                    roleTag);
         }
+    }
+
+    private static String formatRoleTag(
+            CommandSender sender,
+            UUID senderUuid,
+            MetroLine line,
+            MessageService messages) {
+        if (senderUuid == null) {
+            return "";
+        }
+        if (line.isCreator(senderUuid)) {
+            return messages.format(sender, "command.list.tag-own");
+        }
+        if (line.isManager(senderUuid)) {
+            return messages.format(sender, "command.list.tag-manager");
+        }
+        return "";
     }
 
     void handleInfo(CommandSender sender, List<String> args) {

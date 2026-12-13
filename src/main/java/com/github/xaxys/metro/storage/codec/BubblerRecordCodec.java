@@ -19,9 +19,14 @@ import com.github.xaxys.metro.storage.codec.bubbler.BbPlatform;
 import com.github.xaxys.metro.storage.codec.bubbler.BbRouter;
 import com.github.xaxys.metro.storage.codec.bubbler.BbStation;
 
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -40,6 +45,15 @@ public final class BubblerRecordCodec implements RecordCodec {
     public static final String CODEC_NAME = "bubbler";
     public static final byte SCHEMA_VERSION_V1 = 1;
     public static final byte SCHEMA_VERSION_TLV = 2;
+
+    /** TLV extension ID on {@link BubblerTlvFrame#ENTITY_LINE}: packed 16-byte MSB/LSB manager UUIDs. */
+    public static final int EXT_LINE_MANAGERS = 1;
+    /** TLV extension ID on {@link BubblerTlvFrame#ENTITY_LINE}: UTF-8 plain decimal fare override. */
+    public static final int EXT_LINE_FARE_OVERRIDE = 2;
+    /** TLV extension ID on {@link BubblerTlvFrame#ENTITY_LINE}: 1-byte boolean (0 or 1) public-line flag. */
+    public static final int EXT_LINE_PUBLIC_LINE = 3;
+
+    private static final int UUID_BYTES = 16;
 
     @Override
     public byte codecId() {
@@ -77,21 +91,142 @@ public final class BubblerRecordCodec implements RecordCodec {
             bb.setCreatorMsb(creator.getMostSignificantBits());
             bb.setCreatorLsb(creator.getLeastSignificantBits());
         }
-        return BubblerTlvFrame.encode(BubblerTlvFrame.ENTITY_LINE, bb.encodeSize(), bb::encode, extensions);
+        List<TlvExtension> merged = mergeLineExtensions(line, extensions);
+        return BubblerTlvFrame.encode(BubblerTlvFrame.ENTITY_LINE, bb.encodeSize(), bb::encode, merged);
     }
 
     @Override
     public MetroLine decodeLine(byte[] encoded) throws StorageException {
         BbLine bb = new BbLine();
-        decodeBaseWithOptionalFrame(encoded, BubblerTlvFrame.ENTITY_LINE, bb::decodeSize, bb::decode);
+        BubblerTlvFrame frame = decodeBaseWithOptionalFrame(
+                encoded, BubblerTlvFrame.ENTITY_LINE, bb::decodeSize, bb::decode);
         try {
             UUID id = new UUID(bb.getIdMsb(), bb.getIdLsb());
             LineMode mode = CodecMappings.decodeLineMode(bb.getMode());
             UUID creator = bb.getHasCreator() ? new UUID(bb.getCreatorMsb(), bb.getCreatorLsb()) : null;
-            return new MetroLine(id, bb.getName(), mode, bb.getSpeed(), creator);
+            Set<UUID> managers = Collections.emptySet();
+            BigDecimal fareOverride = null;
+            boolean publicLine = (creator == null);
+            if (frame != null) {
+                TlvExtension managersExt = frame.findExtension(EXT_LINE_MANAGERS);
+                if (managersExt != null) {
+                    managers = decodePackedUuids(managersExt.payloadUnsafe());
+                }
+                TlvExtension fareExt = frame.findExtension(EXT_LINE_FARE_OVERRIDE);
+                if (fareExt != null) {
+                    fareOverride = decodeFareOverride(fareExt.payloadUnsafe());
+                }
+                TlvExtension publicExt = frame.findExtension(EXT_LINE_PUBLIC_LINE);
+                if (publicExt != null) {
+                    publicLine = decodePublicLineFlag(publicExt.payloadUnsafe());
+                }
+            }
+            return new MetroLine(id, bb.getName(), mode, bb.getSpeed(), creator, managers, fareOverride, publicLine);
+        } catch (StorageException e) {
+            throw e;
         } catch (MetroException | IllegalArgumentException e) {
             throw new StorageException("storage.error.codec-decode", e);
         }
+    }
+
+    private static List<TlvExtension> mergeLineExtensions(MetroLine line, List<TlvExtension> extra) {
+        boolean hasManagers = !line.managers().isEmpty();
+        boolean hasFare = line.fareOverride() != null;
+        boolean hasNonDefaultPublic = line.publicLine() != (line.creatorUuid() == null);
+        boolean hasExtra = extra != null && !extra.isEmpty();
+        if (!hasManagers && !hasFare && !hasNonDefaultPublic) {
+            return hasExtra ? extra : Collections.<TlvExtension>emptyList();
+        }
+        int capacity = (hasManagers ? 1 : 0) + (hasFare ? 1 : 0) + (hasNonDefaultPublic ? 1 : 0)
+                + (hasExtra ? extra.size() : 0);
+        List<TlvExtension> combined = new ArrayList<TlvExtension>(capacity);
+        if (hasManagers) {
+            combined.add(TlvExtension.of(EXT_LINE_MANAGERS, encodePackedUuids(line.managers())));
+        }
+        if (hasFare) {
+            combined.add(TlvExtension.of(
+                    EXT_LINE_FARE_OVERRIDE,
+                    line.fareOverride().toPlainString().getBytes(StandardCharsets.UTF_8)));
+        }
+        if (hasNonDefaultPublic) {
+            combined.add(TlvExtension.of(
+                    EXT_LINE_PUBLIC_LINE,
+                    new byte[] {line.publicLine() ? (byte) 1 : (byte) 0}));
+        }
+        if (hasExtra) {
+            combined.addAll(extra);
+        }
+        return combined;
+    }
+
+    private static byte[] encodePackedUuids(Set<UUID> uuids) {
+        byte[] out = new byte[uuids.size() * UUID_BYTES];
+        int offset = 0;
+        for (UUID uuid : uuids) {
+            writeLongBE(out, offset, uuid.getMostSignificantBits());
+            writeLongBE(out, offset + 8, uuid.getLeastSignificantBits());
+            offset += UUID_BYTES;
+        }
+        return out;
+    }
+
+    private static Set<UUID> decodePackedUuids(byte[] payload) throws StorageException {
+        if (payload.length % UUID_BYTES != 0) {
+            throw new StorageException("storage.error.codec-decode");
+        }
+        int count = payload.length / UUID_BYTES;
+        if (count == 0) {
+            return Collections.emptySet();
+        }
+        Set<UUID> result = new LinkedHashSet<UUID>(count);
+        for (int i = 0; i < count; i++) {
+            int offset = i * UUID_BYTES;
+            long msb = readLongBE(payload, offset);
+            long lsb = readLongBE(payload, offset + 8);
+            result.add(new UUID(msb, lsb));
+        }
+        return result;
+    }
+
+    private static BigDecimal decodeFareOverride(byte[] payload) throws StorageException {
+        if (payload.length == 0 || payload.length > 64) {
+            throw new StorageException("storage.error.codec-decode");
+        }
+        String raw = new String(payload, StandardCharsets.UTF_8);
+        try {
+            return MetroLine.parseFareOverride(raw);
+        } catch (IllegalArgumentException e) {
+            throw new StorageException("storage.error.codec-decode", e);
+        }
+    }
+
+    private static boolean decodePublicLineFlag(byte[] payload) throws StorageException {
+        if (payload.length != 1 || (payload[0] != 0 && payload[0] != 1)) {
+            throw new StorageException("storage.error.codec-decode");
+        }
+        return payload[0] == 1;
+    }
+
+    private static void writeLongBE(byte[] buf, int offset, long value) {
+        buf[offset] = (byte) (value >>> 56);
+        buf[offset + 1] = (byte) (value >>> 48);
+        buf[offset + 2] = (byte) (value >>> 40);
+        buf[offset + 3] = (byte) (value >>> 32);
+        buf[offset + 4] = (byte) (value >>> 24);
+        buf[offset + 5] = (byte) (value >>> 16);
+        buf[offset + 6] = (byte) (value >>> 8);
+        buf[offset + 7] = (byte) value;
+    }
+
+    private static long readLongBE(byte[] buf, int offset) {
+        return (((long) buf[offset] & 0xFFL) << 56)
+                | (((long) buf[offset + 1] & 0xFFL) << 48)
+                | (((long) buf[offset + 2] & 0xFFL) << 40)
+                | (((long) buf[offset + 3] & 0xFFL) << 32)
+                | (((long) buf[offset + 4] & 0xFFL) << 24)
+                | (((long) buf[offset + 5] & 0xFFL) << 16)
+                | (((long) buf[offset + 6] & 0xFFL) << 8)
+                | ((long) buf[offset + 7] & 0xFFL);
     }
 
     @Override

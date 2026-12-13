@@ -28,13 +28,13 @@ import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.world.ChunkLoadEvent;
 import org.bukkit.inventory.EquipmentSlot;
 
+import com.github.xaxys.metro.command.PermissionService;
 import com.github.xaxys.metro.compat.BlockCompat;
 import com.github.xaxys.metro.compat.SignAccess;
 import com.github.xaxys.metro.config.MetroConfig;
 import com.github.xaxys.metro.i18n.MessageService;
-import com.github.xaxys.metro.listener.SignListener;
-import com.github.xaxys.metro.listener.SignProtectListener;
 import com.github.xaxys.metro.model.BlockPos;
+import com.github.xaxys.metro.model.MetroLine;
 import com.github.xaxys.metro.model.MetroPlatform;
 import com.github.xaxys.metro.model.MetroStation;
 import com.github.xaxys.metro.runtime.SchedulerAdapter;
@@ -123,7 +123,8 @@ public final class PsdListener implements Listener {
             return;
         }
 
-        if (!player.hasPermission(SignListener.PERM_CREATE)) {
+        PermissionService permissions = metroService.permissionService();
+        if (!permissions.canCreate(player)) {
             event.setCancelled(true);
             messages.send(player, "common.no-permission");
             return;
@@ -152,6 +153,13 @@ public final class PsdListener implements Listener {
         if (!parsed.isSuccess()) {
             applyLines(event, renderer.renderErrorLines());
             messages.send(player, parsed.error());
+            return;
+        }
+
+        MetroLine existingLine = registry.lineByName(parsed.value().lineName());
+        if (existingLine != null && !permissions.canEditLine(player, existingLine)) {
+            event.setCancelled(true);
+            messages.send(player, "service.line.not-owner", existingLine.name());
             return;
         }
 
@@ -306,19 +314,47 @@ public final class PsdListener implements Listener {
         // Validate permissions & region protection at HIGH with ZERO state mutations so HIGHEST
         // listeners or SignProtectListener on a shared support pillar can still cancel cleanly.
         Player player = event.getPlayer();
-        if (!player.hasPermission(SignProtectListener.PERM_DESTROY)) {
+        PermissionService permissions = metroService.permissionService();
+        if (!permissions.canDestroy(player)) {
             event.setCancelled(true);
             messages.send(player, "common.no-permission");
             return;
         }
 
         for (Block signBlock : affected) {
+            MetroLine owningLine = resolveOwningLine(toPos(signBlock));
+            if (owningLine != null && !permissions.canEditLine(player, owningLine)) {
+                event.setCancelled(true);
+                messages.send(player, "service.line.not-owner", owningLine.name());
+                return;
+            }
             if (!protection.allows(player, ProtectionGateway.Action.DESTROY, signBlock.getLocation())) {
                 event.setCancelled(true);
                 messages.send(player, "integration.protection.denied-destroy");
                 return;
             }
         }
+    }
+
+    private MetroLine resolveOwningLine(BlockPos signPos) {
+        GateRecord gate = gateService.gateAt(signPos);
+        if (gate != null) {
+            return resolveLineForPlatform(gate.platformId());
+        }
+        SignalRecord signal = signalService.signalAt(signPos);
+        if (signal != null) {
+            return resolveLineForPlatform(signal.platformId());
+        }
+        return null;
+    }
+
+    private MetroLine resolveLineForPlatform(java.util.UUID platformId) {
+        MetroPlatform platform = registry.platform(platformId);
+        if (platform == null) {
+            return null;
+        }
+        MetroStation station = registry.station(platform.stationId());
+        return station != null ? registry.line(station.lineId()) : null;
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)

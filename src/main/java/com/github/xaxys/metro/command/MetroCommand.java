@@ -70,6 +70,18 @@ public final class MetroCommand implements TabExecutor {
             lineConfigHandler.handleSpeed(sender, args);
             return true;
         }
+        if ("fare".equals(sub)) {
+            lineConfigHandler.handleFare(sender, args);
+            return true;
+        }
+        if ("trust".equals(sub)) {
+            lineConfigHandler.handleTrust(sender, args);
+            return true;
+        }
+        if ("untrust".equals(sub)) {
+            lineConfigHandler.handleUntrust(sender, args);
+            return true;
+        }
         if ("update".equals(sub)) {
             lineConfigHandler.handleUpdate(sender, args);
             return true;

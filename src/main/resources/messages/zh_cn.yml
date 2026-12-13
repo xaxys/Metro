@@ -37,10 +37,13 @@ command:
     footer: '&8----------------------------'
   usage:
     root:
-      - '&e/metro list &7- 列出所有地铁线路'
+      - '&e/metro list [own] &7- 列出所有地铁线路或你可管理的线路'
       - '&e/metro info <线路> [verbose] &7- 查看线路的站点与站台信息'
       - '&e/metro mode <线路> [normal|loop|oneway] &7- 查看或修改线路模式'
       - '&e/metro speed <线路> [速度] &7- 查看或修改线路速度'
+      - '&e/metro fare <线路> [票价|default|public|private] &7- 查看或修改线路票价'
+      - '&e/metro trust <线路> <玩家> &7- 添加线路协管玩家'
+      - '&e/metro untrust <线路> <玩家> &7- 移除线路协管玩家'
       - '&e/metro update [线路] [verbose] &7- 校验并刷新告示牌'
       - '&e/metro remove line <线路> [verbose] &7- 移除整条线路'
       - '&e/metro remove station <线路> <站点> [站台] [verbose] &7- 移除站点或指定站台'
@@ -48,10 +51,13 @@ command:
       - '&e/metro remove router <线路> <路由器> [verbose] &7- 移除指定路由器'
       - '&e/metro reload &7- 重载配置与语言文件'
       - '&e/metro debug [on|off|compat|storage] &7- 开关调试日志或查看状态'
-    list: '&e用法：/metro list'
+    list: '&e用法：/metro list [own]'
     info: '&e用法：/metro info <线路> [verbose]'
     mode: '&e用法：/metro mode <线路> [normal|loop|oneway]'
     speed: '&e用法：/metro speed <线路> [速度]'
+    fare: '&e用法：/metro fare <线路> [票价|default|public|private]'
+    trust: '&e用法：/metro trust <线路> <玩家>'
+    untrust: '&e用法：/metro untrust <线路> <玩家>'
     update: '&e用法：/metro update [线路] [verbose]'
     remove: '&e用法：/metro remove <line|station|platform|router> ...'
     remove-line: '&e用法：/metro remove line <线路> [verbose]'
@@ -62,8 +68,12 @@ command:
     debug: '&e用法：/metro debug [on|off|compat|storage]'
   list:
     empty: '&7当前还没有任何地铁线路。'
+    own-empty: '&7你当前没有拥有或管理的地铁线路。'
     header: '&a地铁线路列表（共 &f%1$d&a 条）：'
-    entry: '&7- &b%1$s &8| &7模式：&f%2$s &8| &7速度：&f%3$.2f &8| &7站点：&f%4$d &8| &7站台：&f%5$d &8| &7路由：&f%6$d'
+    own-header: '&a你可管理的地铁线路（共 &f%1$d&a 条）：'
+    entry: '&7- &b%1$s%7$s &8| &7模式：&f%2$s &8| &7速度：&f%3$.2f &8| &7站点：&f%4$d &8| &7站台：&f%5$d &8| &7路由：&f%6$d'
+    tag-own: ' &a[自有]'
+    tag-manager: ' &b[协管]'
   info:
     header: '&a线路 &b%1$s &8| &7模式：&f%2$s &8| &7速度：&f%3$.2f &8| &7站点：&f%4$d &8| &7站台：&f%5$d &8| &7路由：&f%6$d'
     station: '&7|- &e#%1$d &f%2$s &7（%3$d 个站台）'
@@ -77,6 +87,27 @@ command:
   speed:
     current: '&7线路 &b%1$s&7 当前速度为 &f%2$.2f&7。'
     updated: '&a已将线路 &b%1$s&a 的速度修改为 &f%2$.2f&a。'
+  fare:
+    current: '&7线路 &b%1$s&7 当前票价为 &6%2$s&7（%3$s，&f%4$s&7）。'
+    source-override: '线路自定义'
+    source-default: '默认配置'
+    type-public: '公共线路'
+    type-private: '私人线路'
+    updated: '&a已将线路 &b%1$s&a 的票价设置为 &6%2$s&a。'
+    reset: '&a已清除线路 &b%1$s&a 的自定义票价（恢复使用默认配置）。'
+    public-updated: '&a已将线路 &b%1$s&a 设为&f公共线路&a（车费收入归服务器所有）。'
+    private-updated: '&a已将线路 &b%1$s&a 设为&f私人线路&a（开启创建者收益时车费归创建者所有）。'
+    cannot-make-private: '&c线路 &b%1$s&c 没有创建者，无法设为私人线路。'
+    invalid-price: '&c无效的票价 &f%1$s&c，必须为非负普通数字且最多保留 4 位小数。'
+    price-below-min: '&c票价 &f%1$s&c 低于允许的最低票价（&6%2$s&c）。'
+    price-above-max: '&c票价 &f%1$s&c 高于允许的最高票价（&6%2$s&c）。'
+  trust:
+    added: '&a已将 &f%1$s&a 添加为线路 &b%2$s&a 的协管玩家。'
+    removed: '&e已将 &f%1$s&e 从线路 &b%2$s&e 的协管列表中移除。'
+    player-not-found: '&c未找到玩家 &f%1$s&c（需为在线玩家、曾登录过的玩家或 UUID）。'
+    is-owner: '&e玩家 &f%1$s&e 已是线路 &b%2$s&e 的创建者。'
+    already-trusted: '&e玩家 &f%1$s&e 已是线路 &b%2$s&e 的协管玩家。'
+    not-trusted: '&c玩家 &f%1$s&c 不是线路 &b%2$s&c 的协管玩家。'
   update:
     done: '&a已更新 %1$d 条线路：刷新 %2$d 块告示牌，缺失 %3$d 块。'
     line-done: '&a已更新线路 &b%1$s&a：刷新 %2$d 块告示牌，缺失 %3$d 块。'
@@ -110,6 +141,7 @@ service:
     not-registered: '&c该位置未注册任何地铁告示牌。'
   line:
     name-taken: '&c地铁线路 &f%1$s&c 已存在。'
+    not-owner: '&c你没有权限编辑线路 &b%1$s&c。'
   station:
     created: '&a已在线路 &b%2$s&a 的 &e#%3$d&a 号位创建站点 &f%1$s&a（站台 &3%4$s&a）。'
     appended-info: '&7未指定序号，已将站点 &f%1$s&7 追加到末尾 &e#%2$d&7。'
@@ -232,9 +264,26 @@ fare:
   refunded-money: '&e已退回车费：&6%1$s&e。'
   refunded-item: '&e已退回车费：&6%1$d x %2$s&e。'
   free-pass: '&7已享受免票通行。'
+  owner-free: '&7已免除车费（你是该线路的创建者）。'
+  revenue-received: '&a收到来自 &f%3$s&a 在线路 &b%2$s&a 支付的车费收入 &6%1$s&a。'
+  payout-failed: '无法向线路 %2$s 的创建者发放 Vault 车费收入 %1$s。'
   payment-failed: '&c车费支付失败，请重试。'
   invalid-item-material: '配置的 fare.item.material %1$s 不是有效的物品材质，已跳过实物扣费。'
   refund-money-failed: '无法向玩家 %2$s 退回 Vault 车费 %1$s。'
+
+creation:
+  limit:
+    max-lines: '&c你拥有的地铁线路数量已达上限（&e%1$d&c）。'
+    max-stations: '&c线路 &b%1$s&c 的站点数量已达上限（&e%2$d&c）。'
+  charged-money: '&a已支付创建费用：&6%1$s&a。'
+  charged-item: '&a已支付创建费用：&6%1$d x %2$s&a。'
+  insufficient-money: '&c余额不足，需支付创建费用 &6%1$s&c。'
+  insufficient-item: '&c创建费用物品不足，需要 &6%1$d x %2$s&c。'
+  refunded-money: '&e已退回创建费用：&6%1$s&e。'
+  refunded-item: '&e已退回创建费用：&6%1$d x %2$s&e。'
+  payment-failed: '&c创建费用支付失败，请重试。'
+  invalid-item-material: '配置的 creation.item.material %1$s 不是有效的物品材质，已跳过实物扣费。'
+  refund-money-failed: '无法向玩家 %2$s 退回 Vault 创建费用 %1$s。'
 
 psd:
   disabled: '&c配置文件中未启用屏蔽门与信号功能。'

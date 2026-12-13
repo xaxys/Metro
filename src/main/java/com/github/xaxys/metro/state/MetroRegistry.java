@@ -1,5 +1,6 @@
 package com.github.xaxys.metro.state;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -251,6 +252,22 @@ public final class MetroRegistry {
 
     public int lineCount() {
         return state.linesById.size();
+    }
+
+    /**
+     * Counts lines whose {@link MetroLine#creatorUuid()} equals {@code creatorUuid}.
+     */
+    public int countLinesCreatedBy(UUID creatorUuid) {
+        if (creatorUuid == null) {
+            return 0;
+        }
+        int count = 0;
+        for (MetroLine line : state.linesById.values()) {
+            if (line.isCreator(creatorUuid)) {
+                count++;
+            }
+        }
+        return count;
     }
 
     public MetroStation station(UUID stationId) {
@@ -551,6 +568,68 @@ public final class MetroRegistry {
         List<MetroStation> lineStations = stations(lineId);
         reconcilePlatformDestinations(builder, delta, updatedLine, lineStations, Collections.<UUID>emptySet(), null);
         return new MutationResult<MetroLine>(detached(builder.build()), updatedLine, delta.build());
+    }
+
+    /**
+     * Pure: updates a line's per-line fare override ({@code null} resets to config pricing).
+     */
+    public MutationResult<MetroLine> planSetLineFareOverride(UUID lineId, BigDecimal fareOverride) {
+        MetroLine line = requireLine(lineId);
+        MetroLine updated = line.withFareOverride(fareOverride);
+        if (updated == line) {
+            return new MutationResult<MetroLine>(this, line, RegistryDelta.empty());
+        }
+        StateBuilder builder = new StateBuilder(state);
+        builder.putLine(updated);
+        RegistryDelta delta = RegistryDelta.builder().putLine(updated).build();
+        return new MutationResult<MetroLine>(detached(builder.build()), updated, delta);
+    }
+
+    /**
+     * Pure: updates whether a line is marked public (revenue goes to server instead of creator).
+     */
+    public MutationResult<MetroLine> planSetLinePublic(UUID lineId, boolean publicLine) {
+        MetroLine line = requireLine(lineId);
+        MetroLine updated = line.withPublicLine(publicLine);
+        if (updated == line) {
+            return new MutationResult<MetroLine>(this, line, RegistryDelta.empty());
+        }
+        StateBuilder builder = new StateBuilder(state);
+        builder.putLine(updated);
+        RegistryDelta delta = RegistryDelta.builder().putLine(updated).build();
+        return new MutationResult<MetroLine>(detached(builder.build()), updated, delta);
+    }
+
+    /**
+     * Pure: adds a manager UUID to a line's collaborator set.
+     */
+    public MutationResult<MetroLine> planAddLineManager(UUID lineId, UUID managerUuid) {
+        Objects.requireNonNull(managerUuid, "managerUuid");
+        MetroLine line = requireLine(lineId);
+        MetroLine updated = line.withAddedManager(managerUuid);
+        if (updated == line) {
+            return new MutationResult<MetroLine>(this, line, RegistryDelta.empty());
+        }
+        StateBuilder builder = new StateBuilder(state);
+        builder.putLine(updated);
+        RegistryDelta delta = RegistryDelta.builder().putLine(updated).build();
+        return new MutationResult<MetroLine>(detached(builder.build()), updated, delta);
+    }
+
+    /**
+     * Pure: removes a manager UUID from a line's collaborator set.
+     */
+    public MutationResult<MetroLine> planRemoveLineManager(UUID lineId, UUID managerUuid) {
+        Objects.requireNonNull(managerUuid, "managerUuid");
+        MetroLine line = requireLine(lineId);
+        MetroLine updated = line.withRemovedManager(managerUuid);
+        if (updated == line) {
+            return new MutationResult<MetroLine>(this, line, RegistryDelta.empty());
+        }
+        StateBuilder builder = new StateBuilder(state);
+        builder.putLine(updated);
+        RegistryDelta delta = RegistryDelta.builder().putLine(updated).build();
+        return new MutationResult<MetroLine>(detached(builder.build()), updated, delta);
     }
 
     /**

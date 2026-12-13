@@ -17,12 +17,14 @@ import static org.mockito.Mockito.when;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.InputStream;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -496,6 +498,273 @@ class FareServiceTest {
         assertFalse(expectedZh.contains(enCharged));
     }
 
+    @Test
+    void creatorRevenueModePaysFullRevenueNotifiesOnlineClawsBackOnRefundAndWaivesSelfRide() {
+        UUID creatorId = UUID.fromString("00000000-0000-0000-0000-000000000c01");
+        MetroLine ownedLine = new MetroLine(
+                line.id(), "Line1", LineMode.NORMAL, 0.4, creatorId,
+                Collections.<UUID>emptySet(), new BigDecimal("7.5"), false);
+        registry.replaceAll(
+                Collections.singletonList(ownedLine),
+                Arrays.asList(stationA, stationB, stationC),
+                registry.allPlatforms(),
+                Collections.emptyList());
+
+        setFareConfig(new FareConfig(
+                true, FareConfig.FareMode.FIXED, 2.0, Collections.<String, Double>emptyMap(),
+                true, "EMERALD", 1, FareConfig.RevenueMode.CREATOR, true, 0.0, 0.0));
+
+        PlayerStub creatorOnline = new PlayerStub("Owner", false, creatorId);
+        when(creatorOnline.player.isOnline()).thenReturn(true);
+        when(creatorOnline.player.getPlayer()).thenReturn(creatorOnline.player);
+
+        PlayerStub rider = new PlayerStub("Rider", false);
+        PerPlayerEconomy econ = new PerPlayerEconomy();
+        econ.setBalance(rider.player.getUniqueId(), 20.0);
+        econ.setBalance(creatorId, 100.0);
+
+        FareService service = new FareService(
+                registry, configRef::get, messages, null, s -> econ,
+                id -> creatorId.equals(id) ? creatorOnline.player : null);
+
+        // 1. Line fareOverride ($7.50) applies and 100% (no tax!) goes to online creator
+        assertEquals("$7.50", service.formatFareSummary(null, ownedLine, stationA, platformA, stationC));
+        BoardingDecision decision = service.beforeSpawn(rider.player, ownedLine, stationA, platformA, stationC);
+        assertTrue(decision.allowed());
+        assertEquals(12.5, econ.balanceOf(rider.player.getUniqueId()), 1e-9);
+        assertEquals(107.5, econ.balanceOf(creatorId), 1e-9);
+        assertTrue(creatorOnline.messages.stream().anyMatch(m -> m.contains("$7.50") && m.contains("Line1")));
+
+        // 2. refundOnce() claws back 100% from creator and refunds 100% to rider (idempotent!)
+        decision.refundOnce();
+        decision.refundOnce();
+        assertEquals(20.0, econ.balanceOf(rider.player.getUniqueId()), 1e-9);
+        assertEquals(100.0, econ.balanceOf(creatorId), 1e-9);
+
+        // 3. Creator riding own private line under CREATOR mode -> waived cleanly with zero Vault churn!
+        int txBefore = econ.txCount;
+        assertEquals("", service.formatFareSummary(creatorOnline.player, ownedLine, stationA, platformA, stationC));
+        BoardingDecision selfRide = service.beforeSpawn(
+                creatorOnline.player, ownedLine, stationA, platformA, stationC);
+        assertTrue(selfRide.allowed());
+        assertEquals(txBefore, econ.txCount, "Self-ride on own creator-revenue line must avoid redundant Vault tx");
+        assertEquals(100.0, econ.balanceOf(creatorId), 1e-9);
+        assertTrue(creatorOnline.messages.stream().anyMatch(m -> m.contains("you own this line")));
+
+        // 4. Offline creator still receives 100% full payout without throwing
+        OfflinePlayer offlineCreator = mock(OfflinePlayer.class);
+        when(offlineCreator.getUniqueId()).thenReturn(creatorId);
+        when(offlineCreator.isOnline()).thenReturn(false);
+        FareService offlineSvc = new FareService(
+                registry, configRef::get, messages, null, s -> econ,
+                id -> creatorId.equals(id) ? offlineCreator : null);
+        assertTrue(offlineSvc.beforeSpawn(rider.player, ownedLine, stationA, platformA, stationC).allowed());
+        assertEquals(12.5, econ.balanceOf(rider.player.getUniqueId()), 1e-9);
+        assertEquals(107.5, econ.balanceOf(creatorId), 1e-9);
+
+        // 5. publicLine=true keeps revenue on server (creator receives $0, and creator pays normally!)
+        MetroLine publicOwned = ownedLine.withPublicLine(true);
+        registry.replaceAll(
+                Collections.singletonList(publicOwned),
+                Arrays.asList(stationA, stationB, stationC),
+                registry.allPlatforms(),
+                Collections.emptyList());
+        assertTrue(service.beforeSpawn(rider.player, publicOwned, stationA, platformA, stationC).allowed());
+        assertEquals(5.0, econ.balanceOf(rider.player.getUniqueId()), 1e-9);
+        assertEquals(107.5, econ.balanceOf(creatorId), 1e-9, "Public line must not pay creator");
+        assertTrue(service.beforeSpawn(creatorOnline.player, publicOwned, stationA, platformA, stationC).allowed());
+        assertEquals(100.0, econ.balanceOf(creatorId), 1e-9, "Public line charges creator normally");
+
+        // 6. SERVER revenue mode keeps revenue on server even when publicLine=false
+        setFareConfig(new FareConfig(
+                true, FareConfig.FareMode.FIXED, 2.0, Collections.<String, Double>emptyMap(),
+                true, "EMERALD", 1, FareConfig.RevenueMode.SERVER, false, 0.0, 0.0));
+        econ.setBalance(rider.player.getUniqueId(), 20.0);
+        assertTrue(service.beforeSpawn(rider.player, ownedLine, stationA, platformA, stationC).allowed());
+        assertEquals(12.5, econ.balanceOf(rider.player.getUniqueId()), 1e-9);
+        assertEquals(100.0, econ.balanceOf(creatorId), 1e-9);
+    }
+
+    @Test
+    void refundOnceRefundsRiderBeforeBestEffortCreatorClawbackEvenIfClawbackBreaksProvider() {
+        UUID creatorId = UUID.fromString("00000000-0000-0000-0000-000000000c02");
+        MetroLine ownedLine = new MetroLine(
+                line.id(), "Line1", LineMode.NORMAL, 0.4, creatorId,
+                Collections.<UUID>emptySet(), new BigDecimal("5"), false);
+        registry.replaceAll(
+                Collections.singletonList(ownedLine),
+                Arrays.asList(stationA, stationB, stationC),
+                registry.allPlatforms(),
+                Collections.emptyList());
+
+        setFareConfig(new FareConfig(
+                true, FareConfig.FareMode.FIXED, 5.0, Collections.<String, Double>emptyMap(),
+                true, "EMERALD", 1, FareConfig.RevenueMode.CREATOR, false, 0.0, 0.0));
+
+        OfflinePlayer offlineCreator = mock(OfflinePlayer.class);
+        when(offlineCreator.getUniqueId()).thenReturn(creatorId);
+        when(offlineCreator.isOnline()).thenReturn(false);
+        PlayerStub rider = new PlayerStub("Rider", false);
+
+        final List<String> callOrder = new ArrayList<String>();
+        final Map<UUID, Double> balances = new HashMap<UUID, Double>();
+        balances.put(rider.player.getUniqueId(), Double.valueOf(20.0));
+        balances.put(creatorId, Double.valueOf(10.0));
+        final boolean[] providerBroken = {false};
+
+        EconomyGateway flakyClawbackEcon = new EconomyGateway() {
+            @Override
+            public boolean isAvailable() {
+                return !providerBroken[0];
+            }
+
+            @Override
+            public double getBalance(OfflinePlayer p) {
+                return balances.getOrDefault(p.getUniqueId(), Double.valueOf(0.0)).doubleValue();
+            }
+
+            @Override
+            public boolean withdraw(OfflinePlayer p, double amount) {
+                if (providerBroken[0]) {
+                    return false;
+                }
+                if (creatorId.equals(p.getUniqueId())) {
+                    callOrder.add("withdraw:creator");
+                    providerBroken[0] = true;
+                    throw new RuntimeException("offline creator withdraw exploded");
+                }
+                callOrder.add("withdraw:rider");
+                double cur = getBalance(p);
+                balances.put(p.getUniqueId(), Double.valueOf(cur - amount));
+                return true;
+            }
+
+            @Override
+            public boolean deposit(OfflinePlayer p, double amount) {
+                if (providerBroken[0]) {
+                    return false;
+                }
+                callOrder.add(creatorId.equals(p.getUniqueId()) ? "deposit:creator" : "deposit:rider");
+                double cur = getBalance(p);
+                balances.put(p.getUniqueId(), Double.valueOf(cur + amount));
+                return true;
+            }
+
+            @Override
+            public String format(double amount) {
+                return String.format("$%1$.2f", Double.valueOf(amount));
+            }
+        };
+
+        FareService service = new FareService(
+                registry, configRef::get, messages, null, s -> flakyClawbackEcon,
+                id -> creatorId.equals(id) ? offlineCreator : null);
+
+        BoardingDecision decision = service.beforeSpawn(rider.player, ownedLine, stationA, platformA, stationC);
+        assertTrue(decision.allowed());
+        assertEquals(15.0, balances.get(rider.player.getUniqueId()).doubleValue(), 1e-9);
+        assertEquals(15.0, balances.get(creatorId).doubleValue(), 1e-9);
+
+        callOrder.clear();
+        decision.refundOnce();
+        // Rider refund MUST run BEFORE creator clawback so provider failure on clawback cannot block rider refund!
+        assertEquals(Arrays.asList("deposit:rider", "withdraw:creator"), callOrder);
+        assertEquals(20.0, balances.get(rider.player.getUniqueId()).doubleValue(), 1e-9);
+        assertTrue(rider.messages.stream().anyMatch(m -> m.contains("Refunded fare")));
+
+        // If rider deposit itself fails, creator MUST NOT be clawed back!
+        final List<String> failedRefundOrder = new ArrayList<String>();
+        EconomyGateway failRiderRefundEcon = new EconomyGateway() {
+            @Override
+            public boolean isAvailable() {
+                return true;
+            }
+
+            @Override
+            public double getBalance(OfflinePlayer p) {
+                return 20.0;
+            }
+
+            @Override
+            public boolean withdraw(OfflinePlayer p, double amount) {
+                failedRefundOrder.add(creatorId.equals(p.getUniqueId()) ? "withdraw:creator" : "withdraw:rider");
+                return true;
+            }
+
+            @Override
+            public boolean deposit(OfflinePlayer p, double amount) {
+                if (creatorId.equals(p.getUniqueId())) {
+                    failedRefundOrder.add("deposit:creator");
+                    return true;
+                }
+                failedRefundOrder.add("deposit:rider");
+                return false;
+            }
+
+            @Override
+            public String format(double amount) {
+                return String.format("$%1$.2f", Double.valueOf(amount));
+            }
+        };
+        FareService service2 = new FareService(
+                registry, configRef::get, messages, null, s -> failRiderRefundEcon,
+                id -> creatorId.equals(id) ? offlineCreator : null);
+        BoardingDecision decision2 = service2.beforeSpawn(rider.player, ownedLine, stationA, platformA, stationC);
+        assertTrue(decision2.allowed());
+        failedRefundOrder.clear();
+        decision2.refundOnce();
+        assertEquals(Collections.singletonList("deposit:rider"), failedRefundOrder,
+                "Creator must not be clawed back when rider refund fails");
+    }
+
+    private static final class PerPlayerEconomy implements EconomyGateway {
+        final Map<UUID, Double> balances = new HashMap<UUID, Double>();
+        int txCount;
+
+        void setBalance(UUID id, double value) {
+            balances.put(id, Double.valueOf(value));
+        }
+
+        double balanceOf(UUID id) {
+            Double v = balances.get(id);
+            return v == null ? 0.0 : v.doubleValue();
+        }
+
+        @Override
+        public boolean isAvailable() {
+            return true;
+        }
+
+        @Override
+        public double getBalance(OfflinePlayer player) {
+            return balanceOf(player.getUniqueId());
+        }
+
+        @Override
+        public boolean withdraw(OfflinePlayer player, double amount) {
+            txCount++;
+            double cur = balanceOf(player.getUniqueId());
+            if (cur < amount) {
+                return false;
+            }
+            balances.put(player.getUniqueId(), Double.valueOf(cur - amount));
+            return true;
+        }
+
+        @Override
+        public boolean deposit(OfflinePlayer player, double amount) {
+            txCount++;
+            double cur = balanceOf(player.getUniqueId());
+            balances.put(player.getUniqueId(), Double.valueOf(cur + amount));
+            return true;
+        }
+
+        @Override
+        public String format(double amount) {
+            return String.format("$%1$.2f", Double.valueOf(amount));
+        }
+    }
+
     private void setFareConfig(FareConfig fare) {
         MetroConfig base = configRef.get();
         configRef.set(new MetroConfig(
@@ -579,9 +848,13 @@ class FareServiceTest {
         boolean inventoryFullOnAdd;
 
         PlayerStub(String name, boolean freePass) {
+            this(name, freePass, UUID.randomUUID());
+        }
+
+        PlayerStub(String name, boolean freePass, UUID uuid) {
             player = mock(Player.class);
             inventory = mock(PlayerInventory.class);
-            when(player.getUniqueId()).thenReturn(UUID.randomUUID());
+            when(player.getUniqueId()).thenReturn(uuid);
             when(player.getName()).thenReturn(name);
             when(player.getLocale()).thenReturn("en_us");
             when(player.hasPermission(FareService.PERM_FARE_FREE)).thenReturn(freePass);

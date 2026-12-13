@@ -15,7 +15,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Stream;
 
@@ -171,6 +178,108 @@ class RecordCodecTest {
                 StorageException.class,
                 () -> registry.decoderFor(new byte[] {9, 1}));
         assertEquals("storage.error.codec-unknown", unknown.errorKey());
+    }
+
+    @ParameterizedTest
+    @MethodSource("allCodecs")
+    void roundTripsLineFranchiseFieldsAcrossBuiltinAndBubblerCodecs(RecordCodec codec) throws StorageException {
+        UUID owner = UUID.randomUUID();
+        UUID m1 = UUID.randomUUID();
+        UUID m2 = UUID.randomUUID();
+        Set<UUID> managers = new LinkedHashSet<UUID>(Arrays.asList(m1, m2));
+
+        MetroLine richLine = new MetroLine(
+                UUID.randomUUID(), "RichLine", LineMode.LOOP, 1.1d,
+                owner, managers, new BigDecimal("12.345"), true);
+        byte[] encoded = codec.encodeLine(richLine);
+        assertHeader(encoded, codec);
+        assertEquals(richLine, codec.decodeLine(encoded));
+
+        MetroLine zeroFarePrivateConsole = new MetroLine(
+                UUID.randomUUID(), "ZeroPrivate", LineMode.NORMAL, 0.4d,
+                null, Collections.<UUID>emptySet(), BigDecimal.ZERO, false);
+        byte[] encoded2 = codec.encodeLine(zeroFarePrivateConsole);
+        assertHeader(encoded2, codec);
+        assertEquals(zeroFarePrivateConsole, codec.decodeLine(encoded2));
+    }
+
+    @Test
+    void builtinCodecDecodesLegacyV1LineBlobsWithFranchiseDefaults() throws Exception {
+        BuiltinBinaryCodec codec = new BuiltinBinaryCodec();
+        assertEquals(BuiltinBinaryCodec.SCHEMA_VERSION_V2, codec.schemaVersion());
+
+        UUID playerLineId = UUID.randomUUID();
+        UUID creatorId = UUID.randomUUID();
+        byte[] v1PlayerBlob = encodeBuiltinV1Line(playerLineId, "OldPlayerLine", (byte) 0, 0.5d, creatorId);
+        MetroLine decodedPlayer = codec.decodeLine(v1PlayerBlob);
+        assertEquals(new MetroLine(playerLineId, "OldPlayerLine", LineMode.NORMAL, 0.5d, creatorId), decodedPlayer);
+        assertEquals(Collections.emptySet(), decodedPlayer.managers());
+        assertEquals(null, decodedPlayer.fareOverride());
+        assertEquals(false, decodedPlayer.publicLine());
+
+        UUID consoleLineId = UUID.randomUUID();
+        byte[] v1ConsoleBlob = encodeBuiltinV1Line(consoleLineId, "OldConsoleLine", (byte) 1, 0.9d, null);
+        MetroLine decodedConsole = codec.decodeLine(v1ConsoleBlob);
+        assertEquals(new MetroLine(consoleLineId, "OldConsoleLine", LineMode.LOOP, 0.9d, null), decodedConsole);
+        assertEquals(true, decodedConsole.publicLine());
+
+        // Builtin v2 rejects scientific notation and >4 decimal places cleanly without OOM
+        for (String badFare : new String[] {"1e-100000000", "0.00001"}) {
+            byte[] badV2 = encodeBuiltinV2LineWithRawFare(playerLineId, "BadFare", badFare);
+            StorageException ex = assertThrows(StorageException.class, () -> codec.decodeLine(badV2));
+            assertEquals("storage.error.codec-decode", ex.errorKey());
+        }
+    }
+
+    private static byte[] encodeBuiltinV2LineWithRawFare(UUID id, String name, String rawFare) throws Exception {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        try (DataOutputStream out = new DataOutputStream(baos)) {
+            out.writeByte(BuiltinBinaryCodec.CODEC_ID);
+            out.writeByte(BuiltinBinaryCodec.SCHEMA_VERSION_V2);
+            out.writeLong(id.getMostSignificantBits());
+            out.writeLong(id.getLeastSignificantBits());
+            byte[] nameBytes = name.getBytes(StandardCharsets.UTF_8);
+            out.writeInt(nameBytes.length);
+            out.write(nameBytes);
+            out.writeByte(0);
+            out.writeDouble(0.4d);
+            out.writeBoolean(false);
+            out.writeInt(0);
+            out.writeBoolean(true);
+            byte[] fareBytes = rawFare.getBytes(StandardCharsets.UTF_8);
+            out.writeInt(fareBytes.length);
+            out.write(fareBytes);
+            out.writeBoolean(true);
+        }
+        return baos.toByteArray();
+    }
+
+    private static byte[] encodeBuiltinV1Line(
+            UUID id,
+            String name,
+            byte modeCode,
+            double speed,
+            UUID creator) throws Exception {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        try (DataOutputStream out = new DataOutputStream(baos)) {
+            out.writeByte(BuiltinBinaryCodec.CODEC_ID);
+            out.writeByte(BuiltinBinaryCodec.SCHEMA_VERSION_V1);
+            out.writeLong(id.getMostSignificantBits());
+            out.writeLong(id.getLeastSignificantBits());
+            byte[] nameBytes = name.getBytes(StandardCharsets.UTF_8);
+            out.writeInt(nameBytes.length);
+            out.write(nameBytes);
+            out.writeByte(modeCode);
+            out.writeDouble(speed);
+            if (creator == null) {
+                out.writeBoolean(false);
+            } else {
+                out.writeBoolean(true);
+                out.writeLong(creator.getMostSignificantBits());
+                out.writeLong(creator.getLeastSignificantBits());
+            }
+        }
+        return baos.toByteArray();
     }
 
     private static void assertHeader(byte[] encoded, RecordCodec codec) {

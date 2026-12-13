@@ -6,6 +6,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.UUID;
 
 import org.bukkit.command.CommandSender;
 
@@ -25,6 +26,7 @@ public final class Completions {
 
     private static final List<String> MODE_NAMES = Collections.unmodifiableList(
             Arrays.asList("normal", "loop", "oneway"));
+    private static final List<String> LIST_FILTERS = Collections.singletonList("own");
     private static final List<String> REMOVE_TARGETS = Collections.unmodifiableList(
             Arrays.asList("line", "station", "platform", "router"));
     private static final List<String> DEBUG_ARGS = Collections.unmodifiableList(
@@ -54,7 +56,14 @@ public final class Completions {
         }
 
         String sub = completed.get(0).toLowerCase(Locale.ROOT);
-        if ("list".equals(sub) || "reload".equals(sub)) {
+        if ("reload".equals(sub)) {
+            return Collections.emptyList();
+        }
+        if ("list".equals(sub)) {
+            if (idx == 1 && (ctx.permissions().canInfo(sender)
+                    || ctx.permissions().canManageAnyLine(sender, ctx.registry().lines()))) {
+                return filterPrefix(LIST_FILTERS, prefix);
+            }
             return Collections.emptyList();
         }
         if ("info".equals(sub)) {
@@ -65,6 +74,15 @@ public final class Completions {
         }
         if ("speed".equals(sub)) {
             return completeSpeed(sender, completed, idx, prefix);
+        }
+        if ("fare".equals(sub)) {
+            return completeFare(sender, completed, idx, prefix);
+        }
+        if ("trust".equals(sub)) {
+            return completeTrust(sender, completed, idx, prefix);
+        }
+        if ("untrust".equals(sub)) {
+            return completeUntrust(sender, completed, idx, prefix);
         }
         if ("update".equals(sub)) {
             return completeUpdate(sender, completed, idx, prefix);
@@ -88,12 +106,21 @@ public final class Completions {
         if (perms.canInfo(sender)) {
             out.add("list");
             out.add("info");
+        } else if (perms.canManageAnyLine(sender, lines)) {
+            out.add("list");
         }
         if (perms.canInfo(sender) || perms.canActOnAnyLine(sender, PermissionService.LineAction.MODE, lines)) {
             out.add("mode");
         }
         if (perms.canInfo(sender) || perms.canActOnAnyLine(sender, PermissionService.LineAction.SPEED, lines)) {
             out.add("speed");
+        }
+        if (perms.canInfo(sender) || perms.canActOnAnyLine(sender, PermissionService.LineAction.FARE, lines)) {
+            out.add("fare");
+        }
+        if (perms.canActOnAnyLine(sender, PermissionService.LineAction.TRUST, lines)) {
+            out.add("trust");
+            out.add("untrust");
         }
         if (perms.canActOnAnyLine(sender, PermissionService.LineAction.UPDATE, lines)) {
             out.add("update");
@@ -164,6 +191,81 @@ public final class Completions {
                     }
                 }
                 return filterPrefix(presets, prefix);
+            }
+        }
+        return Collections.emptyList();
+    }
+
+    private List<String> completeFare(CommandSender sender, List<String> completed, int idx, String prefix) {
+        PermissionService perms = ctx.permissions();
+        if (idx == 1) {
+            List<String> candidates = new ArrayList<String>();
+            for (MetroLine line : ctx.registry().lines()) {
+                if (perms.canViewLineConfig(sender, PermissionService.LineAction.FARE, line)) {
+                    candidates.add(line.name());
+                }
+            }
+            return filterPrefix(candidates, prefix);
+        }
+        if (idx == 2) {
+            MetroLine line = ctx.registry().lineByName(completed.get(1));
+            if (line != null) {
+                List<String> keywords = new ArrayList<String>(3);
+                if (perms.canConfigureFare(sender, line)) {
+                    keywords.add("default");
+                }
+                if (perms.canTogglePublic(sender, line)) {
+                    keywords.add("public");
+                    if (line.creatorUuid() != null) {
+                        keywords.add("private");
+                    }
+                }
+                if (!keywords.isEmpty()) {
+                    return filterPrefix(keywords, prefix);
+                }
+            }
+        }
+        return Collections.emptyList();
+    }
+
+    private List<String> completeTrust(CommandSender sender, List<String> completed, int idx, String prefix) {
+        PermissionService perms = ctx.permissions();
+        if (idx == 1) {
+            return filterPrefix(permittedLineNames(sender, PermissionService.LineAction.TRUST), prefix);
+        }
+        if (idx == 2) {
+            MetroLine line = ctx.registry().lineByName(completed.get(1));
+            if (line != null && perms.canManageTrust(sender, line)) {
+                List<String> candidates = new ArrayList<String>();
+                for (String playerName : ctx.players().onlinePlayerNames()) {
+                    CommandContext.ResolvedPlayer resolved = ctx.players().findOnline(playerName);
+                    if (resolved != null
+                            && !line.isCreator(resolved.uuid())
+                            && !line.isManager(resolved.uuid())) {
+                        candidates.add(playerName);
+                    }
+                }
+                return filterPrefix(candidates, prefix);
+            }
+        }
+        return Collections.emptyList();
+    }
+
+    private List<String> completeUntrust(CommandSender sender, List<String> completed, int idx, String prefix) {
+        PermissionService perms = ctx.permissions();
+        if (idx == 1) {
+            return filterPrefix(permittedLineNames(sender, PermissionService.LineAction.TRUST), prefix);
+        }
+        if (idx == 2) {
+            MetroLine line = ctx.registry().lineByName(completed.get(1));
+            if (line != null && perms.canManageTrust(sender, line)) {
+                List<String> candidates = new ArrayList<String>(line.managers().size());
+                for (UUID managerId : line.managers()) {
+                    String name = ctx.players().nameForUuid(managerId);
+                    candidates.add(name != null && !name.isEmpty() ? name : managerId.toString());
+                }
+                Collections.sort(candidates, String.CASE_INSENSITIVE_ORDER);
+                return filterPrefix(candidates, prefix);
             }
         }
         return Collections.emptyList();

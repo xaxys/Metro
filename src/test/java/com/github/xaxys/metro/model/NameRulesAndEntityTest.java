@@ -197,4 +197,80 @@ class NameRulesAndEntityTest {
             }
         }
     }
+
+    @Test
+    void metroLineFranchiseFieldsAreImmutableNormalizedAndPreservedAcrossCopyMethods() {
+        UUID lineId = UUID.randomUUID();
+        UUID owner = UUID.randomUUID();
+        UUID mgr1 = UUID.randomUUID();
+        UUID mgr2 = UUID.randomUUID();
+
+        // 5-arg constructor defaults: player line -> private, console line -> public
+        MetroLine playerLine = new MetroLine(lineId, "Red", LineMode.NORMAL, 0.4, owner);
+        assertTrue(playerLine.managers().isEmpty());
+        assertEquals(null, playerLine.fareOverride());
+        assertTrue(!playerLine.publicLine());
+
+        MetroLine consoleLine = new MetroLine(UUID.randomUUID(), "PublicLoop", LineMode.LOOP, 0.5, null);
+        assertTrue(consoleLine.publicLine());
+        assertTrue(consoleLine.managers().isEmpty());
+        assertEquals(null, consoleLine.fareOverride());
+
+        // Defensive copy and unmodifiable set
+        java.util.Set<UUID> mutable = new java.util.LinkedHashSet<UUID>();
+        mutable.add(mgr1);
+        MetroLine withMgrs = playerLine.withManagers(mutable);
+        mutable.add(mgr2);
+        assertTrue(withMgrs.isManager(mgr1));
+        assertTrue(!withMgrs.isManager(mgr2));
+        assertThrows(UnsupportedOperationException.class, () -> withMgrs.managers().add(mgr2));
+
+        // Add/remove manager helpers
+        MetroLine twoMgrs = withMgrs.withAddedManager(mgr2);
+        assertEquals(2, twoMgrs.managers().size());
+        assertTrue(twoMgrs.isManager(mgr2));
+        assertEquals(twoMgrs, twoMgrs.withAddedManager(mgr2));
+        MetroLine oneMgr = twoMgrs.withRemovedManager(mgr1);
+        assertTrue(!oneMgr.isManager(mgr1));
+        assertTrue(oneMgr.isManager(mgr2));
+
+        // Fare override normalization and non-negative invariant
+        MetroLine pricedA = oneMgr.withFareOverride(new java.math.BigDecimal("10.00")).withPublicLine(true);
+        MetroLine pricedB = oneMgr.withFareOverride(new java.math.BigDecimal("10")).withPublicLine(true);
+        assertEquals(pricedA, pricedB);
+        assertEquals(pricedA.hashCode(), pricedB.hashCode());
+        assertEquals("10", pricedA.fareOverride().toPlainString());
+        assertEquals("0", oneMgr.withFareOverride(new java.math.BigDecimal("0.00")).fareOverride().toPlainString());
+        assertThrows(IllegalArgumentException.class,
+                () -> oneMgr.withFareOverride(new java.math.BigDecimal("-0.01")));
+
+        // Existing copy methods preserve managers, fareOverride, and publicLine
+        MetroLine mutated = pricedA.withName("Red2").withMode(LineMode.LOOP).withSpeed(1.2).withCreator(mgr1);
+        assertEquals(pricedA.managers(), mutated.managers());
+        assertEquals(pricedA.fareOverride(), mutated.fareOverride());
+        assertEquals(pricedA.publicLine(), mutated.publicLine());
+
+        // Strict plain-decimal fare parsing and scale/exponent DoS guards
+        assertEquals(new java.math.BigDecimal("0.0001"), MetroLine.parseFareOverride("0.0001"));
+        assertEquals(new java.math.BigDecimal("5.5"), MetroLine.parseFareOverride("5.50000"));
+        assertEquals(java.math.BigDecimal.ZERO, MetroLine.parseFareOverride("0.0000"));
+        assertEquals(MetroLine.MAX_FARE_OVERRIDE, MetroLine.parseFareOverride("1000000000"));
+        for (String bad : new String[] {
+                "", "   ", "1e-100000000", "1E-100000000", "1e5", "1E+9",
+                "-1", "+5", "0.00001", "1000000000.0001", "1.2.3", ".",
+                "012345678901234567890123456789012"
+        }) {
+            assertThrows(IllegalArgumentException.class, () -> MetroLine.parseFareOverride(bad),
+                    "Should reject malformed/unsafe fare string: " + bad);
+        }
+        assertTrue(!MetroLine.isValidFareOverride(new java.math.BigDecimal("1e-100000000")));
+        assertTrue(!MetroLine.isValidFareOverride(new java.math.BigDecimal("1e100000000")));
+        assertTrue(!MetroLine.isValidFareOverride(new java.math.BigDecimal("0.00001")));
+        assertThrows(IllegalArgumentException.class,
+                () -> oneMgr.withFareOverride(new java.math.BigDecimal("1e-100000000")));
+        assertThrows(IllegalArgumentException.class,
+                () -> oneMgr.withFareOverride(new java.math.BigDecimal("1e100000000")));
+        assertThrows(IllegalArgumentException.class,
+                () -> oneMgr.withFareOverride(new java.math.BigDecimal("0.00001")));
+    }
 }

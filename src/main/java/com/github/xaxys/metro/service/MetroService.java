@@ -1,5 +1,6 @@
 package com.github.xaxys.metro.service;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -12,12 +13,15 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 import org.bukkit.ChatColor;
+import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockState;
 import org.bukkit.block.Sign;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
+
+import com.github.xaxys.metro.command.PermissionService;
 
 import com.github.xaxys.metro.compat.BlockCompat;
 import com.github.xaxys.metro.compat.SignAccess;
@@ -68,6 +72,7 @@ public final class MetroService {
     private volatile ProtectionGateway protectionGateway;
     private volatile AuditGateway auditGateway;
     private volatile TripCancelHook tripCancelHook;
+    private volatile PermissionService permissionService;
 
     public MetroService(
             MetroRegistry registry,
@@ -112,6 +117,11 @@ public final class MetroService {
         this.protectionGateway = ProtectionGateway.ALLOW_ALL;
         this.auditGateway = signRenderer.auditGateway();
         this.tripCancelHook = TripCancelHook.NOOP;
+        this.permissionService = new PermissionService(
+                this::protectionGateway,
+                this::resolveLineAnchorLocation,
+                this.configSupplier,
+                this.registry::lines);
         this.reconcileService = new ReconcileService(
                 registry,
                 persistence,
@@ -146,6 +156,58 @@ public final class MetroService {
 
     public void setProtectionGateway(ProtectionGateway protectionGateway) {
         this.protectionGateway = protectionGateway == null ? ProtectionGateway.ALLOW_ALL : protectionGateway;
+    }
+
+    public PermissionService permissionService() {
+        return permissionService;
+    }
+
+    public void setPermissionService(PermissionService permissionService) {
+        this.permissionService = permissionService != null
+                ? permissionService
+                : new PermissionService(
+                        this::protectionGateway,
+                        this::resolveLineAnchorLocation,
+                        this.configSupplier,
+                        this.registry::lines);
+    }
+
+    /**
+     * Resolves the anchor location of {@code line} (station 0, first platform sign) when its world
+     * and chunk are currently loaded; returns {@code null} otherwise (never force-loads chunks).
+     */
+    public Location resolveLineAnchorLocation(MetroLine line) {
+        if (line == null) {
+            return null;
+        }
+        MetroStation firstStation = registry.stationAt(line.id(), 0);
+        if (firstStation == null) {
+            return null;
+        }
+        List<MetroPlatform> platforms = registry.platforms(firstStation.id());
+        if (platforms.isEmpty()) {
+            return null;
+        }
+        BlockPos pos = platforms.get(0).signPos();
+        World world = worlds.getWorld(pos.worldId());
+        if (world == null || !blockCompat.isChunkLoadedAt(world, pos.x(), pos.z())) {
+            return null;
+        }
+        return new Location(world, pos.x(), pos.y(), pos.z());
+    }
+
+    /**
+     * Returns all lines that {@code sender} has authority to manage or edit.
+     */
+    public List<MetroLine> getManageableLines(CommandSender sender) {
+        return permissionService.getManageableLines(sender, registry.lines());
+    }
+
+    /**
+     * Returns {@code true} if {@code sender} has authority to manage or edit at least one line.
+     */
+    public boolean canManageAnyLine(CommandSender sender) {
+        return permissionService.canManageAnyLine(sender, registry.lines());
     }
 
     public AuditGateway auditGateway() {
@@ -1010,6 +1072,152 @@ public final class MetroService {
         reportBuilder.addDetails(details);
 
         OperationReport report = reportBuilder.build();
+        report.emit(messages, actor, actorLabel, false);
+        return report;
+    }
+
+    /**
+     * Sets or clears ({@code null}) a line's per-line fare override, persists the change, and logs
+     * the mutation.
+     */
+    public OperationReport setLineFareOverride(CommandSender actor, String lineName, BigDecimal fareOverride) {
+        String actorLabel = actorName(actor);
+        MetroLine line = registry.lineByName(lineName);
+        if (line == null) {
+            return failAndEmit(actor, actorLabel, LocalizedMessage.of("common.line-not-found", safeStr(lineName)));
+        }
+        if (fareOverride != null && !MetroLine.isValidFareOverride(fareOverride)) {
+            return failAndEmit(
+                    actor,
+                    actorLabel,
+                    LocalizedMessage.of("command.fare.invalid-price", fareOverride.toString()));
+        }
+
+        MutationResult<MetroLine> result = registry.planSetLineFareOverride(line.id(), fareOverride);
+        registry.commit(result);
+        persistence.submit(result.delta());
+
+        MetroLine updated = result.value();
+        OperationReport report;
+        if (updated.fareOverride() == null) {
+            report = OperationReport.success("command.fare.reset", line.name()).build();
+        } else {
+            report = OperationReport.success(
+                    "command.fare.updated",
+                    line.name(),
+                    updated.fareOverride().toPlainString()).build();
+        }
+        report.emit(messages, actor, actorLabel, false);
+        return report;
+    }
+
+    /**
+     * Marks a line as public (revenue goes to server) or private (revenue goes to creator when
+     * {@code fare.revenue-mode} is {@code creator}), persists the change, and logs the mutation.
+     */
+    public OperationReport setLinePublic(CommandSender actor, String lineName, boolean publicLine) {
+        String actorLabel = actorName(actor);
+        MetroLine line = registry.lineByName(lineName);
+        if (line == null) {
+            return failAndEmit(actor, actorLabel, LocalizedMessage.of("common.line-not-found", safeStr(lineName)));
+        }
+        if (!publicLine && line.creatorUuid() == null) {
+            return failAndEmit(
+                    actor,
+                    actorLabel,
+                    LocalizedMessage.of("command.fare.cannot-make-private", line.name()));
+        }
+
+        MutationResult<MetroLine> result = registry.planSetLinePublic(line.id(), publicLine);
+        registry.commit(result);
+        persistence.submit(result.delta());
+
+        String key = publicLine ? "command.fare.public-updated" : "command.fare.private-updated";
+        OperationReport report = OperationReport.success(key, line.name()).build();
+        report.emit(messages, actor, actorLabel, false);
+        return report;
+    }
+
+    /**
+     * Adds {@code managerUuid} as a trusted collaborator on {@code lineName}, persists the change,
+     * and logs the mutation.
+     */
+    public OperationReport addLineManager(
+            CommandSender actor,
+            String lineName,
+            UUID managerUuid,
+            String managerDisplayName) {
+        String actorLabel = actorName(actor);
+        MetroLine line = registry.lineByName(lineName);
+        if (line == null) {
+            return failAndEmit(actor, actorLabel, LocalizedMessage.of("common.line-not-found", safeStr(lineName)));
+        }
+        if (managerUuid == null) {
+            return failAndEmit(
+                    actor,
+                    actorLabel,
+                    LocalizedMessage.of("command.trust.player-not-found", safeStr(managerDisplayName)));
+        }
+        String label = (managerDisplayName != null && !managerDisplayName.isEmpty())
+                ? managerDisplayName
+                : managerUuid.toString();
+        if (line.isCreator(managerUuid)) {
+            return failAndEmit(
+                    actor,
+                    actorLabel,
+                    LocalizedMessage.of("command.trust.is-owner", label, line.name()));
+        }
+        if (line.isManager(managerUuid)) {
+            return failAndEmit(
+                    actor,
+                    actorLabel,
+                    LocalizedMessage.of("command.trust.already-trusted", label, line.name()));
+        }
+
+        MutationResult<MetroLine> result = registry.planAddLineManager(line.id(), managerUuid);
+        registry.commit(result);
+        persistence.submit(result.delta());
+
+        OperationReport report = OperationReport.success("command.trust.added", label, line.name()).build();
+        report.emit(messages, actor, actorLabel, false);
+        return report;
+    }
+
+    /**
+     * Removes {@code managerUuid} from {@code lineName}'s trusted managers, persists the change,
+     * and logs the mutation.
+     */
+    public OperationReport removeLineManager(
+            CommandSender actor,
+            String lineName,
+            UUID managerUuid,
+            String managerDisplayName) {
+        String actorLabel = actorName(actor);
+        MetroLine line = registry.lineByName(lineName);
+        if (line == null) {
+            return failAndEmit(actor, actorLabel, LocalizedMessage.of("common.line-not-found", safeStr(lineName)));
+        }
+        if (managerUuid == null) {
+            return failAndEmit(
+                    actor,
+                    actorLabel,
+                    LocalizedMessage.of("command.trust.player-not-found", safeStr(managerDisplayName)));
+        }
+        String label = (managerDisplayName != null && !managerDisplayName.isEmpty())
+                ? managerDisplayName
+                : managerUuid.toString();
+        if (!line.isManager(managerUuid)) {
+            return failAndEmit(
+                    actor,
+                    actorLabel,
+                    LocalizedMessage.of("command.trust.not-trusted", label, line.name()));
+        }
+
+        MutationResult<MetroLine> result = registry.planRemoveLineManager(line.id(), managerUuid);
+        registry.commit(result);
+        persistence.submit(result.delta());
+
+        OperationReport report = OperationReport.success("command.trust.removed", label, line.name()).build();
         report.emit(messages, actor, actorLabel, false);
         return report;
     }

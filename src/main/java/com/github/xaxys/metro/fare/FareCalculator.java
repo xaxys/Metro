@@ -64,6 +64,37 @@ public final class FareCalculator {
     }
 
     /**
+     * Resolves the effective unit price for {@code line}:
+     * <ol>
+     *   <li>{@link MetroLine#fareOverride()} when non-null (including explicit {@code 0}).</li>
+     *   <li>{@link FareConfig#priceForLine(String)} (exact or case-insensitive config override).</li>
+     *   <li>{@link FareConfig#defaultPrice()}.</li>
+     * </ol>
+     */
+    public static double resolveUnitPrice(FareConfig config, MetroLine line) {
+        Objects.requireNonNull(config, "config");
+        if (line != null && line.fareOverride() != null) {
+            return line.fareOverride().doubleValue();
+        }
+        return resolveUnitPrice(config, line == null ? null : line.name());
+    }
+
+    /**
+     * Resolves the effective unit price as {@link BigDecimal} for exact arithmetic.
+     */
+    public static BigDecimal resolveUnitPriceDecimal(FareConfig config, MetroLine line) {
+        Objects.requireNonNull(config, "config");
+        if (line != null && line.fareOverride() != null) {
+            return line.fareOverride();
+        }
+        double configured = resolveUnitPrice(config, line == null ? null : line.name());
+        if (!Double.isFinite(configured) || configured <= 0.0) {
+            return BigDecimal.ZERO;
+        }
+        return BigDecimal.valueOf(configured);
+    }
+
+    /**
      * Resolves the effective unit price for {@code lineName} from {@code config}, checking exact
      * key match first and falling back to case-insensitive line-key matching before returning
      * {@link FareConfig#defaultPrice()}.
@@ -112,8 +143,8 @@ public final class FareCalculator {
             return FareQuote.free();
         }
 
-        double unitPrice = resolveUnitPrice(config, line.name());
-        if (!Double.isFinite(unitPrice) || unitPrice <= 0.0) {
+        BigDecimal unitPriceDecimal = resolveUnitPriceDecimal(config, line);
+        if (unitPriceDecimal == null || unitPriceDecimal.signum() <= 0) {
             return FareQuote.free();
         }
 
@@ -126,9 +157,9 @@ public final class FareCalculator {
             if (stops <= 0) {
                 return FareQuote.free();
             }
-            totalDecimal = BigDecimal.valueOf(unitPrice).multiply(BigDecimal.valueOf(stops));
+            totalDecimal = unitPriceDecimal.multiply(BigDecimal.valueOf(stops));
         } else {
-            totalDecimal = BigDecimal.valueOf(unitPrice);
+            totalDecimal = unitPriceDecimal;
         }
 
         double moneyAmount = totalDecimal.doubleValue();

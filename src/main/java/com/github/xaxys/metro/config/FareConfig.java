@@ -17,12 +17,21 @@ public final class FareConfig {
         PER_STATION
     }
 
+    public enum RevenueMode {
+        SERVER,
+        CREATOR
+    }
+
     public static final boolean DEFAULT_ENABLED = false;
     public static final FareMode DEFAULT_MODE = FareMode.FIXED;
     public static final double DEFAULT_PRICE = 0.0;
     public static final boolean DEFAULT_USE_VAULT = true;
     public static final String DEFAULT_ITEM_MATERIAL = "EMERALD";
     public static final int DEFAULT_ITEM_AMOUNT = 1;
+    public static final RevenueMode DEFAULT_REVENUE_MODE = RevenueMode.SERVER;
+    public static final boolean DEFAULT_ALLOW_OWNER_PRICING = false;
+    public static final double DEFAULT_MIN_PRICE = 0.0;
+    public static final double DEFAULT_MAX_PRICE = 0.0;
 
     private final boolean enabled;
     private final FareMode mode;
@@ -32,6 +41,10 @@ public final class FareConfig {
     private final boolean useVault;
     private final String itemMaterial;
     private final int itemAmount;
+    private final RevenueMode revenueMode;
+    private final boolean allowOwnerPricing;
+    private final double minPrice;
+    private final double maxPrice;
 
     public FareConfig(
             boolean enabled,
@@ -41,6 +54,32 @@ public final class FareConfig {
             boolean useVault,
             String itemMaterial,
             int itemAmount) {
+        this(
+                enabled,
+                mode,
+                defaultPrice,
+                linePrices,
+                useVault,
+                itemMaterial,
+                itemAmount,
+                DEFAULT_REVENUE_MODE,
+                DEFAULT_ALLOW_OWNER_PRICING,
+                DEFAULT_MIN_PRICE,
+                DEFAULT_MAX_PRICE);
+    }
+
+    public FareConfig(
+            boolean enabled,
+            FareMode mode,
+            double defaultPrice,
+            Map<String, Double> linePrices,
+            boolean useVault,
+            String itemMaterial,
+            int itemAmount,
+            RevenueMode revenueMode,
+            boolean allowOwnerPricing,
+            double minPrice,
+            double maxPrice) {
         this.enabled = enabled;
         this.mode = Objects.requireNonNull(mode, "mode");
         this.defaultPrice = defaultPrice;
@@ -55,6 +94,10 @@ public final class FareConfig {
         this.useVault = useVault;
         this.itemMaterial = Objects.requireNonNull(itemMaterial, "itemMaterial");
         this.itemAmount = itemAmount;
+        this.revenueMode = Objects.requireNonNull(revenueMode, "revenueMode");
+        this.allowOwnerPricing = allowOwnerPricing;
+        this.minPrice = minPrice;
+        this.maxPrice = maxPrice;
     }
 
     public static FareConfig defaults() {
@@ -65,7 +108,11 @@ public final class FareConfig {
                 Collections.<String, Double>emptyMap(),
                 DEFAULT_USE_VAULT,
                 DEFAULT_ITEM_MATERIAL,
-                DEFAULT_ITEM_AMOUNT);
+                DEFAULT_ITEM_AMOUNT,
+                DEFAULT_REVENUE_MODE,
+                DEFAULT_ALLOW_OWNER_PRICING,
+                DEFAULT_MIN_PRICE,
+                DEFAULT_MAX_PRICE);
     }
 
     public boolean enabled() {
@@ -109,5 +156,22 @@ public final class FareConfig {
 
     public int itemAmount() {
         return itemAmount;
+    }
+
+    public RevenueMode revenueMode() {
+        return revenueMode;
+    }
+
+    public boolean allowOwnerPricing() {
+        return allowOwnerPricing;
+    }
+
+    public double minPrice() {
+        return minPrice;
+    }
+
+    /** Maximum per-line price allowed for non-admin pricing ({@code 0.0} = no upper limit). */
+    public double maxPrice() {
+        return maxPrice;
     }
 }

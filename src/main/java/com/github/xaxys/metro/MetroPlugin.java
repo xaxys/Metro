@@ -34,6 +34,7 @@ import com.github.xaxys.metro.compat.reflect.SemanticVersion;
 import com.github.xaxys.metro.compat.reflect.ServerEnvironment;
 import com.github.xaxys.metro.config.IntegrationConfig;
 import com.github.xaxys.metro.config.MetroConfig;
+import com.github.xaxys.metro.fare.CreationCostService;
 import com.github.xaxys.metro.fare.FareService;
 import com.github.xaxys.metro.i18n.CatalogLoader;
 import com.github.xaxys.metro.i18n.LocaleCatalog;
@@ -99,6 +100,7 @@ public final class MetroPlugin extends JavaPlugin {
     private PermissionService permissionService;
     private IntegrationManager integrations;
     private FareService fareService;
+    private CreationCostService creationCostService;
     private PsdManager psdManager;
 
     @Override
@@ -190,7 +192,7 @@ public final class MetroPlugin extends JavaPlugin {
                 this.compatLayer.blocks(),
                 worldLookup,
                 configSupplier);
-        this.permissionService = new PermissionService();
+        this.permissionService = this.metroService.permissionService();
 
         SchedulerAdapter scheduler = SchedulerAdapter.bukkit(this);
         this.cartService = new CartService(
@@ -205,12 +207,21 @@ public final class MetroPlugin extends JavaPlugin {
 
         this.fareService = new FareService(this.registry, configSupplier, this.messages, getServer());
         this.fareService.refreshVaultHook();
+        this.creationCostService = new CreationCostService(
+                this.registry,
+                configSupplier,
+                this.permissionService,
+                this.messages,
+                this.fareService);
         this.cartService.setBoardingGatekeeper(this.fareService);
         addReloadListener(new Consumer<MetroConfig>() {
             @Override
             public void accept(MetroConfig nextConfig) {
                 if (fareService != null) {
                     fareService.refreshVaultHook();
+                }
+                if (creationCostService != null) {
+                    creationCostService.resetWarnings();
                 }
             }
         });
@@ -306,6 +317,7 @@ public final class MetroPlugin extends JavaPlugin {
             this.psdManager = null;
         }
         this.fareService = null;
+        this.creationCostService = null;
         HandlerList.unregisterAll(this);
         getServer().getScheduler().cancelTasks(this);
 
@@ -419,7 +431,8 @@ public final class MetroPlugin extends JavaPlugin {
                     current.migration(),
                     current.integration(),
                     current.fare(),
-                    current.psd());
+                    current.psd(),
+                    current.creation());
         }
     }
 
@@ -461,6 +474,10 @@ public final class MetroPlugin extends JavaPlugin {
 
     public FareService fareService() {
         return fareService;
+    }
+
+    public CreationCostService creationCostService() {
+        return creationCostService;
     }
 
     public PsdManager psdManager() {
@@ -526,7 +543,8 @@ public final class MetroPlugin extends JavaPlugin {
                         configSupplier,
                         this.messages,
                         scheduler,
-                        pos -> psdManager != null && psdManager.isPsdSignPosition(pos)),
+                        pos -> psdManager != null && psdManager.isPsdSignPosition(pos),
+                        this.creationCostService),
                 this);
         pm.registerEvents(
                 new InteractListener(
@@ -630,7 +648,16 @@ public final class MetroPlugin extends JavaPlugin {
                             psdManager.refreshAllSigns(true);
                         }
                     }
-                });
+                },
+                new Consumer<UUID>() {
+                    @Override
+                    public void accept(UUID lineId) {
+                        if (psdManager != null && lineId != null) {
+                            psdManager.gateService().refreshGatesForLine(lineId, false);
+                        }
+                    }
+                },
+                CommandContext.PlayerLookup.fromServer(getServer()));
         MetroCommand executor = new MetroCommand(context);
         metroCmd.setExecutor(executor);
         metroCmd.setTabCompleter(executor);

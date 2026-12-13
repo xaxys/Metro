@@ -22,11 +22,16 @@ import org.bukkit.event.block.BlockPistonExtendEvent;
 import org.bukkit.event.block.BlockPistonRetractEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
 
+import com.github.xaxys.metro.command.PermissionService;
 import com.github.xaxys.metro.compat.BlockCompat;
 import com.github.xaxys.metro.config.MetroConfig;
 import com.github.xaxys.metro.i18n.MessageService;
 import com.github.xaxys.metro.model.BlockPos;
 import com.github.xaxys.metro.model.Direction;
+import com.github.xaxys.metro.model.MetroLine;
+import com.github.xaxys.metro.model.MetroPlatform;
+import com.github.xaxys.metro.model.MetroRouter;
+import com.github.xaxys.metro.model.MetroStation;
 import com.github.xaxys.metro.service.MetroService;
 import com.github.xaxys.metro.service.ProtectionGateway;
 import com.github.xaxys.metro.state.MetroRegistry;
@@ -100,19 +105,39 @@ public final class SignProtectListener implements Listener {
         // Atomic pre-check at HIGH with ZERO state mutations so HIGHEST listeners or peer
         // listeners (such as PsdListener on a shared support pillar) can still cancel cleanly.
         Player player = event.getPlayer();
-        if (!player.hasPermission(PERM_DESTROY)) {
+        PermissionService permissions = metroService.permissionService();
+        if (!permissions.canDestroy(player)) {
             event.setCancelled(true);
             messages.send(player, "common.no-permission");
             return;
         }
 
         for (Block signBlock : affectedSigns) {
+            MetroLine owningLine = resolveOwningLine(toPos(signBlock));
+            if (owningLine != null && !permissions.canEditLine(player, owningLine)) {
+                event.setCancelled(true);
+                messages.send(player, "service.line.not-owner", owningLine.name());
+                return;
+            }
             if (!protection.allows(player, ProtectionGateway.Action.DESTROY, signBlock.getLocation())) {
                 event.setCancelled(true);
                 messages.send(player, "integration.protection.denied-destroy");
                 return;
             }
         }
+    }
+
+    private MetroLine resolveOwningLine(BlockPos signPos) {
+        MetroPlatform platform = registry.platformAtSign(signPos);
+        if (platform != null) {
+            MetroStation station = registry.station(platform.stationId());
+            return station != null ? registry.line(station.lineId()) : null;
+        }
+        MetroRouter router = registry.routerAtSign(signPos);
+        if (router != null) {
+            return registry.line(router.lineId());
+        }
+        return null;
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)

@@ -1,16 +1,24 @@
 package com.github.xaxys.metro.command;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Objects;
+import java.util.UUID;
 
 import org.bukkit.command.CommandSender;
 
+import com.github.xaxys.metro.config.FareConfig;
+import com.github.xaxys.metro.fare.FareCalculator;
+import com.github.xaxys.metro.fare.FareService;
 import com.github.xaxys.metro.i18n.MessageService;
 import com.github.xaxys.metro.model.LineMode;
 import com.github.xaxys.metro.model.MetroLine;
+import com.github.xaxys.metro.service.OperationReport;
 
 /**
  * Handles {@code /metro mode <line> [normal|loop|oneway]}, {@code /metro speed <line> [value]},
+ * {@code /metro fare <line> [price|default|public|private]},
+ * {@code /metro trust <line> <player>}, {@code /metro untrust <line> <player>},
  * and {@code /metro update [line] [verbose]}.
  */
 final class LineConfigCommandHandler {
@@ -26,7 +34,7 @@ final class LineConfigCommandHandler {
         PermissionService perms = ctx.permissions();
         boolean eligible = perms.canInfo(sender)
                 || perms.canActOnAnyLine(sender, PermissionService.LineAction.MODE, ctx.registry().lines())
-                || (args.size() >= 2 && perms.hasPerLineNode(sender, PermissionService.LineAction.MODE, args.get(1)));
+                || (args.size() >= 2 && hasPerLineMatch(sender, PermissionService.LineAction.MODE, args.get(1)));
         if (!eligible) {
             messages.send(sender, "common.no-permission");
             return;
@@ -83,7 +91,7 @@ final class LineConfigCommandHandler {
         PermissionService perms = ctx.permissions();
         boolean eligible = perms.canInfo(sender)
                 || perms.canActOnAnyLine(sender, PermissionService.LineAction.SPEED, ctx.registry().lines())
-                || (args.size() >= 2 && perms.hasPerLineNode(sender, PermissionService.LineAction.SPEED, args.get(1)));
+                || (args.size() >= 2 && hasPerLineMatch(sender, PermissionService.LineAction.SPEED, args.get(1)));
         if (!eligible) {
             messages.send(sender, "common.no-permission");
             return;
@@ -135,11 +143,201 @@ final class LineConfigCommandHandler {
         ctx.metroService().setLineSpeed(sender, line.name(), speed);
     }
 
+    void handleFare(CommandSender sender, List<String> args) {
+        MessageService messages = ctx.messages();
+        PermissionService perms = ctx.permissions();
+        boolean eligible = perms.canInfo(sender)
+                || perms.canActOnAnyLine(sender, PermissionService.LineAction.FARE, ctx.registry().lines())
+                || (args.size() >= 2 && hasPerLineMatch(sender, PermissionService.LineAction.FARE, args.get(1)));
+        if (!eligible) {
+            messages.send(sender, "common.no-permission");
+            return;
+        }
+        if (args.size() < 2 || args.size() > 3) {
+            messages.send(sender, "command.usage.fare");
+            return;
+        }
+        String lineName = args.get(1);
+        MetroLine line = ctx.registry().lineByName(lineName);
+
+        if (args.size() == 2) {
+            if (line == null) {
+                if (!canInspectOrManage(sender, PermissionService.LineAction.FARE, lineName)) {
+                    messages.send(sender, "common.no-permission");
+                    return;
+                }
+                messages.send(sender, "common.line-not-found", lineName);
+                return;
+            }
+            if (!perms.canViewLineConfig(sender, PermissionService.LineAction.FARE, line)) {
+                messages.send(sender, "common.no-permission");
+                return;
+            }
+            FareConfig fareConfig = ctx.config().fare();
+            double effective = FareCalculator.resolveUnitPrice(fareConfig, line);
+            String priceText = line.fareOverride() != null
+                    ? line.fareOverride().toPlainString()
+                    : FareService.formatPlainMoney(effective);
+            String sourceLabel = messages.format(
+                    sender,
+                    line.fareOverride() != null ? "command.fare.source-override" : "command.fare.source-default");
+            String typeLabel = messages.format(
+                    sender,
+                    line.publicLine() ? "command.fare.type-public" : "command.fare.type-private");
+            messages.send(sender, "command.fare.current", line.name(), priceText, sourceLabel, typeLabel);
+            return;
+        }
+
+        if (line == null) {
+            if (!canMutateUnknownLine(sender, PermissionService.LineAction.FARE, lineName)) {
+                messages.send(sender, "common.no-permission");
+                return;
+            }
+            messages.send(sender, "common.line-not-found", lineName);
+            return;
+        }
+        String rawArg = args.get(2);
+        if ("public".equalsIgnoreCase(rawArg) || "private".equalsIgnoreCase(rawArg)) {
+            if (!perms.canTogglePublic(sender, line)) {
+                messages.send(sender, "common.no-permission");
+                return;
+            }
+            boolean makePublic = "public".equalsIgnoreCase(rawArg);
+            OperationReport report = ctx.metroService().setLinePublic(sender, line.name(), makePublic);
+            if (report.success()) {
+                ctx.notifyLineFareChanged(line.id());
+            }
+            return;
+        }
+
+        if (!perms.canConfigureFare(sender, line)) {
+            messages.send(sender, "common.no-permission");
+            return;
+        }
+
+        if ("default".equalsIgnoreCase(rawArg)) {
+            OperationReport report = ctx.metroService().setLineFareOverride(sender, line.name(), null);
+            if (report.success()) {
+                ctx.notifyLineFareChanged(line.id());
+            }
+            return;
+        }
+
+        BigDecimal price;
+        try {
+            price = MetroLine.parseFareOverride(rawArg);
+        } catch (IllegalArgumentException e) {
+            messages.send(sender, "command.fare.invalid-price", rawArg);
+            return;
+        }
+
+        if (!perms.hasGlobal(sender, PermissionService.LineAction.FARE)) {
+            FareConfig fareConfig = ctx.config().fare();
+            double minPrice = fareConfig.minPrice();
+            double maxPrice = fareConfig.maxPrice();
+            if (price.compareTo(BigDecimal.valueOf(minPrice)) < 0) {
+                messages.send(
+                        sender,
+                        "command.fare.price-below-min",
+                        rawArg,
+                        FareService.formatPlainMoney(minPrice));
+                return;
+            }
+            if (maxPrice > 0.0 && price.compareTo(BigDecimal.valueOf(maxPrice)) > 0) {
+                messages.send(
+                        sender,
+                        "command.fare.price-above-max",
+                        rawArg,
+                        FareService.formatPlainMoney(maxPrice));
+                return;
+            }
+        }
+
+        OperationReport report = ctx.metroService().setLineFareOverride(sender, line.name(), price);
+        if (report.success()) {
+            ctx.notifyLineFareChanged(line.id());
+        }
+    }
+
+    void handleTrust(CommandSender sender, List<String> args) {
+        MessageService messages = ctx.messages();
+        PermissionService perms = ctx.permissions();
+        boolean eligible = perms.canActOnAnyLine(sender, PermissionService.LineAction.TRUST, ctx.registry().lines())
+                || (args.size() >= 2 && hasPerLineMatch(sender, PermissionService.LineAction.TRUST, args.get(1)));
+        if (!eligible) {
+            messages.send(sender, "common.no-permission");
+            return;
+        }
+        if (args.size() != 3) {
+            messages.send(sender, "command.usage.trust");
+            return;
+        }
+        String lineName = args.get(1);
+        MetroLine line = ctx.registry().lineByName(lineName);
+        if (line == null) {
+            if (!canMutateUnknownLine(sender, PermissionService.LineAction.TRUST, lineName)) {
+                messages.send(sender, "common.no-permission");
+                return;
+            }
+            messages.send(sender, "common.line-not-found", lineName);
+            return;
+        }
+        if (!perms.canManageTrust(sender, line)) {
+            messages.send(sender, "common.no-permission");
+            return;
+        }
+
+        String targetArg = args.get(2);
+        CommandContext.ResolvedPlayer resolved = resolveTargetPlayer(targetArg, null);
+        if (resolved == null) {
+            messages.send(sender, "command.trust.player-not-found", targetArg);
+            return;
+        }
+        ctx.metroService().addLineManager(sender, line.name(), resolved.uuid(), resolved.name());
+    }
+
+    void handleUntrust(CommandSender sender, List<String> args) {
+        MessageService messages = ctx.messages();
+        PermissionService perms = ctx.permissions();
+        boolean eligible = perms.canActOnAnyLine(sender, PermissionService.LineAction.TRUST, ctx.registry().lines())
+                || (args.size() >= 2 && hasPerLineMatch(sender, PermissionService.LineAction.TRUST, args.get(1)));
+        if (!eligible) {
+            messages.send(sender, "common.no-permission");
+            return;
+        }
+        if (args.size() != 3) {
+            messages.send(sender, "command.usage.untrust");
+            return;
+        }
+        String lineName = args.get(1);
+        MetroLine line = ctx.registry().lineByName(lineName);
+        if (line == null) {
+            if (!canMutateUnknownLine(sender, PermissionService.LineAction.TRUST, lineName)) {
+                messages.send(sender, "common.no-permission");
+                return;
+            }
+            messages.send(sender, "common.line-not-found", lineName);
+            return;
+        }
+        if (!perms.canManageTrust(sender, line)) {
+            messages.send(sender, "common.no-permission");
+            return;
+        }
+
+        String targetArg = args.get(2);
+        CommandContext.ResolvedPlayer resolved = resolveTargetPlayer(targetArg, line);
+        if (resolved == null) {
+            messages.send(sender, "command.trust.player-not-found", targetArg);
+            return;
+        }
+        ctx.metroService().removeLineManager(sender, line.name(), resolved.uuid(), resolved.name());
+    }
+
     void handleUpdate(CommandSender sender, List<String> args) {
         MessageService messages = ctx.messages();
         PermissionService perms = ctx.permissions();
         boolean eligible = perms.canActOnAnyLine(sender, PermissionService.LineAction.UPDATE, ctx.registry().lines())
-                || (args.size() >= 2 && perms.hasPerLineNode(sender, PermissionService.LineAction.UPDATE, args.get(1)));
+                || (args.size() >= 2 && hasPerLineMatch(sender, PermissionService.LineAction.UPDATE, args.get(1)));
         if (!eligible) {
             messages.send(sender, "common.no-permission");
             return;
@@ -210,6 +408,59 @@ final class LineConfigCommandHandler {
         ctx.notifyLineRefreshed(line.id());
     }
 
+    private CommandContext.ResolvedPlayer resolveTargetPlayer(String rawToken, MetroLine untrustLine) {
+        if (rawToken == null) {
+            return null;
+        }
+        String trimmed = rawToken.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        CommandContext.PlayerLookup lookup = ctx.players();
+
+        // 1. Direct UUID literal (never triggers blocking network calls).
+        UUID parsedUuid = tryParseUuid(trimmed);
+        if (parsedUuid != null) {
+            String displayName = lookup.nameForUuid(parsedUuid);
+            return new CommandContext.ResolvedPlayer(parsedUuid, displayName);
+        }
+
+        // 2. For untrust, match existing managers first so offline/renamed managers can always be removed.
+        if (untrustLine != null) {
+            for (UUID managerId : untrustLine.managers()) {
+                String knownName = lookup.nameForUuid(managerId);
+                if (knownName != null && knownName.equalsIgnoreCase(trimmed)) {
+                    return new CommandContext.ResolvedPlayer(managerId, knownName);
+                }
+            }
+        }
+
+        // 3. Online player exact/case-insensitive match.
+        CommandContext.ResolvedPlayer online = lookup.findOnline(trimmed);
+        if (online != null) {
+            return online;
+        }
+
+        // 4. Known offline player who has played before (strictly local cache, zero Mojang HTTP lookup).
+        return lookup.findKnownOffline(trimmed);
+    }
+
+    private static UUID tryParseUuid(String token) {
+        if (token.length() != 36 || token.indexOf('-') < 0) {
+            return null;
+        }
+        try {
+            return UUID.fromString(token);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    private boolean hasPerLineMatch(CommandSender sender, PermissionService.LineAction action, String lineName) {
+        PermissionService perms = ctx.permissions();
+        return perms.hasPerLineNode(sender, action, lineName) || perms.hasPerLineEditNode(sender, lineName);
+    }
+
     private boolean canInspectOrManage(
             CommandSender sender,
             PermissionService.LineAction action,
@@ -223,7 +474,7 @@ final class LineConfigCommandHandler {
             String lineName) {
         PermissionService perms = ctx.permissions();
         return perms.hasGlobal(sender, action)
-                || perms.hasPerLineNode(sender, action, lineName)
+                || hasPerLineMatch(sender, action, lineName)
                 || perms.canActOnAnyLine(sender, action, ctx.registry().lines());
     }
 }

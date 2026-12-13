@@ -5,9 +5,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -31,6 +34,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import com.github.xaxys.metro.command.PermissionService;
 import com.github.xaxys.metro.compat.BlockCompat;
 import com.github.xaxys.metro.model.BlockPos;
 import com.github.xaxys.metro.model.Direction;
@@ -53,6 +57,7 @@ class SignProtectListenerTest {
     private BlockPos northSignPos;
     private BlockPos southSignPos;
     private BlockPos routerSignPos;
+    private Player lineOwner;
 
     @BeforeEach
     void setUp() {
@@ -78,13 +83,13 @@ class SignProtectListenerTest {
         routerSignBlock = harness.putWallSign(19, 62, 10, BlockFace.WEST);
         routerSignPos = new BlockPos(harness.worldId, 19, 62, 10);
 
-        Player admin = harness.mockPlayer("Admin", true, true, true);
+        lineOwner = harness.mockPlayer("Admin", true, true, true);
         harness.metroService.createOrAttachPlatform(
-                admin, northSignPos, Direction.NORTH, "Green", 0, Direction.EAST, PlatformBound.FORWARD, "Hub");
+                lineOwner, northSignPos, Direction.NORTH, "Green", 0, Direction.EAST, PlatformBound.FORWARD, "Hub");
         harness.metroService.createOrAttachPlatform(
-                admin, southSignPos, Direction.SOUTH, "Green", 0, Direction.WEST, PlatformBound.BACKWARD, "Hub");
+                lineOwner, southSignPos, Direction.SOUTH, "Green", 0, Direction.WEST, PlatformBound.BACKWARD, "Hub");
         harness.metroService.createRouter(
-                admin, routerSignPos, Direction.WEST, "Green", RouterRule.parse("0E"), RouterRule.empty());
+                lineOwner, routerSignPos, Direction.WEST, "Green", RouterRule.parse("0E"), RouterRule.empty());
     }
 
     @AfterEach
@@ -94,8 +99,7 @@ class SignProtectListenerTest {
 
     @Test
     void multiSignSupportBlockBreakIsAtomicWhenAnyAttachedSignDenied() {
-        Player player = harness.mockPlayer("Breaker", false, true, true);
-        // Allow DESTROY on North sign, DENY DESTROY on South sign (e.g. claim border cuts pillar!)
+        // Line owner has metro.destroy; protection gateway denies South sign (e.g. claim border cuts pillar!)
         harness.metroService.setProtectionGateway(new ProtectionGateway() {
             @Override
             public boolean allows(Player p, Action action, Location location) {
@@ -108,7 +112,7 @@ class SignProtectListenerTest {
             }
         });
 
-        BlockBreakEvent breakPillar = new BlockBreakEvent(pillarBlock, player);
+        BlockBreakEvent breakPillar = new BlockBreakEvent(pillarBlock, lineOwner);
         listener.onBlockBreak(breakPillar);
 
         assertTrue(breakPillar.isCancelled(), "Break must be cancelled if ANY attached Metro sign is denied");
@@ -131,8 +135,7 @@ class SignProtectListenerTest {
 
     @Test
     void multiSignSupportBlockBreakAllowedRemovesBothPlatformsStationEmptyLineAndCascadeRouter() {
-        Player admin = harness.mockPlayer("Admin", true, true, true);
-        BlockBreakEvent breakPillar = new BlockBreakEvent(pillarBlock, admin);
+        BlockBreakEvent breakPillar = new BlockBreakEvent(pillarBlock, lineOwner);
         listener.onBlockBreak(breakPillar);
 
         assertFalse(breakPillar.isCancelled());
@@ -151,8 +154,7 @@ class SignProtectListenerTest {
 
     @Test
     void highestPriorityCancellationBetweenHighAndMonitorLeavesDatabaseIntact() {
-        Player admin = harness.mockPlayer("Admin", true, true, true);
-        BlockBreakEvent breakPillar = new BlockBreakEvent(pillarBlock, admin);
+        BlockBreakEvent breakPillar = new BlockBreakEvent(pillarBlock, lineOwner);
 
         // HIGH passes (admin has metro.destroy and protection allows)
         listener.onBlockBreak(breakPillar);
@@ -278,9 +280,8 @@ class SignProtectListenerTest {
                 harness.configRef::get,
                 harness.messages);
 
-        Player admin = harness.mockPlayer("Admin", true, true, true);
         harness.metroService.createOrAttachPlatform(
-                admin, hangingPos, null, "Green", 1, Direction.EAST, PlatformBound.BOTH, "Ceiling");
+                lineOwner, hangingPos, null, "Green", 1, Direction.EAST, PlatformBound.BOTH, "Ceiling");
         assertNotNull(harness.registry.platformAtSign(hangingPos));
 
         // 1. Break ceiling support without metro.destroy -> cancelled!
@@ -307,10 +308,65 @@ class SignProtectListenerTest {
         assertTrue(pushCeiling.isCancelled(), "Piston must not move support block above ceiling hanging Metro sign");
 
         // 4. Break ceiling support with metro.destroy + protection allowed -> removes hanging platform cleanly!
-        BlockBreakEvent allowedBreak = new BlockBreakEvent(ceilingSupport, admin);
+        BlockBreakEvent allowedBreak = new BlockBreakEvent(ceilingSupport, lineOwner);
         hangingListener.onBlockBreak(allowedBreak);
         assertFalse(allowedBreak.isCancelled());
         hangingListener.onBlockBreakMonitor(allowedBreak);
         assertNull(harness.registry.platformAtSign(hangingPos));
+    }
+
+    @Test
+    void antiHijackOnBreakDeniesNonOwnerWithDestroyPermAndAllowsManagerDelegatedAndEditAny() {
+        // Stranger has metro.destroy but does NOT own Green -> denied on direct sign and shared pillar!
+        Player stranger = harness.mockPlayer("Stranger", true, true, true);
+        String expectedDenied = harness.messages.formatPrefixed(stranger, "service.line.not-owner", "Green");
+
+        BlockBreakEvent breakSign = new BlockBreakEvent(northSignBlock, stranger);
+        listener.onBlockBreak(breakSign);
+        assertTrue(breakSign.isCancelled());
+        verify(stranger).sendMessage(eq(expectedDenied));
+        assertNotNull(harness.registry.platformAtSign(northSignPos));
+
+        BlockBreakEvent breakPillar = new BlockBreakEvent(pillarBlock, stranger);
+        listener.onBlockBreak(breakPillar);
+        assertTrue(breakPillar.isCancelled());
+        assertNotNull(harness.registry.platformAtSign(southSignPos));
+
+        // Trusted manager with metro.destroy CAN pass HIGH check on Green
+        Player manager = harness.mockPlayer("Manager", true, true, true);
+        harness.metroService.addLineManager(lineOwner, "Green", manager.getUniqueId(), "Manager");
+        BlockBreakEvent managerBreak = new BlockBreakEvent(routerSignBlock, manager);
+        listener.onBlockBreak(managerBreak);
+        assertFalse(managerBreak.isCancelled());
+
+        // Residence delegated admin with metro.destroy CAN pass HIGH check on Green
+        Player resAdmin = harness.mockPlayer("ResAdmin", true, true, true);
+        harness.metroService.setProtectionGateway(new ProtectionGateway() {
+            @Override
+            public boolean allows(Player p, Action action, Location location) {
+                return true;
+            }
+
+            @Override
+            public boolean canEnter(Player p, Location location) {
+                return true;
+            }
+
+            @Override
+            public boolean hasLineAdminDelegation(Player p, Location anchorLocation) {
+                return resAdmin.getUniqueId().equals(p.getUniqueId()) && anchorLocation != null;
+            }
+        });
+        BlockBreakEvent resBreak = new BlockBreakEvent(northSignBlock, resAdmin);
+        listener.onBlockBreak(resBreak);
+        assertFalse(resBreak.isCancelled());
+        harness.metroService.setProtectionGateway(ProtectionGateway.ALLOW_ALL);
+
+        // Player with metro.destroy + metro.line.edit.any CAN break any line's signs
+        Player staff = harness.mockPlayer("Staff", false, true, true);
+        when(staff.hasPermission(PermissionService.LINE_EDIT_ANY)).thenReturn(true);
+        BlockBreakEvent staffBreak = new BlockBreakEvent(northSignBlock, staff);
+        listener.onBlockBreak(staffBreak);
+        assertFalse(staffBreak.isCancelled());
     }
 }

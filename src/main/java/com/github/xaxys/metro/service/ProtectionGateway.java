@@ -68,4 +68,17 @@ public interface ProtectionGateway {
     default boolean isSyntheticProbe(Event event) {
         return false;
     }
+
+    /**
+     * Checks whether a region protection plugin delegates Metro line administration to
+     * {@code player} at the line's anchor location (for example Residence {@code metro-admin} or
+     * {@code admin} flag, or Residence ownership).
+     *
+     * @param player acting player
+     * @param anchorLocation anchor location of the line (station 0, first platform)
+     * @return {@code true} if delegated line administration is granted
+     */
+    default boolean hasLineAdminDelegation(Player player, Location anchorLocation) {
+        return false;
+    }
 }

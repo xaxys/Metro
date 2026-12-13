@@ -23,9 +23,12 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
+import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -268,6 +271,58 @@ class MetroStorageContractTest {
             assertEquals(2, snap.lines().size());
             assertTrue(snap.lines().contains(lineBuiltin));
             assertTrue(snap.lines().contains(lineBubbler));
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(BackendKind.class)
+    void roundTripsLineFranchiseFieldsAcrossAllStorageBackends(BackendKind kind) throws StorageException {
+        Path dir = tempDir.resolve(kind.name() + "-franchise");
+        UUID owner = UUID.randomUUID();
+        UUID mgr1 = UUID.randomUUID();
+        UUID mgr2 = UUID.randomUUID();
+        Set<UUID> managers = new LinkedHashSet<UUID>(Arrays.asList(mgr1, mgr2));
+
+        MetroLine franchiseLine = new MetroLine(
+                UUID.randomUUID(), "FranchiseExpress", LineMode.LOOP, 1.2d,
+                owner, managers, new BigDecimal("7.50"), false);
+        MetroLine freePublicPlayerLine = new MetroLine(
+                UUID.randomUUID(), "FreeShuttle", LineMode.NORMAL, 0.4d,
+                owner, Collections.<UUID>emptySet(), BigDecimal.ZERO, true);
+        MetroLine privateConsoleLine = new MetroLine(
+                UUID.randomUUID(), "PrivateServer", LineMode.ONEWAY, 0.6d,
+                null, Collections.singleton(mgr1), null, false);
+
+        try (MetroStorage storage = openBackend(kind, dir)) {
+            storage.apply(Arrays.asList(
+                    StorageOp.putLine(franchiseLine),
+                    StorageOp.putLine(freePublicPlayerLine),
+                    StorageOp.putLine(privateConsoleLine)));
+        }
+
+        try (MetroStorage reopened = openBackend(kind, dir)) {
+            StorageSnapshot snap = reopened.loadAll();
+            assertEquals(3, snap.lines().size());
+            assertTrue(snap.lines().contains(franchiseLine));
+            assertTrue(snap.lines().contains(freePublicPlayerLine));
+            assertTrue(snap.lines().contains(privateConsoleLine));
+
+            // Update managers/fare/public flag and verify clear round-trip
+            MetroLine cleared = franchiseLine
+                    .withRemovedManager(mgr1)
+                    .withFareOverride(null)
+                    .withPublicLine(true);
+            reopened.apply(Collections.singletonList(StorageOp.putLine(cleared)));
+        }
+
+        try (MetroStorage reopenedAgain = openBackend(kind, dir)) {
+            MetroLine reloaded = reopenedAgain.loadAll().lines().stream()
+                    .filter(l -> l.id().equals(franchiseLine.id()))
+                    .findFirst()
+                    .orElseThrow(AssertionError::new);
+            assertEquals(Collections.singleton(mgr2), reloaded.managers());
+            assertEquals(null, reloaded.fareOverride());
+            assertTrue(reloaded.publicLine());
         }
     }
 }

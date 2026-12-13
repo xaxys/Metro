@@ -69,6 +69,9 @@ class MetroConfigTest {
         assertTrue(cfg.integration().residenceEnabled());
         assertEquals("metro-use", cfg.integration().residenceUseFlag());
         assertEquals("metro-build", cfg.integration().residenceBuildFlag());
+        assertEquals("metro-admin", cfg.integration().residenceAdminFlag());
+        assertEquals("metro-admin", cfg.integration().residence().adminFlag());
+        assertTrue(cfg.integration().residence().delegateLineManagement());
         assertTrue(cfg.integration().residenceFallbackNativeFlags());
         assertTrue(cfg.integration().residenceAllowResadminBypass());
         assertTrue(cfg.integration().worldGuardEnabled());
@@ -79,8 +82,23 @@ class MetroConfigTest {
         assertFalse(cfg.fare().enabled());
         assertEquals(FareConfig.FareMode.FIXED, cfg.fare().mode());
         assertEquals(0.0, cfg.fare().defaultPrice(), 1e-9);
+        assertEquals(FareConfig.RevenueMode.SERVER, cfg.fare().revenueMode());
+        assertFalse(cfg.fare().allowOwnerPricing());
+        assertEquals(0.0, cfg.fare().minPrice(), 1e-9);
+        assertEquals(0.0, cfg.fare().maxPrice(), 1e-9);
         assertEquals("EMERALD", cfg.fare().itemMaterial());
         assertEquals(1, cfg.fare().itemAmount());
+        assertFalse(cfg.creation().enabled());
+        assertTrue(cfg.creation().useVault());
+        assertEquals(0.0, cfg.creation().lineCost(), 1e-9);
+        assertEquals(0.0, cfg.creation().stationCost(), 1e-9);
+        assertEquals(0.0, cfg.creation().routerCost(), 1e-9);
+        assertEquals("EMERALD", cfg.creation().itemMaterial());
+        assertEquals(0, cfg.creation().lineItemAmount());
+        assertEquals(0, cfg.creation().stationItemAmount());
+        assertEquals(0, cfg.creation().routerItemAmount());
+        assertEquals(0, cfg.creation().maxLinesPerPlayer());
+        assertEquals(0, cfg.creation().maxStationsPerLine());
         assertFalse(cfg.psd().enabled());
         assertEquals(8, cfg.psd().gateSearchRadius());
         assertEquals(24, cfg.psd().maxDoorBlocks());
@@ -199,6 +217,78 @@ class MetroConfigTest {
         assertThrows(UnsupportedOperationException.class, () -> cfg.disabledWorlds().add("x"));
         assertThrows(UnsupportedOperationException.class, () -> cfg.fare().linePrices().put("L1", 1.0));
         assertThrows(UnsupportedOperationException.class, () -> cfg.psd().doorMaterials().add("STONE"));
+    }
+
+    @Test
+    void franchiseCreationFareAndResidenceConfigParseAndValidateBounds() throws Exception {
+        YamlConfiguration yaml = new YamlConfiguration();
+        yaml.loadFromString(
+                "integration:\n"
+                        + "  residence:\n"
+                        + "    flags:\n"
+                        + "      admin: custom-metro-admin\n"
+                        + "    delegate-line-management: false\n"
+                        + "fare:\n"
+                        + "  enabled: true\n"
+                        + "  revenue-mode: creator\n"
+                        + "  allow-owner-pricing: true\n"
+                        + "  min-price: 2.5\n"
+                        + "  max-price: 25.0\n"
+                        + "creation:\n"
+                        + "  enabled: true\n"
+                        + "  use-vault: false\n"
+                        + "  cost:\n"
+                        + "    line: 100.0\n"
+                        + "    station: 20.0\n"
+                        + "    router: 5.0\n"
+                        + "  item:\n"
+                        + "    material: diamond\n"
+                        + "    line-amount: 4\n"
+                        + "    station-amount: 2\n"
+                        + "    router-amount: 1\n"
+                        + "  limits:\n"
+                        + "    max-lines-per-player: 3\n"
+                        + "    max-stations-per-line: 12\n");
+
+        MetroConfig.LoadResult ok = MetroConfig.fromSection(yaml);
+        assertEquals(Collections.emptyList(), ok.warnings());
+        MetroConfig cfg = ok.config();
+        assertEquals("custom-metro-admin", cfg.integration().residence().adminFlag());
+        assertFalse(cfg.integration().residence().delegateLineManagement());
+        assertEquals(FareConfig.RevenueMode.CREATOR, cfg.fare().revenueMode());
+        assertTrue(cfg.fare().allowOwnerPricing());
+        assertEquals(2.5, cfg.fare().minPrice(), 1e-9);
+        assertEquals(25.0, cfg.fare().maxPrice(), 1e-9);
+        assertTrue(cfg.creation().enabled());
+        assertFalse(cfg.creation().useVault());
+        assertEquals(100.0, cfg.creation().lineCost(), 1e-9);
+        assertEquals(20.0, cfg.creation().stationCost(), 1e-9);
+        assertEquals(5.0, cfg.creation().routerCost(), 1e-9);
+        assertEquals("DIAMOND", cfg.creation().itemMaterial());
+        assertEquals(4, cfg.creation().lineItemAmount());
+        assertEquals(2, cfg.creation().stationItemAmount());
+        assertEquals(1, cfg.creation().routerItemAmount());
+        assertEquals(3, cfg.creation().maxLinesPerPlayer());
+        assertEquals(12, cfg.creation().maxStationsPerLine());
+
+        // max-price below min-price warns once and falls back to 0.0 (unlimited)
+        YamlConfiguration badBounds = new YamlConfiguration();
+        badBounds.loadFromString(
+                "fare:\n"
+                        + "  revenue-mode: invalid\n"
+                        + "  min-price: 10.0\n"
+                        + "  max-price: 5.0\n"
+                        + "creation:\n"
+                        + "  cost:\n"
+                        + "    line: -1.0\n"
+                        + "  limits:\n"
+                        + "    max-lines-per-player: -3\n");
+        MetroConfig.LoadResult bad = MetroConfig.fromSection(badBounds);
+        assertEquals(4, bad.warnings().size());
+        assertEquals(FareConfig.RevenueMode.SERVER, bad.config().fare().revenueMode());
+        assertEquals(0.0, bad.config().fare().maxPrice(), 1e-9);
+        assertEquals(0.0, bad.config().creation().lineCost(), 1e-9);
+        assertEquals(0, bad.config().creation().maxLinesPerPlayer());
     }
 
     private static Logger capturingLogger(String name, List<String> sink) {

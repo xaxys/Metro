@@ -257,6 +257,7 @@ class ProtectionHooksTest {
         assertEquals("residence-v5+", hook.bindingId());
         assertTrue(StubFlagPermissions.registeredFlags.contains("metro-use"));
         assertTrue(StubFlagPermissions.registeredFlags.contains("metro-build"));
+        assertTrue(StubFlagPermissions.registeredFlags.contains("metro-admin"));
 
         UUID ownerId = UUID.randomUUID();
         UUID strangerId = UUID.randomUUID();
@@ -332,6 +333,31 @@ class ProtectionHooksTest {
 
         worldPerms.flags.put("metro-build", Boolean.TRUE);
         assertTrue(hook.allows(stranger, ProtectionAction.CREATE, loc));
+
+        // Residence line-admin delegation (metro-admin, native admin, owner, resadmin, wilderness, disabled toggle)
+        assertFalse(hook.hasLineAdminDelegation(stranger, loc), "Wilderness must never grant line admin delegation");
+        StubResidenceV5.INSTANCE.manager.current = res;
+        res.perms.flags.clear();
+        assertTrue(hook.hasLineAdminDelegation(owner, loc), "Residence owner gets line admin delegation");
+        assertTrue(hook.hasLineAdminDelegation(admin, loc), "Resadmin gets line admin delegation inside residence");
+        assertFalse(hook.hasLineAdminDelegation(stranger, loc), "Stranger without flags denied delegation");
+
+        res.perms.flags.put("admin", Boolean.TRUE);
+        assertTrue(hook.hasLineAdminDelegation(stranger, loc), "Native admin=true grants delegation when metro-admin unset");
+        res.perms.flags.put("metro-admin", Boolean.FALSE);
+        assertFalse(hook.hasLineAdminDelegation(stranger, loc), "Explicit metro-admin=false overrides native admin=true");
+        res.perms.flags.put("admin", Boolean.FALSE);
+        res.perms.flags.put("metro-admin", Boolean.TRUE);
+        assertTrue(hook.hasLineAdminDelegation(stranger, loc), "Explicit metro-admin=true grants delegation");
+
+        IntegrationConfig noDelegateCfg = new IntegrationConfig(
+                true, true, false,
+                true, "metro-use", "metro-build", "metro-admin", true, true, false,
+                true, true, true, true, true, true, "#metro", true, false);
+        ResidenceHook noDelegateHook = ResidenceHook.bind(ctx, noDelegateCfg, names, new MethodHandleCache());
+        assertFalse(noDelegateHook.hasLineAdminDelegation(owner, loc),
+                "delegate-line-management=false must disable delegation even for Residence owner");
+        assertFalse(noDelegateHook.hasLineAdminDelegation(stranger, loc));
     }
 
     @Test

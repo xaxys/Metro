@@ -18,6 +18,7 @@ import com.github.xaxys.metro.storage.StorageLogger;
 import com.github.xaxys.metro.storage.StorageOp;
 import com.github.xaxys.metro.storage.StorageSnapshot;
 
+import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -28,10 +29,12 @@ import java.sql.Types;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -47,9 +50,11 @@ public final class SqliteMetroStorage implements MetroStorage {
     public static final String BACKEND_NAME = "sqlite";
 
     private static final String SQL_UPDATE_LINE =
-            "UPDATE metro_lines SET name = ?, mode = ?, speed = ?, creator_uuid = ? WHERE id = ?";
+            "UPDATE metro_lines SET name = ?, mode = ?, speed = ?, creator_uuid = ?, "
+                    + "managers = ?, fare_override = ?, public_line = ? WHERE id = ?";
     private static final String SQL_INSERT_LINE =
-            "INSERT INTO metro_lines (id, name, mode, speed, creator_uuid) VALUES (?, ?, ?, ?, ?)";
+            "INSERT INTO metro_lines (id, name, mode, speed, creator_uuid, managers, fare_override, public_line) "
+                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
     private static final String SQL_DELETE_LINE =
             "DELETE FROM metro_lines WHERE id = ?";
 
@@ -230,7 +235,8 @@ public final class SqliteMetroStorage implements MetroStorage {
         List<MetroLine> result = new ArrayList<MetroLine>();
         try (Statement stmt = connection.createStatement();
              ResultSet rs = stmt.executeQuery(
-                     "SELECT id, name, mode, speed, creator_uuid FROM metro_lines")) {
+                     "SELECT id, name, mode, speed, creator_uuid, managers, fare_override, public_line "
+                             + "FROM metro_lines")) {
             while (rs.next()) {
                 try {
                     UUID id = parseUuid(rs.getString(1));
@@ -238,7 +244,11 @@ public final class SqliteMetroStorage implements MetroStorage {
                     LineMode mode = parseLineMode(rs.getString(3));
                     double speed = requireDoubleColumn(rs, 4);
                     UUID creatorUuid = parseNullableUuid(rs.getString(5));
-                    result.add(new MetroLine(id, name, mode, speed, creatorUuid));
+                    Set<UUID> managers = parseManagersColumn(rs.getString(6));
+                    BigDecimal fareOverride = parseNullableBigDecimal(rs.getString(7));
+                    boolean publicLine = requireIntColumn(rs, 8) != 0;
+                    result.add(new MetroLine(
+                            id, name, mode, speed, creatorUuid, managers, fareOverride, publicLine));
                 } catch (MetroException | IllegalArgumentException | NullPointerException e) {
                     throw new StorageException("storage.error.sqlite-corrupt-row", e, "metro_lines");
                 }
@@ -414,13 +424,19 @@ public final class SqliteMetroStorage implements MetroStorage {
     }
 
     private void upsertLine(MetroLine line) throws SQLException {
+        String managersCsv = formatManagersColumn(line.managers());
+        String fareText = line.fareOverride() == null ? null : line.fareOverride().toPlainString();
+        int publicFlag = line.publicLine() ? 1 : 0;
         int updated;
         try (PreparedStatement ps = connection.prepareStatement(SQL_UPDATE_LINE)) {
             ps.setString(1, line.name());
             ps.setString(2, line.mode().name());
             ps.setDouble(3, line.speed());
             setNullableUuid(ps, 4, line.creatorUuid());
-            ps.setString(5, line.id().toString());
+            ps.setString(5, managersCsv);
+            setNullableString(ps, 6, fareText);
+            ps.setInt(7, publicFlag);
+            ps.setString(8, line.id().toString());
             updated = ps.executeUpdate();
         }
         if (updated == 0) {
@@ -430,6 +446,9 @@ public final class SqliteMetroStorage implements MetroStorage {
                 ps.setString(3, line.mode().name());
                 ps.setDouble(4, line.speed());
                 setNullableUuid(ps, 5, line.creatorUuid());
+                ps.setString(6, managersCsv);
+                setNullableString(ps, 7, fareText);
+                ps.setInt(8, publicFlag);
                 ps.executeUpdate();
             }
         }
@@ -629,6 +648,46 @@ public final class SqliteMetroStorage implements MetroStorage {
             return null;
         }
         return UUID.fromString(raw);
+    }
+
+    private static String formatManagersColumn(Set<UUID> managers) {
+        if (managers == null || managers.isEmpty()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder(managers.size() * 37);
+        for (UUID uuid : managers) {
+            if (sb.length() > 0) {
+                sb.append(',');
+            }
+            sb.append(uuid.toString());
+        }
+        return sb.toString();
+    }
+
+    private static Set<UUID> parseManagersColumn(String raw) {
+        if (raw == null || raw.trim().isEmpty()) {
+            return Collections.emptySet();
+        }
+        String[] parts = raw.split(",");
+        Set<UUID> managers = new LinkedHashSet<UUID>(parts.length);
+        for (String part : parts) {
+            String trimmed = part.trim();
+            if (!trimmed.isEmpty()) {
+                managers.add(UUID.fromString(trimmed));
+            }
+        }
+        return managers;
+    }
+
+    private static BigDecimal parseNullableBigDecimal(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        return MetroLine.parseFareOverride(trimmed);
     }
 
     private static LineMode parseLineMode(String raw) {

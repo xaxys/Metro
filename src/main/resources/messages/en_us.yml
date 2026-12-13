@@ -38,10 +38,13 @@ command:
     footer: '&8----------------------------'
   usage:
     root:
-      - '&e/metro list &7- List all metro lines'
+      - '&e/metro list [own] &7- List all metro lines or lines you manage'
       - '&e/metro info <line> [verbose] &7- Show stations and platforms of a line'
       - '&e/metro mode <line> [normal|loop|oneway] &7- View or change line mode'
       - '&e/metro speed <line> [value] &7- View or change line speed'
+      - '&e/metro fare <line> [price|default|public|private] &7- View or change per-line fare'
+      - '&e/metro trust <line> <player> &7- Add a trusted manager to a line'
+      - '&e/metro untrust <line> <player> &7- Remove a trusted manager from a line'
       - '&e/metro update [line] [verbose] &7- Reconcile and refresh signs'
       - '&e/metro remove line <line> [verbose] &7- Remove a line'
       - '&e/metro remove station <line> <station> [platform] [verbose] &7- Remove a station or platform'
@@ -49,10 +52,13 @@ command:
       - '&e/metro remove router <line> <router> [verbose] &7- Remove a router'
       - '&e/metro reload &7- Reload config and messages'
       - '&e/metro debug [on|off|compat|storage] &7- Toggle or inspect debug info'
-    list: '&eUsage: /metro list'
+    list: '&eUsage: /metro list [own]'
     info: '&eUsage: /metro info <line> [verbose]'
     mode: '&eUsage: /metro mode <line> [normal|loop|oneway]'
     speed: '&eUsage: /metro speed <line> [value]'
+    fare: '&eUsage: /metro fare <line> [price|default|public|private]'
+    trust: '&eUsage: /metro trust <line> <player>'
+    untrust: '&eUsage: /metro untrust <line> <player>'
     update: '&eUsage: /metro update [line] [verbose]'
     remove: '&eUsage: /metro remove <line|station|platform|router> ...'
     remove-line: '&eUsage: /metro remove line <line> [verbose]'
@@ -63,8 +69,12 @@ command:
     debug: '&eUsage: /metro debug [on|off|compat|storage]'
   list:
     empty: '&7No metro lines exist yet.'
+    own-empty: '&7You do not own or manage any metro lines.'
     header: '&aMetro Lines (&f%1$d&a):'
-    entry: '&7- &b%1$s &8| &7mode: &f%2$s &8| &7speed: &f%3$.2f &8| &7stations: &f%4$d &8| &7platforms: &f%5$d &8| &7routers: &f%6$d'
+    own-header: '&aYour Manageable Metro Lines (&f%1$d&a):'
+    entry: '&7- &b%1$s%7$s &8| &7mode: &f%2$s &8| &7speed: &f%3$.2f &8| &7stations: &f%4$d &8| &7platforms: &f%5$d &8| &7routers: &f%6$d'
+    tag-own: ' &a[Own]'
+    tag-manager: ' &b[Mgr]'
   info:
     header: '&aLine &b%1$s &8| &7mode: &f%2$s &8| &7speed: &f%3$.2f &8| &7stations: &f%4$d &8| &7platforms: &f%5$d &8| &7routers: &f%6$d'
     station: '&7|- &e#%1$d &f%2$s &7(%3$d platform(s))'
@@ -78,6 +88,27 @@ command:
   speed:
     current: '&7Line &b%1$s&7 speed is currently &f%2$.2f&7.'
     updated: '&aLine &b%1$s&a speed changed to &f%2$.2f&a.'
+  fare:
+    current: '&7Line &b%1$s&7 fare is &6%2$s&7 (%3$s, &f%4$s&7).'
+    source-override: 'custom override'
+    source-default: 'config default'
+    type-public: 'public'
+    type-private: 'private'
+    updated: '&aLine &b%1$s&a fare override set to &6%2$s&a.'
+    reset: '&aLine &b%1$s&a fare override cleared (using config default).'
+    public-updated: '&aLine &b%1$s&a is now marked &fpublic&a (fare revenue goes to the server).'
+    private-updated: '&aLine &b%1$s&a is now marked &fprivate&a (fare revenue goes to the creator when enabled).'
+    cannot-make-private: '&cLine &b%1$s&c has no creator and cannot be marked private.'
+    invalid-price: '&cInvalid fare price &f%1$s&c. Must be a non-negative plain number with up to 4 decimal places.'
+    price-below-min: '&cFare price &f%1$s&c is below the minimum allowed price (&6%2$s&c).'
+    price-above-max: '&cFare price &f%1$s&c exceeds the maximum allowed price (&6%2$s&c).'
+  trust:
+    added: '&aAdded &f%1$s&a as a trusted manager of line &b%2$s&a.'
+    removed: '&eRemoved &f%1$s&e from trusted managers of line &b%2$s&e.'
+    player-not-found: '&cPlayer &f%1$s&c was not found (must be online, previously joined, or a UUID).'
+    is-owner: '&ePlayer &f%1$s&e is already the creator of line &b%2$s&e.'
+    already-trusted: '&ePlayer &f%1$s&e is already a trusted manager of line &b%2$s&e.'
+    not-trusted: '&cPlayer &f%1$s&c is not a trusted manager of line &b%2$s&c.'
   update:
     done: '&aUpdated %1$d line(s): refreshed %2$d sign(s), missing %3$d.'
     line-done: '&aUpdated line &b%1$s&a: refreshed %2$d sign(s), missing %3$d.'
@@ -111,6 +142,7 @@ service:
     not-registered: '&cNo Metro sign is registered at this location.'
   line:
     name-taken: '&cMetro line &f%1$s&c already exists.'
+    not-owner: '&cYou do not have permission to edit line &b%1$s&c.'
   station:
     created: '&aCreated station &f%1$s&a on line &b%2$s&a at index &e#%3$d&a (&3%4$s&a).'
     appended-info: '&7Index omitted; appended station &f%1$s&7 at index &e#%2$d&7.'
@@ -233,9 +265,26 @@ fare:
   refunded-money: '&eRefunded fare: &6%1$s&e.'
   refunded-item: '&eRefunded fare: &6%1$d x %2$s&e.'
   free-pass: '&7Fare waived (free pass).'
+  owner-free: '&7Fare waived (you own this line).'
+  revenue-received: '&aReceived &6%1$s&a fare revenue from &f%3$s&a on line &b%2$s&a.'
+  payout-failed: 'Failed to deposit Vault fare revenue %1$s to creator of line %2$s.'
   payment-failed: '&cFare payment failed. Please try again.'
   invalid-item-material: 'Configured fare.item.material %1$s is not a valid item material; item fare skipped.'
   refund-money-failed: 'Failed to refund Vault fare %1$s to player %2$s.'
+
+creation:
+  limit:
+    max-lines: '&cYou have reached the maximum number of lines you can own (&e%1$d&c).'
+    max-stations: '&cLine &b%1$s&c has reached the maximum number of stations (&e%2$d&c).'
+  charged-money: '&aPaid creation fee: &6%1$s&a.'
+  charged-item: '&aPaid creation fee: &6%1$d x %2$s&a.'
+  insufficient-money: '&cInsufficient funds. Required creation fee: &6%1$s&c.'
+  insufficient-item: '&cMissing creation fee item. Required: &6%1$d x %2$s&c.'
+  refunded-money: '&eRefunded creation fee: &6%1$s&e.'
+  refunded-item: '&eRefunded creation fee: &6%1$d x %2$s&e.'
+  payment-failed: '&cCreation fee payment failed. Please try again.'
+  invalid-item-material: 'Configured creation.item.material %1$s is not a valid item material; item creation fee skipped.'
+  refund-money-failed: 'Failed to refund Vault creation fee %1$s to player %2$s.'
 
 psd:
   disabled: '&cPlatform screen doors and signals are disabled in config.yml.'

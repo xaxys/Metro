@@ -372,4 +372,59 @@ class ProtectionServiceTest {
         assertTrue(service.activeHookNames().isEmpty());
         verify(fakeRes, times(2)).close();
     }
+
+    @Test
+    void lineAdminDelegationAggregatesHooksAndIsolatesFailures() {
+        Plugin plugin = mock(Plugin.class);
+        PluginManager pm = mock(PluginManager.class);
+        List<String> logs = new ArrayList<String>();
+        MessageService messages = createMessages(logs);
+        ProtectionService service = new ProtectionService(plugin, pm, messages);
+
+        Player player = mock(Player.class);
+        Location loc = mockLocation();
+
+        // No hooks registered -> false, null inputs -> false
+        assertFalse(service.hasLineAdminDelegation(player, loc));
+        assertFalse(service.hasLineAdminDelegation(null, loc));
+        assertFalse(service.hasLineAdminDelegation(player, null));
+
+        // Throwing hook is isolated and does not prevent a subsequent hook from delegating
+        service.registerHook(new ProtectionHook() {
+            @Override
+            public String name() {
+                return "BrokenDelegator";
+            }
+
+            @Override
+            public boolean allows(Player p, ProtectionAction action, Location location) {
+                return true;
+            }
+
+            @Override
+            public boolean hasLineAdminDelegation(Player p, Location anchorLocation) {
+                throw new RuntimeException("delegation.boom");
+            }
+        });
+        assertFalse(service.hasLineAdminDelegation(player, loc));
+        assertEquals(1, logs.size());
+
+        service.registerHook(new ProtectionHook() {
+            @Override
+            public String name() {
+                return "GoodDelegator";
+            }
+
+            @Override
+            public boolean allows(Player p, ProtectionAction action, Location location) {
+                return true;
+            }
+
+            @Override
+            public boolean hasLineAdminDelegation(Player p, Location anchorLocation) {
+                return anchorLocation == loc;
+            }
+        });
+        assertTrue(service.hasLineAdminDelegation(player, loc));
+    }
 }

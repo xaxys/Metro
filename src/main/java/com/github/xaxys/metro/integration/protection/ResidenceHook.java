@@ -32,6 +32,7 @@ public final class ResidenceHook implements ProtectionHook {
     private static final String FLAG_DESTROY = "destroy";
     private static final String FLAG_USE = "use";
     private static final String FLAG_MOVE = "move";
+    private static final String FLAG_ADMIN = "admin";
 
     enum TriState {
         TRUE,
@@ -102,15 +103,20 @@ public final class ResidenceHook implements ProtectionHook {
     private final Backend backend;
     private final String useFlag;
     private final String buildFlag;
+    private final String adminFlag;
     private final boolean fallbackNativeFlags;
     private final boolean allowResadminBypass;
+    private final boolean delegateLineManagement;
 
     private ResidenceHook(Backend backend, IntegrationConfig config) {
         this.backend = Objects.requireNonNull(backend, "backend");
-        this.useFlag = config.residenceUseFlag();
-        this.buildFlag = config.residenceBuildFlag();
-        this.fallbackNativeFlags = config.residenceFallbackNativeFlags();
-        this.allowResadminBypass = config.residenceAllowResadminBypass();
+        IntegrationConfig.ResidenceConfig res = config.residence();
+        this.useFlag = res.useFlag();
+        this.buildFlag = res.buildFlag();
+        this.adminFlag = res.adminFlag();
+        this.fallbackNativeFlags = res.fallbackNativeFlags();
+        this.allowResadminBypass = res.allowResadminBypass();
+        this.delegateLineManagement = res.delegateLineManagement();
     }
 
     /**
@@ -149,6 +155,9 @@ public final class ResidenceHook implements ProtectionHook {
         if (buildFlag != null && !buildFlag.isEmpty()) {
             backend.registerCustomFlag(buildFlag);
         }
+        if (adminFlag != null && !adminFlag.isEmpty()) {
+            backend.registerCustomFlag(adminFlag);
+        }
     }
 
     String bindingId() {
@@ -176,6 +185,37 @@ public final class ResidenceHook implements ProtectionHook {
             return checkClaimedResidence(residence, player, action);
         }
         return checkWilderness(location, player, action);
+    }
+
+    @Override
+    public boolean hasLineAdminDelegation(Player player, Location anchorLocation) {
+        if (!delegateLineManagement || player == null || anchorLocation == null || anchorLocation.getWorld() == null) {
+            return false;
+        }
+        Object residence = backend.residenceAt(anchorLocation);
+        if (residence == null) {
+            return false;
+        }
+        if (allowResadminBypass && backend.isResAdminOn(player)) {
+            return true;
+        }
+        if (backend.isOwner(residence, player)) {
+            return true;
+        }
+        Object perms = backend.residencePermissions(residence);
+        if (perms == null) {
+            return false;
+        }
+        if (adminFlag != null && !adminFlag.isEmpty()) {
+            TriState custom = backend.residenceFlagState(perms, player, adminFlag);
+            if (custom == TriState.TRUE) {
+                return true;
+            }
+            if (custom == TriState.FALSE) {
+                return false;
+            }
+        }
+        return backend.residenceFlagDefault(perms, player, FLAG_ADMIN, false);
     }
 
     private boolean checkClaimedResidence(Object residence, Player player, ProtectionAction action) {

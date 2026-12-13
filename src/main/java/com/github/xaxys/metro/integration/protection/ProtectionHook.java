@@ -37,6 +37,14 @@ public interface ProtectionHook {
     }
 
     /**
+     * Checks whether this protection plugin delegates Metro line administration to {@code player}
+     * at the line's anchor location (station 0, first platform).
+     */
+    default boolean hasLineAdminDelegation(Player player, Location anchorLocation) {
+        return false;
+    }
+
+    /**
      * Releases any resources held by this hook on disable or reload.
      */
     default void close() {

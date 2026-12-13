@@ -1,6 +1,12 @@
 // Metro v2.0 Bubbler record schema.
 //   schemaVersion 1 (legacy read-only): raw Bb* entity struct.
 //   schemaVersion 2 (TLV framed): BbRecordHeader | base Bb* body | ext_count * (BbExtHeader | payload).
+//
+// Assigned TLV extension IDs for ENTITY_LINE (base BbLine remains unchanged for compatibility):
+//   ext_id = 1 : managers      - packed 16-byte big-endian (msb, lsb) UUID sequence (omitted when empty)
+//   ext_id = 2 : fare_override - plain UTF-8 BigDecimal string (omitted when null)
+//   ext_id = 3 : public_line   - 1 byte 0x00/0x01 (omitted when equal to creatorUuid == null default)
+//
 // Regenerate Java sources with Bubbler v3.2.0+:
 //   bubbler -t java -memcpy -o src/main/java src/main/bubbler/metro.bb
 

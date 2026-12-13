@@ -108,10 +108,14 @@ integration:
       # Custom Residence flags registered by Metro.
       use: metro-use
       build: metro-build
+      admin: metro-admin
       # Fall back to native Residence use/build flags when custom flags are unset.
       fallback-native: true
       # Honor Residence admin mode (resadmin) bypass.
       resadmin-bypass: true
+    # Allow players with Residence metro-admin/admin flag (or Residence owners) covering
+    # a line's first station to edit and manage that line.
+    delegate-line-management: true
   worldguard:
     enabled: true
   griefprevention:
@@ -147,11 +151,43 @@ fare:
   line-prices: {}
   # Charge through Vault economy when available; falls back to item payment otherwise.
   use-vault: true
+  # Vault fare revenue destination: server (default) or creator (100% paid to line creator).
+  revenue-mode: server
+  # Allow line creators and trusted managers to set per-line fares via /metro fare without metro.fare.
+  allow-owner-pricing: false
+  # Minimum and maximum per-line fare allowed for non-admin pricing (max-price 0.0 = unlimited).
+  min-price: 0.0
+  max-price: 0.0
   item:
     # Bukkit Material name used when Vault is unavailable or disabled.
     material: EMERALD
     # Number of items charged per unit fare (1..2304).
     amount: 1
+
+# ------------------------------------------------------------------------------
+# Optional creation costs and quotas (disabled / unlimited by default)
+# ------------------------------------------------------------------------------
+creation:
+  enabled: false
+  # Charge creation fees through Vault economy when available; falls back to item payment otherwise.
+  use-vault: true
+  cost:
+    # Vault fee for creating a new line, adding a new station, or placing a router (0.0 = free).
+    line: 0.0
+    station: 0.0
+    router: 0.0
+  item:
+    # Bukkit Material name used when Vault is unavailable or disabled.
+    material: EMERALD
+    # Item quantities charged per entity type (0 = free).
+    line-amount: 0
+    station-amount: 0
+    router-amount: 0
+  limits:
+    # Maximum lines a non-admin player may own (0 = unlimited).
+    max-lines-per-player: 0
+    # Maximum stations allowed on a single line for non-admin creators (0 = unlimited).
+    max-stations-per-line: 0
 
 # ------------------------------------------------------------------------------
 # Phase 2: Platform screen doors [Metro:gate] and signals [Metro:signal] (disabled by default)
