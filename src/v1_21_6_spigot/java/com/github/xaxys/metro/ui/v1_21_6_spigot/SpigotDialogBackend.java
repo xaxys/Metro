@@ -61,10 +61,10 @@ public final class SpigotDialogBackend implements MetroGuiBackend {
     private static final int DIALOG_BROWSER_PAGE_SIZE = 12;
     private static final int DIALOG_STATIONS_PAGE_SIZE = 10;
     private static final int DIALOG_MANAGERS_PAGE_SIZE = 10;
-    private static final int BUTTON_WIDTH_WIDE = 200;
-    private static final int BUTTON_WIDTH_STD = 150;
-    private static final int INPUT_WIDTH = 220;
-    private static final int BODY_WIDTH = 300;
+    public static final int BUTTON_WIDTH_GRID = 160;
+    public static final int BUTTON_WIDTH_EXIT = 160;
+    public static final int INPUT_WIDTH = 328;
+    public static final int BODY_WIDTH = 340;
 
     private final MessageService messages;
     private final DialogSessionStore sessions;
@@ -149,16 +149,18 @@ public final class SpigotDialogBackend implements MetroGuiBackend {
         String title = messages.format(
                 player, titleKey, Integer.valueOf(view.page() + 1), Integer.valueOf(view.totalPages()));
 
-        List<DialogBody> body = new ArrayList<DialogBody>();
+        List<DialogBody> body = new ArrayList<DialogBody>(1);
         String subKey = view.manageableOnly()
                 ? "ui.dialog.browser-subtitle-manageable"
                 : "ui.dialog.browser-subtitle-all";
-        body.add(plainBody(messages.format(player, subKey, Integer.valueOf(view.totalLines()))));
+        String subtitle = messages.format(player, subKey, Integer.valueOf(view.totalLines()));
         if (view.lines().isEmpty()) {
             String emptyKey = view.manageableOnly()
                     ? "ui.dialog.browser-empty-manageable"
                     : "ui.dialog.browser-empty-all";
-            body.add(plainBody(messages.format(player, emptyKey)));
+            body.add(plainBody(subtitle + "\n" + messages.format(player, emptyKey)));
+        } else {
+            body.add(plainBody(subtitle));
         }
 
         List<ActionButton> actions = new ArrayList<ActionButton>();
@@ -185,7 +187,7 @@ public final class SpigotDialogBackend implements MetroGuiBackend {
             actions.add(customButton(
                     label,
                     tooltip,
-                    BUTTON_WIDTH_WIDE,
+                    BUTTON_WIDTH_GRID,
                     sb.bindNamespacedId(PanelAction.openDetail(line.lineId(), view.manageableOnly(), view.page()))));
         }
 
@@ -193,38 +195,49 @@ public final class SpigotDialogBackend implements MetroGuiBackend {
             String filterKey = view.manageableOnly()
                     ? "ui.button.filter-to-all"
                     : "ui.button.filter-to-manageable";
+            String filterLoreKey = view.manageableOnly()
+                    ? "ui.button.filter-to-all-lore"
+                    : "ui.button.filter-to-manageable-lore";
             actions.add(customButton(
                     messages.format(player, filterKey),
-                    null,
-                    BUTTON_WIDTH_STD,
+                    messages.format(player, filterLoreKey),
+                    BUTTON_WIDTH_GRID,
                     sb.bindNamespacedId(PanelAction.openBrowser(!view.manageableOnly(), 0))));
         }
         if (view.page() > 0) {
             actions.add(customButton(
                     messages.format(player, "ui.button.prev-page"),
-                    null,
-                    BUTTON_WIDTH_STD,
+                    messages.format(
+                            player,
+                            "ui.button.page-lore",
+                            Integer.valueOf(view.page()),
+                            Integer.valueOf(view.totalPages())),
+                    BUTTON_WIDTH_GRID,
                     sb.bindNamespacedId(PanelAction.openBrowser(view.manageableOnly(), view.page() - 1))));
         }
         if (view.page() + 1 < view.totalPages()) {
             actions.add(customButton(
                     messages.format(player, "ui.button.next-page"),
-                    null,
-                    BUTTON_WIDTH_STD,
+                    messages.format(
+                            player,
+                            "ui.button.page-lore",
+                            Integer.valueOf(view.page() + 2),
+                            Integer.valueOf(view.totalPages())),
+                    BUTTON_WIDTH_GRID,
                     sb.bindNamespacedId(PanelAction.openBrowser(view.manageableOnly(), view.page() + 1))));
         }
         if (actions.isEmpty()) {
             actions.add(customButton(
                     messages.format(player, "ui.button.refresh-browser"),
                     null,
-                    BUTTON_WIDTH_STD,
+                    BUTTON_WIDTH_GRID,
                     sb.bindNamespacedId(PanelAction.openBrowser(view.manageableOnly(), view.page()))));
         }
 
         ActionButton exitButton = customButton(
                 messages.format(player, "ui.button.close"),
                 null,
-                BUTTON_WIDTH_STD,
+                BUTTON_WIDTH_EXIT,
                 sb.bindNamespacedId(PanelAction.close()));
 
         DialogBase base = buildBase(title, body, Collections.<DialogInput>emptyList());
@@ -244,24 +257,17 @@ public final class SpigotDialogBackend implements MetroGuiBackend {
         DialogSessionStore.SessionBuilder sb = sessions.beginSession(player);
         String title = messages.format(player, "ui.title.detail", view.name());
 
-        List<DialogBody> body = new ArrayList<DialogBody>(3);
-        body.add(plainBody(messages.format(
+        List<DialogBody> body = Collections.<DialogBody>singletonList(plainBody(messages.format(
                 player,
-                "ui.dialog.detail-body-header",
+                "ui.dialog.detail-body",
                 view.name(),
                 view.roleTag(),
                 view.modeLabel(),
-                Double.valueOf(view.speed()))));
-        body.add(plainBody(messages.format(
-                player,
-                "ui.dialog.detail-body-fare",
+                Double.valueOf(view.speed()),
                 view.effectiveFareText(),
                 view.fareSourceLabel(),
                 view.typeLabel(),
-                view.creatorLabel())));
-        body.add(plainBody(messages.format(
-                player,
-                "ui.dialog.detail-body-counts",
+                view.creatorLabel(),
                 Integer.valueOf(view.stationCount()),
                 Integer.valueOf(view.platformCount()),
                 Integer.valueOf(view.routerCount()),
@@ -319,7 +325,7 @@ public final class SpigotDialogBackend implements MetroGuiBackend {
             actions.add(customButton(
                     messages.format(player, "ui.dialog.apply-settings"),
                     null,
-                    BUTTON_WIDTH_STD,
+                    BUTTON_WIDTH_GRID,
                     sb.bindNamespacedId(PanelAction.applyDetailForm(
                             view.lineId(), view.returnManageableOnly(), view.returnPage(), null))));
         }
@@ -327,21 +333,21 @@ public final class SpigotDialogBackend implements MetroGuiBackend {
             actions.add(customButton(
                     messages.format(player, "ui.button.refresh-signs-name"),
                     messages.format(player, "ui.button.refresh-signs-lore"),
-                    BUTTON_WIDTH_STD,
+                    BUTTON_WIDTH_GRID,
                     sb.bindNamespacedId(PanelAction.refreshSigns(
                             view.lineId(), view.returnManageableOnly(), view.returnPage()))));
         }
         actions.add(customButton(
                 messages.format(player, "ui.button.stations-name", Integer.valueOf(view.stationCount())),
                 messages.format(player, "ui.button.stations-lore"),
-                BUTTON_WIDTH_STD,
+                BUTTON_WIDTH_GRID,
                 sb.bindNamespacedId(PanelAction.openStations(
                         view.lineId(), 0, view.returnManageableOnly(), view.returnPage()))));
         if (view.canTrust()) {
             actions.add(customButton(
                     messages.format(player, "ui.button.managers-name", Integer.valueOf(view.managerCount())),
                     messages.format(player, "ui.button.managers-lore"),
-                    BUTTON_WIDTH_STD,
+                    BUTTON_WIDTH_GRID,
                     sb.bindNamespacedId(PanelAction.openManagers(
                             view.lineId(), 0, view.returnManageableOnly(), view.returnPage()))));
         }
@@ -349,7 +355,7 @@ public final class SpigotDialogBackend implements MetroGuiBackend {
             actions.add(customButton(
                     messages.format(player, "ui.button.remove-line-name"),
                     messages.format(player, "ui.button.remove-line-lore"),
-                    BUTTON_WIDTH_STD,
+                    BUTTON_WIDTH_GRID,
                     sb.bindNamespacedId(PanelAction.requestRemoveLine(
                             view.lineId(), view.returnManageableOnly(), view.returnPage()))));
         }
@@ -357,7 +363,7 @@ public final class SpigotDialogBackend implements MetroGuiBackend {
         ActionButton exitButton = customButton(
                 messages.format(player, "ui.button.back"),
                 null,
-                BUTTON_WIDTH_STD,
+                BUTTON_WIDTH_EXIT,
                 sb.bindNamespacedId(PanelAction.openBrowser(view.returnManageableOnly(), view.returnPage())));
 
         DialogBase base = buildBase(title, body, inputs);
@@ -377,59 +383,97 @@ public final class SpigotDialogBackend implements MetroGuiBackend {
         DialogSessionStore.SessionBuilder sb = sessions.beginSession(player);
         String title = messages.format(player, "ui.title.stations", view.lineName());
 
-        List<DialogBody> body = new ArrayList<DialogBody>();
+        List<DialogBody> body = new ArrayList<DialogBody>(1);
         if (view.stations().isEmpty()) {
             body.add(plainBody(messages.format(player, "ui.dialog.stations-empty")));
         } else {
+            List<String> lines = new ArrayList<String>(view.stations().size() + 1);
+            if (view.totalPages() > 1) {
+                lines.add(messages.format(
+                        player,
+                        "ui.button.page-lore",
+                        Integer.valueOf(view.page() + 1),
+                        Integer.valueOf(view.totalPages())));
+            }
             for (PanelViewModel.StationEntry station : view.stations()) {
-                List<String> platformSummaries = new ArrayList<String>(station.platforms().size());
-                for (PanelViewModel.PlatformEntry p : station.platforms()) {
-                    platformSummaries.add(messages.format(
+                List<PanelViewModel.PlatformEntry> platforms = station.platforms();
+                if (platforms.isEmpty()) {
+                    lines.add(messages.format(
+                            player,
+                            "ui.button.station-item-name",
+                            Integer.valueOf(station.index()),
+                            station.name()));
+                } else if (platforms.size() == 1) {
+                    PanelViewModel.PlatformEntry p = platforms.get(0);
+                    String summary = messages.format(
                             player,
                             "ui.button.station-platform-inline",
                             Integer.valueOf(p.tagNumber()),
                             p.boundLabel(),
                             p.directionShort(),
-                            p.destinationLabel()));
+                            p.destinationLabel());
+                    lines.add(messages.format(
+                            player,
+                            "ui.dialog.stations-entry",
+                            Integer.valueOf(station.index()),
+                            station.name(),
+                            summary));
+                } else {
+                    lines.add(messages.format(
+                            player,
+                            "ui.button.station-item-name",
+                            Integer.valueOf(station.index()),
+                            station.name()));
+                    for (PanelViewModel.PlatformEntry p : platforms) {
+                        lines.add(messages.format(
+                                player,
+                                "ui.button.station-platform-inline",
+                                Integer.valueOf(p.tagNumber()),
+                                p.boundLabel(),
+                                p.directionShort(),
+                                p.destinationLabel()));
+                    }
                 }
-                String joined = String.join(", ", platformSummaries);
-                body.add(plainBody(messages.format(
-                        player,
-                        "ui.dialog.stations-entry",
-                        Integer.valueOf(station.index()),
-                        station.name(),
-                        joined)));
             }
+            body.add(plainBody(String.join("\n", lines)));
         }
 
         List<ActionButton> actions = new ArrayList<ActionButton>();
         if (view.page() > 0) {
             actions.add(customButton(
                     messages.format(player, "ui.button.prev-page"),
-                    null,
-                    BUTTON_WIDTH_STD,
+                    messages.format(
+                            player,
+                            "ui.button.page-lore",
+                            Integer.valueOf(view.page()),
+                            Integer.valueOf(view.totalPages())),
+                    BUTTON_WIDTH_GRID,
                     sb.bindNamespacedId(PanelAction.openStations(
                             view.lineId(), view.page() - 1, view.returnManageableOnly(), view.returnPage()))));
         }
         if (view.page() + 1 < view.totalPages()) {
             actions.add(customButton(
                     messages.format(player, "ui.button.next-page"),
-                    null,
-                    BUTTON_WIDTH_STD,
+                    messages.format(
+                            player,
+                            "ui.button.page-lore",
+                            Integer.valueOf(view.page() + 2),
+                            Integer.valueOf(view.totalPages())),
+                    BUTTON_WIDTH_GRID,
                     sb.bindNamespacedId(PanelAction.openStations(
                             view.lineId(), view.page() + 1, view.returnManageableOnly(), view.returnPage()))));
         }
         actions.add(customButton(
                 messages.format(player, "ui.button.back"),
                 null,
-                BUTTON_WIDTH_STD,
+                BUTTON_WIDTH_GRID,
                 sb.bindNamespacedId(PanelAction.openDetail(
                         view.lineId(), view.returnManageableOnly(), view.returnPage()))));
 
         ActionButton exitButton = customButton(
                 messages.format(player, "ui.button.close"),
                 null,
-                BUTTON_WIDTH_STD,
+                BUTTON_WIDTH_EXIT,
                 sb.bindNamespacedId(PanelAction.close()));
 
         DialogBase base = buildBase(title, body, Collections.<DialogInput>emptyList());
@@ -449,12 +493,20 @@ public final class SpigotDialogBackend implements MetroGuiBackend {
         DialogSessionStore.SessionBuilder sb = sessions.beginSession(player);
         String title = messages.format(player, "ui.title.managers", view.lineName());
 
-        List<DialogBody> body = new ArrayList<DialogBody>();
-        body.add(plainBody(messages.format(
-                player, "ui.dialog.managers-header", Integer.valueOf(view.totalManagers()))));
-        if (view.managers().isEmpty()) {
-            body.add(plainBody(messages.format(player, "ui.dialog.managers-empty")));
+        List<String> headerLines = new ArrayList<String>(2);
+        headerLines.add(messages.format(
+                player, "ui.dialog.managers-header", Integer.valueOf(view.totalManagers())));
+        if (view.totalPages() > 1) {
+            headerLines.add(messages.format(
+                    player,
+                    "ui.button.page-lore",
+                    Integer.valueOf(view.page() + 1),
+                    Integer.valueOf(view.totalPages())));
         }
+        if (view.managers().isEmpty()) {
+            headerLines.add(messages.format(player, "ui.dialog.managers-empty"));
+        }
+        List<DialogBody> body = Collections.<DialogBody>singletonList(plainBody(String.join("\n", headerLines)));
 
         List<DialogInput> inputs = Collections.<DialogInput>singletonList(new TextInput(
                 MetroPanelController.INPUT_MANAGER,
@@ -468,7 +520,7 @@ public final class SpigotDialogBackend implements MetroGuiBackend {
         actions.add(customButton(
                 messages.format(player, "ui.dialog.add-manager"),
                 null,
-                BUTTON_WIDTH_STD,
+                BUTTON_WIDTH_GRID,
                 sb.bindNamespacedId(PanelAction.addManagerText(
                         view.lineId(), view.page(), view.returnManageableOnly(), view.returnPage(), null))));
 
@@ -476,7 +528,7 @@ public final class SpigotDialogBackend implements MetroGuiBackend {
             actions.add(customButton(
                     messages.format(player, "ui.dialog.remove-manager-button", mgr.displayName()),
                     messages.format(player, "ui.button.manager-item-lore"),
-                    BUTTON_WIDTH_STD,
+                    BUTTON_WIDTH_GRID,
                     sb.bindNamespacedId(PanelAction.removeManager(
                             view.lineId(),
                             mgr.uuid(),
@@ -488,16 +540,24 @@ public final class SpigotDialogBackend implements MetroGuiBackend {
         if (view.page() > 0) {
             actions.add(customButton(
                     messages.format(player, "ui.button.prev-page"),
-                    null,
-                    BUTTON_WIDTH_STD,
+                    messages.format(
+                            player,
+                            "ui.button.page-lore",
+                            Integer.valueOf(view.page()),
+                            Integer.valueOf(view.totalPages())),
+                    BUTTON_WIDTH_GRID,
                     sb.bindNamespacedId(PanelAction.openManagers(
                             view.lineId(), view.page() - 1, view.returnManageableOnly(), view.returnPage()))));
         }
         if (view.page() + 1 < view.totalPages()) {
             actions.add(customButton(
                     messages.format(player, "ui.button.next-page"),
-                    null,
-                    BUTTON_WIDTH_STD,
+                    messages.format(
+                            player,
+                            "ui.button.page-lore",
+                            Integer.valueOf(view.page() + 2),
+                            Integer.valueOf(view.totalPages())),
+                    BUTTON_WIDTH_GRID,
                     sb.bindNamespacedId(PanelAction.openManagers(
                             view.lineId(), view.page() + 1, view.returnManageableOnly(), view.returnPage()))));
         }
@@ -505,7 +565,7 @@ public final class SpigotDialogBackend implements MetroGuiBackend {
         ActionButton exitButton = customButton(
                 messages.format(player, "ui.button.back"),
                 null,
-                BUTTON_WIDTH_STD,
+                BUTTON_WIDTH_EXIT,
                 sb.bindNamespacedId(PanelAction.openDetail(
                         view.lineId(), view.returnManageableOnly(), view.returnPage())));
 
@@ -536,13 +596,13 @@ public final class SpigotDialogBackend implements MetroGuiBackend {
         ActionButton yesButton = customButton(
                 messages.format(player, "ui.button.confirm-yes-name"),
                 messages.format(player, "ui.button.confirm-yes-lore", view.lineName()),
-                BUTTON_WIDTH_STD,
+                BUTTON_WIDTH_GRID,
                 sb.bindNamespacedId(PanelAction.confirmRemoveLine(
                         view.lineId(), view.returnManageableOnly(), view.returnPage())));
         ActionButton noButton = customButton(
                 messages.format(player, "ui.button.confirm-no-name"),
                 messages.format(player, "ui.button.confirm-no-lore"),
-                BUTTON_WIDTH_STD,
+                BUTTON_WIDTH_GRID,
                 sb.bindNamespacedId(PanelAction.openDetail(
                         view.lineId(), view.returnManageableOnly(), view.returnPage())));
 

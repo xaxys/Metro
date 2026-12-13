@@ -30,6 +30,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Logger;
 
+import org.bukkit.ChatColor;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
@@ -575,6 +576,134 @@ class DialogBackendIsolationTest {
     }
 
     @Test
+    void dialogLayoutGeometryAndCatalogLinesFitAlignedColumnInBothLocales() {
+        // 2-column button grid (160 + 8 gap + 160 = 328) aligns cleanly with inputs and body width.
+        assertEquals(PaperDialogBackend.BUTTON_WIDTH_GRID * 2 + 8, PaperDialogBackend.INPUT_WIDTH);
+        assertEquals(PaperDialogBackend.BUTTON_WIDTH_GRID, PaperDialogBackend.BUTTON_WIDTH_EXIT);
+        assertTrue(PaperDialogBackend.BODY_WIDTH >= PaperDialogBackend.INPUT_WIDTH);
+        assertTrue(PaperDialogBackend.BODY_WIDTH <= 360);
+
+        MessageService messages = createMessages();
+        int maxButtonTextPx = PaperDialogBackend.BUTTON_WIDTH_GRID - 8;
+        int maxInputLabelPx = PaperDialogBackend.INPUT_WIDTH;
+        int maxBodyLinePx = PaperDialogBackend.BODY_WIDTH;
+
+        for (String locale : new String[] {"en_us", "zh_cn"}) {
+            String roleOwn = messages.format(locale, "command.list.tag-own");
+            String modeNormal = messages.format(locale, "common.mode.normal");
+            String fareSource = messages.format(locale, "command.fare.source-default");
+            String typePrivate = messages.format(locale, "command.fare.type-private");
+            String boundForward = messages.format(locale, "common.bound.forward");
+
+            // 1. Detail card renders as 4 concise lines, none overflowing BODY_WIDTH
+            List<String> detailLines = messages.lines(
+                    locale,
+                    "ui.dialog.detail-body",
+                    "CentralLine",
+                    roleOwn,
+                    modeNormal,
+                    Double.valueOf(0.40),
+                    "5.0",
+                    fareSource,
+                    typePrivate,
+                    "AlexBuilder",
+                    Integer.valueOf(12),
+                    Integer.valueOf(24),
+                    Integer.valueOf(4),
+                    Integer.valueOf(3));
+            assertEquals(4, detailLines.size(), locale + " detail-body must be 4 lines");
+            for (String line : detailLines) {
+                assertTrue(estimatePixelWidth(line) <= maxBodyLinePx,
+                        locale + " detail-body line too wide (" + estimatePixelWidth(line) + "px): " + line);
+            }
+
+            // 2. Confirm-remove body renders as 2 concise lines within BODY_WIDTH
+            List<String> confirmLines = messages.lines(
+                    locale,
+                    "ui.dialog.confirm-remove-body",
+                    "CentralLine",
+                    Integer.valueOf(12),
+                    Integer.valueOf(24),
+                    Integer.valueOf(4));
+            assertEquals(2, confirmLines.size(), locale + " confirm-remove-body must be 2 lines");
+            for (String line : confirmLines) {
+                assertTrue(estimatePixelWidth(line) <= maxBodyLinePx,
+                        locale + " confirm-remove-body line too wide (" + estimatePixelWidth(line) + "px): " + line);
+            }
+
+            // 3. Browser subtitles, managers header, and 1-platform station entry fit on 1 line
+            String platformInline = messages.format(
+                    locale, "ui.button.station-platform-inline", Integer.valueOf(1), boundForward, "E", "EastGate");
+            String[] singleBodyLines = {
+                messages.format(locale, "ui.dialog.browser-subtitle-manageable", Integer.valueOf(12)),
+                messages.format(locale, "ui.dialog.browser-subtitle-all", Integer.valueOf(12)),
+                messages.format(locale, "ui.dialog.managers-header", Integer.valueOf(3)),
+                messages.format(locale, "ui.dialog.stations-entry", Integer.valueOf(1), "WestGate", platformInline)
+            };
+            for (String line : singleBodyLines) {
+                assertFalse(line.contains("\n"), locale + " expected single line: " + line);
+                assertTrue(estimatePixelWidth(line) <= maxBodyLinePx,
+                        locale + " body line too wide (" + estimatePixelWidth(line) + "px): " + line);
+            }
+
+            // 4. All dialog input labels fit comfortably above/inside INPUT_WIDTH
+            String[] inputKeys = {
+                "ui.dialog.input-mode",
+                "ui.dialog.input-speed",
+                "ui.dialog.input-fare",
+                "ui.dialog.input-public",
+                "ui.dialog.input-manager"
+            };
+            for (String key : inputKeys) {
+                String label = messages.format(locale, key);
+                assertTrue(estimatePixelWidth(label) <= maxInputLabelPx,
+                        locale + " input label too wide for " + key + ": " + label);
+            }
+
+            // 5. All static grid button labels fit cleanly inside BUTTON_WIDTH_GRID
+            String[] buttonTexts = {
+                messages.format(locale, "ui.dialog.browser-line-button", "Central", roleOwn, Integer.valueOf(8)),
+                messages.format(locale, "ui.dialog.apply-settings"),
+                messages.format(locale, "ui.dialog.add-manager"),
+                messages.format(locale, "ui.dialog.remove-manager-button", "AlexBuilder"),
+                messages.format(locale, "ui.button.filter-to-all"),
+                messages.format(locale, "ui.button.filter-to-manageable"),
+                messages.format(locale, "ui.button.prev-page"),
+                messages.format(locale, "ui.button.next-page"),
+                messages.format(locale, "ui.button.back"),
+                messages.format(locale, "ui.button.close"),
+                messages.format(locale, "ui.button.refresh-browser"),
+                messages.format(locale, "ui.button.refresh-signs-name"),
+                messages.format(locale, "ui.button.stations-name", Integer.valueOf(12)),
+                messages.format(locale, "ui.button.managers-name", Integer.valueOf(3)),
+                messages.format(locale, "ui.button.remove-line-name"),
+                messages.format(locale, "ui.button.confirm-yes-name"),
+                messages.format(locale, "ui.button.confirm-no-name")
+            };
+            for (String btn : buttonTexts) {
+                assertTrue(estimatePixelWidth(btn) <= maxButtonTextPx,
+                        locale + " button label too wide (" + estimatePixelWidth(btn) + "px): " + btn);
+            }
+        }
+    }
+
+    private static int estimatePixelWidth(String formatted) {
+        String plain = ChatColor.stripColor(formatted == null ? "" : formatted);
+        int width = 0;
+        for (int i = 0; i < plain.length(); i++) {
+            char c = plain.charAt(i);
+            if (c > 0x7F) {
+                width += 9;
+            } else if (c == ' ' || c == 'i' || c == 'l' || c == '.' || c == ',' || c == ':' || c == '|') {
+                width += 4;
+            } else {
+                width += 6;
+            }
+        }
+        return width;
+    }
+
+    @Test
     void corePluginAndControllerBytecodeContainsZeroDialogApiReferences() throws IOException {
         Path classesDir = resolveMainClassesDir();
         String[] checkedClasses = {
@@ -583,7 +712,8 @@ class DialogBackendIsolationTest {
             "com/github/xaxys/metro/ui/MetroGuiBackend",
             "com/github/xaxys/metro/ui/chest/ChestGuiBackend",
             "com/github/xaxys/metro/ui/dialog/DialogSessionStore",
-            "com/github/xaxys/metro/ui/dialog/PaperDialogBackend"
+            "com/github/xaxys/metro/ui/dialog/PaperDialogBackend",
+            "com/github/xaxys/metro/ui/dialog/PaperDialogBackend$PaperHandles"
         };
         List<String> violations = new ArrayList<String>();
         for (String internal : checkedClasses) {

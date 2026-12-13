@@ -47,9 +47,10 @@ public final class PaperDialogBackend implements MetroGuiBackend {
     private static final int DIALOG_BROWSER_PAGE_SIZE = 12;
     private static final int DIALOG_STATIONS_PAGE_SIZE = 10;
     private static final int DIALOG_MANAGERS_PAGE_SIZE = 10;
-    private static final int BUTTON_WIDTH_WIDE = 200;
-    private static final int BUTTON_WIDTH_STD = 150;
-    private static final int INPUT_WIDTH = 220;
+    public static final int BUTTON_WIDTH_GRID = 160;
+    public static final int BUTTON_WIDTH_EXIT = 160;
+    public static final int INPUT_WIDTH = 328;
+    public static final int BODY_WIDTH = 340;
 
     private final MessageService messages;
     private final PaperHandles handles;
@@ -169,16 +170,18 @@ public final class PaperDialogBackend implements MetroGuiBackend {
         String title = messages.format(
                 player, titleKey, Integer.valueOf(view.page() + 1), Integer.valueOf(view.totalPages()));
 
-        List<Object> body = new ArrayList<Object>();
+        List<Object> body = new ArrayList<Object>(1);
         String subKey = view.manageableOnly()
                 ? "ui.dialog.browser-subtitle-manageable"
                 : "ui.dialog.browser-subtitle-all";
-        body.add(plainBody(messages.format(player, subKey, Integer.valueOf(view.totalLines()))));
+        String subtitle = messages.format(player, subKey, Integer.valueOf(view.totalLines()));
         if (view.lines().isEmpty()) {
             String emptyKey = view.manageableOnly()
                     ? "ui.dialog.browser-empty-manageable"
                     : "ui.dialog.browser-empty-all";
-            body.add(plainBody(messages.format(player, emptyKey)));
+            body.add(plainBody(subtitle + "\n" + messages.format(player, emptyKey)));
+        } else {
+            body.add(plainBody(subtitle));
         }
 
         List<Object> actions = new ArrayList<Object>();
@@ -205,7 +208,7 @@ public final class PaperDialogBackend implements MetroGuiBackend {
             actions.add(customButton(
                     label,
                     tooltip,
-                    BUTTON_WIDTH_WIDE,
+                    BUTTON_WIDTH_GRID,
                     sb.bindKeyValue(PanelAction.openDetail(line.lineId(), view.manageableOnly(), view.page()))));
         }
 
@@ -213,38 +216,49 @@ public final class PaperDialogBackend implements MetroGuiBackend {
             String filterKey = view.manageableOnly()
                     ? "ui.button.filter-to-all"
                     : "ui.button.filter-to-manageable";
+            String filterLoreKey = view.manageableOnly()
+                    ? "ui.button.filter-to-all-lore"
+                    : "ui.button.filter-to-manageable-lore";
             actions.add(customButton(
                     messages.format(player, filterKey),
-                    null,
-                    BUTTON_WIDTH_STD,
+                    messages.format(player, filterLoreKey),
+                    BUTTON_WIDTH_GRID,
                     sb.bindKeyValue(PanelAction.openBrowser(!view.manageableOnly(), 0))));
         }
         if (view.page() > 0) {
             actions.add(customButton(
                     messages.format(player, "ui.button.prev-page"),
-                    null,
-                    BUTTON_WIDTH_STD,
+                    messages.format(
+                            player,
+                            "ui.button.page-lore",
+                            Integer.valueOf(view.page()),
+                            Integer.valueOf(view.totalPages())),
+                    BUTTON_WIDTH_GRID,
                     sb.bindKeyValue(PanelAction.openBrowser(view.manageableOnly(), view.page() - 1))));
         }
         if (view.page() + 1 < view.totalPages()) {
             actions.add(customButton(
                     messages.format(player, "ui.button.next-page"),
-                    null,
-                    BUTTON_WIDTH_STD,
+                    messages.format(
+                            player,
+                            "ui.button.page-lore",
+                            Integer.valueOf(view.page() + 2),
+                            Integer.valueOf(view.totalPages())),
+                    BUTTON_WIDTH_GRID,
                     sb.bindKeyValue(PanelAction.openBrowser(view.manageableOnly(), view.page() + 1))));
         }
         if (actions.isEmpty()) {
             actions.add(customButton(
                     messages.format(player, "ui.button.refresh-browser"),
                     null,
-                    BUTTON_WIDTH_STD,
+                    BUTTON_WIDTH_GRID,
                     sb.bindKeyValue(PanelAction.openBrowser(view.manageableOnly(), view.page()))));
         }
 
         Object exitButton = customButton(
                 messages.format(player, "ui.button.close"),
                 null,
-                BUTTON_WIDTH_STD,
+                BUTTON_WIDTH_EXIT,
                 sb.bindKeyValue(PanelAction.close()));
 
         Object dialog = createMultiActionDialog(
@@ -264,24 +278,17 @@ public final class PaperDialogBackend implements MetroGuiBackend {
         DialogSessionStore.SessionBuilder sb = sessions.beginSession(player);
         String title = messages.format(player, "ui.title.detail", view.name());
 
-        List<Object> body = new ArrayList<Object>(3);
-        body.add(plainBody(messages.format(
+        List<Object> body = Collections.singletonList(plainBody(messages.format(
                 player,
-                "ui.dialog.detail-body-header",
+                "ui.dialog.detail-body",
                 view.name(),
                 view.roleTag(),
                 view.modeLabel(),
-                Double.valueOf(view.speed()))));
-        body.add(plainBody(messages.format(
-                player,
-                "ui.dialog.detail-body-fare",
+                Double.valueOf(view.speed()),
                 view.effectiveFareText(),
                 view.fareSourceLabel(),
                 view.typeLabel(),
-                view.creatorLabel())));
-        body.add(plainBody(messages.format(
-                player,
-                "ui.dialog.detail-body-counts",
+                view.creatorLabel(),
                 Integer.valueOf(view.stationCount()),
                 Integer.valueOf(view.platformCount()),
                 Integer.valueOf(view.routerCount()),
@@ -331,7 +338,7 @@ public final class PaperDialogBackend implements MetroGuiBackend {
             actions.add(customButton(
                     messages.format(player, "ui.dialog.apply-settings"),
                     null,
-                    BUTTON_WIDTH_STD,
+                    BUTTON_WIDTH_GRID,
                     sb.bindKeyValue(PanelAction.applyDetailForm(
                             view.lineId(), view.returnManageableOnly(), view.returnPage(), null))));
         }
@@ -339,21 +346,21 @@ public final class PaperDialogBackend implements MetroGuiBackend {
             actions.add(customButton(
                     messages.format(player, "ui.button.refresh-signs-name"),
                     messages.format(player, "ui.button.refresh-signs-lore"),
-                    BUTTON_WIDTH_STD,
+                    BUTTON_WIDTH_GRID,
                     sb.bindKeyValue(PanelAction.refreshSigns(
                             view.lineId(), view.returnManageableOnly(), view.returnPage()))));
         }
         actions.add(customButton(
                 messages.format(player, "ui.button.stations-name", Integer.valueOf(view.stationCount())),
                 messages.format(player, "ui.button.stations-lore"),
-                BUTTON_WIDTH_STD,
+                BUTTON_WIDTH_GRID,
                 sb.bindKeyValue(PanelAction.openStations(
                         view.lineId(), 0, view.returnManageableOnly(), view.returnPage()))));
         if (view.canTrust()) {
             actions.add(customButton(
                     messages.format(player, "ui.button.managers-name", Integer.valueOf(view.managerCount())),
                     messages.format(player, "ui.button.managers-lore"),
-                    BUTTON_WIDTH_STD,
+                    BUTTON_WIDTH_GRID,
                     sb.bindKeyValue(PanelAction.openManagers(
                             view.lineId(), 0, view.returnManageableOnly(), view.returnPage()))));
         }
@@ -361,7 +368,7 @@ public final class PaperDialogBackend implements MetroGuiBackend {
             actions.add(customButton(
                     messages.format(player, "ui.button.remove-line-name"),
                     messages.format(player, "ui.button.remove-line-lore"),
-                    BUTTON_WIDTH_STD,
+                    BUTTON_WIDTH_GRID,
                     sb.bindKeyValue(PanelAction.requestRemoveLine(
                             view.lineId(), view.returnManageableOnly(), view.returnPage()))));
         }
@@ -369,7 +376,7 @@ public final class PaperDialogBackend implements MetroGuiBackend {
         Object exitButton = customButton(
                 messages.format(player, "ui.button.back"),
                 null,
-                BUTTON_WIDTH_STD,
+                BUTTON_WIDTH_EXIT,
                 sb.bindKeyValue(PanelAction.openBrowser(view.returnManageableOnly(), view.returnPage())));
 
         Object dialog = createMultiActionDialog(title, body, inputs, actions, exitButton, 2);
@@ -388,59 +395,97 @@ public final class PaperDialogBackend implements MetroGuiBackend {
         DialogSessionStore.SessionBuilder sb = sessions.beginSession(player);
         String title = messages.format(player, "ui.title.stations", view.lineName());
 
-        List<Object> body = new ArrayList<Object>();
+        List<Object> body = new ArrayList<Object>(1);
         if (view.stations().isEmpty()) {
             body.add(plainBody(messages.format(player, "ui.dialog.stations-empty")));
         } else {
+            List<String> lines = new ArrayList<String>(view.stations().size() + 1);
+            if (view.totalPages() > 1) {
+                lines.add(messages.format(
+                        player,
+                        "ui.button.page-lore",
+                        Integer.valueOf(view.page() + 1),
+                        Integer.valueOf(view.totalPages())));
+            }
             for (PanelViewModel.StationEntry station : view.stations()) {
-                List<String> platformSummaries = new ArrayList<String>(station.platforms().size());
-                for (PanelViewModel.PlatformEntry p : station.platforms()) {
-                    platformSummaries.add(messages.format(
+                List<PanelViewModel.PlatformEntry> platforms = station.platforms();
+                if (platforms.isEmpty()) {
+                    lines.add(messages.format(
+                            player,
+                            "ui.button.station-item-name",
+                            Integer.valueOf(station.index()),
+                            station.name()));
+                } else if (platforms.size() == 1) {
+                    PanelViewModel.PlatformEntry p = platforms.get(0);
+                    String summary = messages.format(
                             player,
                             "ui.button.station-platform-inline",
                             Integer.valueOf(p.tagNumber()),
                             p.boundLabel(),
                             p.directionShort(),
-                            p.destinationLabel()));
+                            p.destinationLabel());
+                    lines.add(messages.format(
+                            player,
+                            "ui.dialog.stations-entry",
+                            Integer.valueOf(station.index()),
+                            station.name(),
+                            summary));
+                } else {
+                    lines.add(messages.format(
+                            player,
+                            "ui.button.station-item-name",
+                            Integer.valueOf(station.index()),
+                            station.name()));
+                    for (PanelViewModel.PlatformEntry p : platforms) {
+                        lines.add(messages.format(
+                                player,
+                                "ui.button.station-platform-inline",
+                                Integer.valueOf(p.tagNumber()),
+                                p.boundLabel(),
+                                p.directionShort(),
+                                p.destinationLabel()));
+                    }
                 }
-                String joined = String.join(", ", platformSummaries);
-                body.add(plainBody(messages.format(
-                        player,
-                        "ui.dialog.stations-entry",
-                        Integer.valueOf(station.index()),
-                        station.name(),
-                        joined)));
             }
+            body.add(plainBody(String.join("\n", lines)));
         }
 
         List<Object> actions = new ArrayList<Object>();
         if (view.page() > 0) {
             actions.add(customButton(
                     messages.format(player, "ui.button.prev-page"),
-                    null,
-                    BUTTON_WIDTH_STD,
+                    messages.format(
+                            player,
+                            "ui.button.page-lore",
+                            Integer.valueOf(view.page()),
+                            Integer.valueOf(view.totalPages())),
+                    BUTTON_WIDTH_GRID,
                     sb.bindKeyValue(PanelAction.openStations(
                             view.lineId(), view.page() - 1, view.returnManageableOnly(), view.returnPage()))));
         }
         if (view.page() + 1 < view.totalPages()) {
             actions.add(customButton(
                     messages.format(player, "ui.button.next-page"),
-                    null,
-                    BUTTON_WIDTH_STD,
+                    messages.format(
+                            player,
+                            "ui.button.page-lore",
+                            Integer.valueOf(view.page() + 2),
+                            Integer.valueOf(view.totalPages())),
+                    BUTTON_WIDTH_GRID,
                     sb.bindKeyValue(PanelAction.openStations(
                             view.lineId(), view.page() + 1, view.returnManageableOnly(), view.returnPage()))));
         }
         actions.add(customButton(
                 messages.format(player, "ui.button.back"),
                 null,
-                BUTTON_WIDTH_STD,
+                BUTTON_WIDTH_GRID,
                 sb.bindKeyValue(PanelAction.openDetail(
                         view.lineId(), view.returnManageableOnly(), view.returnPage()))));
 
         Object exitButton = customButton(
                 messages.format(player, "ui.button.close"),
                 null,
-                BUTTON_WIDTH_STD,
+                BUTTON_WIDTH_EXIT,
                 sb.bindKeyValue(PanelAction.close()));
 
         Object dialog = createMultiActionDialog(title, body, Collections.emptyList(), actions, exitButton, 2);
@@ -459,12 +504,20 @@ public final class PaperDialogBackend implements MetroGuiBackend {
         DialogSessionStore.SessionBuilder sb = sessions.beginSession(player);
         String title = messages.format(player, "ui.title.managers", view.lineName());
 
-        List<Object> body = new ArrayList<Object>();
-        body.add(plainBody(messages.format(
-                player, "ui.dialog.managers-header", Integer.valueOf(view.totalManagers()))));
-        if (view.managers().isEmpty()) {
-            body.add(plainBody(messages.format(player, "ui.dialog.managers-empty")));
+        List<String> headerLines = new ArrayList<String>(2);
+        headerLines.add(messages.format(
+                player, "ui.dialog.managers-header", Integer.valueOf(view.totalManagers())));
+        if (view.totalPages() > 1) {
+            headerLines.add(messages.format(
+                    player,
+                    "ui.button.page-lore",
+                    Integer.valueOf(view.page() + 1),
+                    Integer.valueOf(view.totalPages())));
         }
+        if (view.managers().isEmpty()) {
+            headerLines.add(messages.format(player, "ui.dialog.managers-empty"));
+        }
+        List<Object> body = Collections.singletonList(plainBody(String.join("\n", headerLines)));
 
         List<Object> inputs = Collections.singletonList(textInput(
                 MetroPanelController.INPUT_MANAGER,
@@ -476,7 +529,7 @@ public final class PaperDialogBackend implements MetroGuiBackend {
         actions.add(customButton(
                 messages.format(player, "ui.dialog.add-manager"),
                 null,
-                BUTTON_WIDTH_STD,
+                BUTTON_WIDTH_GRID,
                 sb.bindKeyValue(PanelAction.addManagerText(
                         view.lineId(), view.page(), view.returnManageableOnly(), view.returnPage(), null))));
 
@@ -484,7 +537,7 @@ public final class PaperDialogBackend implements MetroGuiBackend {
             actions.add(customButton(
                     messages.format(player, "ui.dialog.remove-manager-button", mgr.displayName()),
                     messages.format(player, "ui.button.manager-item-lore"),
-                    BUTTON_WIDTH_STD,
+                    BUTTON_WIDTH_GRID,
                     sb.bindKeyValue(PanelAction.removeManager(
                             view.lineId(),
                             mgr.uuid(),
@@ -496,16 +549,24 @@ public final class PaperDialogBackend implements MetroGuiBackend {
         if (view.page() > 0) {
             actions.add(customButton(
                     messages.format(player, "ui.button.prev-page"),
-                    null,
-                    BUTTON_WIDTH_STD,
+                    messages.format(
+                            player,
+                            "ui.button.page-lore",
+                            Integer.valueOf(view.page()),
+                            Integer.valueOf(view.totalPages())),
+                    BUTTON_WIDTH_GRID,
                     sb.bindKeyValue(PanelAction.openManagers(
                             view.lineId(), view.page() - 1, view.returnManageableOnly(), view.returnPage()))));
         }
         if (view.page() + 1 < view.totalPages()) {
             actions.add(customButton(
                     messages.format(player, "ui.button.next-page"),
-                    null,
-                    BUTTON_WIDTH_STD,
+                    messages.format(
+                            player,
+                            "ui.button.page-lore",
+                            Integer.valueOf(view.page() + 2),
+                            Integer.valueOf(view.totalPages())),
+                    BUTTON_WIDTH_GRID,
                     sb.bindKeyValue(PanelAction.openManagers(
                             view.lineId(), view.page() + 1, view.returnManageableOnly(), view.returnPage()))));
         }
@@ -513,7 +574,7 @@ public final class PaperDialogBackend implements MetroGuiBackend {
         Object exitButton = customButton(
                 messages.format(player, "ui.button.back"),
                 null,
-                BUTTON_WIDTH_STD,
+                BUTTON_WIDTH_EXIT,
                 sb.bindKeyValue(PanelAction.openDetail(
                         view.lineId(), view.returnManageableOnly(), view.returnPage())));
 
@@ -543,13 +604,13 @@ public final class PaperDialogBackend implements MetroGuiBackend {
         Object yesBtn = customButton(
                 messages.format(player, "ui.button.confirm-yes-name"),
                 messages.format(player, "ui.button.confirm-yes-lore", view.lineName()),
-                BUTTON_WIDTH_STD,
+                BUTTON_WIDTH_GRID,
                 sb.bindKeyValue(PanelAction.confirmRemoveLine(
                         view.lineId(), view.returnManageableOnly(), view.returnPage())));
         Object noBtn = customButton(
                 messages.format(player, "ui.button.confirm-no-name"),
                 messages.format(player, "ui.button.confirm-no-lore"),
-                BUTTON_WIDTH_STD,
+                BUTTON_WIDTH_GRID,
                 sb.bindKeyValue(PanelAction.openDetail(
                         view.lineId(), view.returnManageableOnly(), view.returnPage())));
 
@@ -752,7 +813,11 @@ public final class PaperDialogBackend implements MetroGuiBackend {
 
     private Object plainBody(String legacyText) {
         try {
-            return handles.dialogBodyPlainMessage.invoke(toComponent(legacyText));
+            Object component = toComponent(legacyText);
+            if (handles.dialogBodyPlainMessageWithWidth != null) {
+                return handles.dialogBodyPlainMessageWithWidth.invoke(component, Integer.valueOf(BODY_WIDTH));
+            }
+            return handles.dialogBodyPlainMessage.invoke(component);
         } catch (Error error) {
             throw error;
         } catch (Throwable failure) {
@@ -873,6 +938,7 @@ public final class PaperDialogBackend implements MetroGuiBackend {
         final MethodHandle entryBuilderType;
         final MethodHandle dialogBaseCreate;
         final MethodHandle dialogBodyPlainMessage;
+        final MethodHandle dialogBodyPlainMessageWithWidth;
         final MethodHandle actionButtonCreate;
         final MethodHandle dialogActionCustomClick;
         final MethodHandle dialogTypeMultiAction;
@@ -908,6 +974,7 @@ public final class PaperDialogBackend implements MetroGuiBackend {
                 MethodHandle entryBuilderType,
                 MethodHandle dialogBaseCreate,
                 MethodHandle dialogBodyPlainMessage,
+                MethodHandle dialogBodyPlainMessageWithWidth,
                 MethodHandle actionButtonCreate,
                 MethodHandle dialogActionCustomClick,
                 MethodHandle dialogTypeMultiAction,
@@ -941,6 +1008,7 @@ public final class PaperDialogBackend implements MetroGuiBackend {
             this.entryBuilderType = entryBuilderType;
             this.dialogBaseCreate = dialogBaseCreate;
             this.dialogBodyPlainMessage = dialogBodyPlainMessage;
+            this.dialogBodyPlainMessageWithWidth = dialogBodyPlainMessageWithWidth;
             this.actionButtonCreate = actionButtonCreate;
             this.dialogActionCustomClick = dialogActionCustomClick;
             this.dialogTypeMultiAction = dialogTypeMultiAction;
@@ -1014,7 +1082,11 @@ public final class PaperDialogBackend implements MetroGuiBackend {
                         afterActionCls,
                         List.class,
                         List.class);
-                MethodHandle dialogBodyPlain = unreflect(lookup, dialogBodyCls, "plainMessage", componentCls);
+                MethodHandle dialogBodyPlainWithWidth = tryUnreflect(
+                        lookup, dialogBodyCls, "plainMessage", componentCls, int.class);
+                MethodHandle dialogBodyPlain = dialogBodyPlainWithWidth != null
+                        ? tryUnreflect(lookup, dialogBodyCls, "plainMessage", componentCls)
+                        : unreflect(lookup, dialogBodyCls, "plainMessage", componentCls);
                 MethodHandle actionButtonCreate = unreflect(
                         lookup, actionButtonCls, "create", componentCls, componentCls, int.class, dialogActionCls);
                 MethodHandle customClick = unreflect(lookup, dialogActionCls, "customClick", keyCls, binaryTagCls);
@@ -1090,6 +1162,7 @@ public final class PaperDialogBackend implements MetroGuiBackend {
                         entryBuilderType,
                         dialogBaseCreate,
                         dialogBodyPlain,
+                        dialogBodyPlainWithWidth,
                         actionButtonCreate,
                         customClick,
                         multiAction,
