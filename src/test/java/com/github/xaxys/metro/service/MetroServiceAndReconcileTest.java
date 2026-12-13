@@ -130,7 +130,7 @@ class MetroServiceAndReconcileTest {
             }
         };
 
-        signRenderer = new SignRenderer(registry, lookup, signAccess, blockCompat, messages, cfgSupplier, audit);
+        signRenderer = new SignRenderer(registry, lookup, signAccess, blockCompat, cfgSupplier, audit);
         service = new MetroService(
                 registry, persistence, signRenderer, messages, signAccess, blockCompat, lookup, cfgSupplier, idGen);
 

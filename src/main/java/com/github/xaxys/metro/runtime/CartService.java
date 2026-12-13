@@ -37,6 +37,7 @@ import com.github.xaxys.metro.compat.SoundCompat;
 import com.github.xaxys.metro.config.CartConfig;
 import com.github.xaxys.metro.config.MetroConfig;
 import com.github.xaxys.metro.i18n.MessageService;
+import com.github.xaxys.metro.i18n.WorldFormats;
 import com.github.xaxys.metro.model.BlockPos;
 import com.github.xaxys.metro.model.DestinationPlanner;
 import com.github.xaxys.metro.model.Direction;
@@ -489,7 +490,7 @@ public final class CartService implements TripCancelHook {
         }
 
         cart.addScoreboardTag(CART_TAG);
-        String cartName = messages.formatDefault("runtime.cart.name", origin.name(), destination.name());
+        String cartName = WorldFormats.cartCustomName(origin.name(), destination.name());
         if (!cartName.isEmpty()) {
             cart.setCustomName(cartName);
         }

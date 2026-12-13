@@ -25,6 +25,7 @@ import com.github.xaxys.metro.config.FareConfig;
 import com.github.xaxys.metro.config.MetroConfig;
 import com.github.xaxys.metro.i18n.LocalizedMessage;
 import com.github.xaxys.metro.i18n.MessageService;
+import com.github.xaxys.metro.i18n.WorldFormats;
 import com.github.xaxys.metro.model.MetroLine;
 import com.github.xaxys.metro.model.MetroPlatform;
 import com.github.xaxys.metro.model.MetroStation;
@@ -156,9 +157,9 @@ public final class FareService implements BoardingGatekeeper {
     }
 
     /**
-     * Formats a concise display summary of the fare (for example {@code "$5.00"} or
-     * {@code "2 Emerald"}) for {@code [Metro:gate]} signs or player chat notices, or returns
-     * {@code ""} when no fare applies.
+     * Formats a concise fixed-English display summary of the fare (for example {@code "$5.00"} or
+     * {@code "2 Emerald"}) for {@code [Metro:gate]} signs, or returns {@code ""} when no fare
+     * applies.
      */
     public String formatFareSummary(
             Player player,
@@ -169,8 +170,8 @@ public final class FareService implements BoardingGatekeeper {
     }
 
     /**
-     * Formats a concise display summary of the fare for a specific platform and destination, or
-     * returns {@code ""} when no fare applies.
+     * Formats a concise fixed-English display summary of the fare for a specific platform and
+     * destination, or returns {@code ""} when no fare applies.
      */
     public String formatFareSummary(
             Player player,
@@ -204,10 +205,7 @@ public final class FareService implements BoardingGatekeeper {
             return "";
         }
         String displayName = formatMaterialName(material);
-        if (player != null) {
-            return messages.format(player, "fare.summary-item", Integer.valueOf(quote.itemAmount()), displayName);
-        }
-        return messages.formatDefault("fare.summary-item", Integer.valueOf(quote.itemAmount()), displayName);
+        return WorldFormats.fareSummaryItem(quote.itemAmount(), displayName);
     }
 
     @Override

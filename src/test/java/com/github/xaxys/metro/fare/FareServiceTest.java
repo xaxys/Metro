@@ -472,6 +472,30 @@ class FareServiceTest {
         assertFalse(asciiView.contains("net/milkbowl/vault"), "FareService must not reference Vault types");
     }
 
+    @Test
+    void zhCnDefaultLocaleKeepsItemFareSummaryFixedEnglishWhileLocalizingChatNotices() {
+        messages.update(messages.catalog(), "zh_cn");
+        setFareConfig(new FareConfig(
+                true, FareConfig.FareMode.PER_STATION, 2.0, Collections.<String, Double>emptyMap(), false, "GOLD_NUGGET", 2));
+        FareService service = new FareService(registry, configRef::get, messages, null, s -> null);
+        PlayerStub zhRider = new PlayerStub("ZhMiner", false);
+        when(zhRider.player.getLocale()).thenReturn("zh_CN");
+        zhRider.setSlot(0, mockItem(Material.GOLD_NUGGET, 16, false));
+
+        // Sign fare summary stays fixed English regardless of zh_cn default or player locale
+        assertEquals("8 Gold Nugget", service.formatFareSummary(null, line, stationA, platformA, stationC));
+        assertEquals("8 Gold Nugget", service.formatFareSummary(zhRider.player, line, stationA, platformA, stationC));
+
+        // Player chat notice IS localized in zh_cn
+        BoardingDecision decision = service.beforeSpawn(zhRider.player, line, stationA, platformA, stationC);
+        assertTrue(decision.allowed());
+        String expectedZh = messages.formatPrefixed(
+                zhRider.player, "fare.charged-item", Integer.valueOf(8), "Gold Nugget");
+        String enCharged = messages.format("en_us", "fare.charged-item", Integer.valueOf(8), "Gold Nugget");
+        assertTrue(zhRider.messages.contains(expectedZh));
+        assertFalse(expectedZh.contains(enCharged));
+    }
+
     private void setFareConfig(FareConfig fare) {
         MetroConfig base = configRef.get();
         configRef.set(new MetroConfig(

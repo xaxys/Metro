@@ -25,6 +25,7 @@ import com.github.xaxys.metro.config.CartConfig;
 import com.github.xaxys.metro.config.MetroConfig;
 import com.github.xaxys.metro.i18n.LocalizedMessage;
 import com.github.xaxys.metro.i18n.MessageService;
+import com.github.xaxys.metro.i18n.WorldFormats;
 import com.github.xaxys.metro.model.BlockPos;
 import com.github.xaxys.metro.model.Direction;
 import com.github.xaxys.metro.model.ErrorCode;
@@ -471,11 +472,11 @@ public final class MetroService {
         if (SignParser.PLATFORM_HEADER.equalsIgnoreCase(strippedLine0)) {
             return true;
         }
-        String routerTitle = stripAndTrim(messages.formatDefault("sign.router.title"));
+        String routerTitle = stripAndTrim(WorldFormats.routerTitle());
         if (!routerTitle.isEmpty() && routerTitle.equalsIgnoreCase(strippedLine0)) {
             return true;
         }
-        String signTitle = stripAndTrim(messages.formatDefault("sign.title"));
+        String signTitle = stripAndTrim(WorldFormats.signTitle());
         return !signTitle.isEmpty() && signTitle.equalsIgnoreCase(strippedLine0);
     }
 

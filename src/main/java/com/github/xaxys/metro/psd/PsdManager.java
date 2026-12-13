@@ -108,7 +108,6 @@ public final class PsdManager implements PlatformActivityListener, TripCancelHoo
                 worlds,
                 signAccess,
                 blockCompat,
-                messages,
                 configSupplier,
                 new Supplier<AuditGateway>() {
                     @Override

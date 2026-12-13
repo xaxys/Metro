@@ -128,7 +128,7 @@ final class ListenerTestHarness {
 
     void rebuildWithSignAccess(SignAccess signAccess) {
         SignRenderer renderer = new SignRenderer(
-                registry, worldLookup, signAccess, blockCompat, messages, configRef::get, AuditGateway.NOOP);
+                registry, worldLookup, signAccess, blockCompat, configRef::get, AuditGateway.NOOP);
         metroService = new MetroService(
                 registry, persistence, renderer, messages, signAccess, blockCompat, worldLookup, configRef::get);
 

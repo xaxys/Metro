@@ -594,6 +594,34 @@ class CartServiceTest {
         assertNull(registry.asyncSnapshot().trip(rider.getUniqueId()));
     }
 
+    @Test
+    void zhCnDefaultLocaleKeepsMinecartCustomNameFixedEnglishWhileLocalizingPrompts() {
+        messages.update(messages.catalog(), "zh_cn");
+        MetroConfig base = configRef.get();
+        configRef.set(new MetroConfig(
+                base.debug(), new LocaleConfig("zh_cn", true), base.storage(), base.cart(), base.sign(),
+                base.disabledWorlds(), base.migration(), base.integration(), base.fare(), base.psd()));
+
+        Player zhRider = mockPlayer("ZhRider", true);
+        when(zhRider.getLocale()).thenReturn("zh_CN");
+        List<String> sent = new ArrayList<String>();
+        doAnswer(inv -> {
+            sent.add(inv.getArgument(0));
+            return null;
+        }).when(zhRider).sendMessage(anyString());
+
+        MockCart cart = installSpawnedCart();
+        assertTrue(cartService.spawnAtPlatform(zhRider, platA));
+        assertTrue(cart.tags.contains(CartService.CART_TAG));
+        assertEquals("Alpha -> Gamma", cart.customName);
+
+        // Player chat prompt is localized in zh_cn (different from en_us).
+        String expectedZh = messages.formatPrefixed(zhRider, "runtime.cart.spawned", "Gamma");
+        String enPrompt = messages.format("en_us", "runtime.cart.spawned", "Gamma");
+        assertTrue(sent.contains(expectedZh));
+        assertFalse(expectedZh.contains(enPrompt));
+    }
+
     private void setCartConfig(CartConfig cartConfig) {
         MetroConfig base = configRef.get();
         configRef.set(new MetroConfig(
@@ -666,6 +694,11 @@ class CartServiceTest {
         when(cart.getLocation()).thenAnswer(inv -> holder.location.clone());
         when(cart.getScoreboardTags()).thenReturn(holder.tags);
         when(cart.addScoreboardTag(anyString())).thenAnswer(inv -> holder.tags.add(inv.getArgument(0)));
+        when(cart.getCustomName()).thenAnswer(inv -> holder.customName);
+        doAnswer(inv -> {
+            holder.customName = inv.getArgument(0);
+            return null;
+        }).when(cart).setCustomName(anyString());
         when(cart.getPassengers()).thenAnswer(inv -> new ArrayList<Entity>(holder.passengers));
         when(cart.addPassenger(any(Entity.class))).thenAnswer(inv -> {
             if (!holder.allowAddPassenger) {
@@ -733,6 +766,7 @@ class CartServiceTest {
         final List<Entity> passengers = new ArrayList<Entity>();
         Minecart mock;
         Location location;
+        String customName;
         Vector velocity = new Vector(0, 0, 0);
         double maxSpeed = 0.4;
         boolean dead;

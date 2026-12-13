@@ -23,6 +23,7 @@ import com.github.xaxys.metro.config.MetroConfig;
 import com.github.xaxys.metro.config.PsdConfig;
 import com.github.xaxys.metro.i18n.LocalizedMessage;
 import com.github.xaxys.metro.i18n.MessageService;
+import com.github.xaxys.metro.i18n.WorldFormats;
 import com.github.xaxys.metro.model.BlockPos;
 import com.github.xaxys.metro.model.DestinationPlanner;
 import com.github.xaxys.metro.model.MetroLine;
@@ -371,12 +372,11 @@ public final class GateService {
         }
     }
 
-    /** Formats the 4 front lines of a {@code [Metro:gate]} sign. */
+    /** Formats the 4 front lines of a {@code [Metro:gate]} sign using fixed-English templates. */
     public String[] renderGateLines(MetroLine line, MetroStation station, MetroPlatform platform) {
         List<MetroStation> lineStations = registry.stations(line.id());
-        String line0 = messages.formatDefault("sign.gate.title");
-        String line1 = messages.formatDefault(
-                "sign.gate.line-header", line.name(), signWriter.formatPlatformBadge(platform));
+        String line0 = WorldFormats.gateTitle();
+        String line1 = WorldFormats.gateLineHeader(line.name(), signWriter.formatPlatformBadge(platform));
 
         MetroStation dest = DestinationPlanner.resolveDestination(
                 line.mode(),
@@ -386,16 +386,16 @@ public final class GateService {
                 platform.selectedDestStationId());
         String line2;
         if (dest == null) {
-            line2 = messages.formatDefault("sign.gate.arrival-only");
+            line2 = WorldFormats.gateArrivalOnly();
         } else {
             String fareText = fareSummaryProvider.formatForSign(line, station, platform, dest);
             if (fareText != null && !fareText.isEmpty()) {
-                line2 = messages.formatDefault("sign.gate.destination-fare", dest.name(), fareText);
+                line2 = WorldFormats.gateDestinationFare(dest.name(), fareText);
             } else {
-                line2 = messages.formatDefault("sign.gate.destination", dest.name());
+                line2 = WorldFormats.gateDestination(dest.name());
             }
         }
-        String line3 = messages.formatDefault("sign.gate.station", station.name());
+        String line3 = WorldFormats.gateStation(station.name());
         return new String[] {line0, line1, line2, line3};
     }
 

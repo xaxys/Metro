@@ -16,7 +16,9 @@ import org.bukkit.ChatColor;
 import org.bukkit.command.CommandSender;
 
 /**
- * Renders every user-facing and log text of the plugin from {@code messages/<locale>.yml}.
+ * Renders player-facing prompt/notification messages and console logs from
+ * {@code messages/<locale>.yml}. In-world sign text and entity/item NBT stay fixed in English via
+ * {@link WorldFormats} and are intentionally not served by this class.
  *
  * <p>Rendering: the template is looked up along the locale fallback chain
  * ({@link LocaleCatalog#chain}), {@code &} colour codes are translated, then
@@ -64,7 +66,7 @@ public final class MessageService {
         return state.catalog;
     }
 
-    /** Configured default locale (normalized), used for console, logs and signs. */
+    /** Configured default locale (normalized), used for console logs and player fallback. */
     public String defaultLocale() {
         return state.defaultLocale;
     }
@@ -111,7 +113,7 @@ public final class MessageService {
         return format(LocaleCatalog.fromJavaLocale(locale), key, args);
     }
 
-    /** Renders in the default locale (console text, sign text). */
+    /** Renders in the default locale (console logs and default-locale fallback). */
     public String formatDefault(String key, Object... args) {
         State current = state;
         return join(render(current, current.defaultLocale, key, args));

@@ -32,7 +32,6 @@ class MessageCatalogIntegrityTest {
     private static final List<String> REQUIRED_PREFIXES = Arrays.asList(
             "prefix",
             "common.",
-            "sign.",
             "command.",
             "service.",
             "runtime.",
@@ -42,6 +41,10 @@ class MessageCatalogIntegrityTest {
             "fare.",
             "psd.",
             "log.");
+
+    private static final List<String> FORBIDDEN_WORLD_NBT_KEYS = Arrays.asList(
+            "runtime.cart.name",
+            "fare.summary-item");
 
     @Test
     void shippedCatalogsHaveIdenticalKeysAndTypes() {
@@ -79,6 +82,23 @@ class MessageCatalogIntegrityTest {
                 }
             }
             assertTrue(found, "Missing required section prefix in en_us.yml: " + prefix);
+        }
+    }
+
+    @Test
+    void localeCatalogsExcludePersistedWorldAndNbtKeys() {
+        Map<String, Map<String, MessageTemplate>> defaults = loadShippedDefaults();
+        for (Map.Entry<String, Map<String, MessageTemplate>> localeEntry : defaults.entrySet()) {
+            String locale = localeEntry.getKey();
+            Set<String> keys = localeEntry.getValue().keySet();
+            for (String key : keys) {
+                assertFalse(key.startsWith("sign."),
+                        "Persisted world sign key must not exist in " + locale + ".yml: " + key);
+            }
+            for (String forbidden : FORBIDDEN_WORLD_NBT_KEYS) {
+                assertFalse(keys.contains(forbidden),
+                        "Persisted world/NBT key must not exist in " + locale + ".yml: " + forbidden);
+            }
         }
     }
 

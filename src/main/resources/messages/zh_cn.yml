@@ -1,4 +1,5 @@
 # Metro v2.0 简体中文语言文件 (UTF-8)
+# 仅本地化玩家与控制台提示消息及日志；世界中的告示牌文字与实体/物品 NBT 固定保持英文以确保一致。
 # 请使用 '&' 颜色代码与带位置序号的 String.format 占位符 (%1$s, %2$d)。
 # 将任意条目设为 '' 即可静默该提示，缺失的键会自动从插件内默认文件补全。
 
@@ -29,38 +30,6 @@ common:
     both: '双向'
     forward: '上行 (+)'
     backward: '下行 (-)'
-
-sign:
-  title: '&a[&3&lMetro&a]'
-  error: '[&4地铁牌格式错误&r]'
-  bound:
-    both: ''
-    forward: '+'
-    backward: '-'
-  platform:
-    line-header: '%1$s &7[%2$d%3$s]'
-    destination: '&8> &5%1$s &8<'
-    arrival-only: '&7[仅限下车]'
-    station: '%1$s'
-  router:
-    title: '&a[&3&lMetro&a]'
-    line: '%1$s'
-    rule: '&l%1$s'
-    rule-empty: ''
-    match-all: '[*]%1$s'
-  gate:
-    title: '&a[&3&lMetro&a]'
-    line-header: '%1$s &7[%2$s]'
-    destination: '&8> &5%1$s &8<'
-    destination-fare: '&8> &5%1$s &6(%2$s)&8<'
-    arrival-only: '&7[仅限下车]'
-    station: '%1$s'
-  signal:
-    title: '&a[&3&lMetro&a]'
-    line: '%1$s'
-    station: '%1$s &7[%2$s]'
-    state-on: '&a[有车]'
-    state-off: '&7[空闲]'
 
 command:
   help:
@@ -101,6 +70,7 @@ command:
     platform: '&7|  - &3P%1$d &7[%2$s, %3$s] -> &5%4$s'
     platform-verbose: '&7|  - &3P%1$d &7[%2$s, %3$s] @ %4$s (%5$d, %6$d, %7$d)'
     router-verbose: '&7|- &6R%1$d &7@ %2$s (%3$d, %4$d, %5$d) [%6$s | %7$s]'
+    arrival-only: '[仅限下车]'
   mode:
     current: '&7线路 &b%1$s&7 当前模式为 &f%2$s&7。'
     updated: '&a已将线路 &b%1$s&a 的模式修改为 &f%2$s&a。'
@@ -171,7 +141,6 @@ runtime:
     destination-selected: '&a目的地已切换为 &5%1$s&a。'
     no-destination: '&c当前站台没有可用的目的地。'
   cart:
-    name: '%1$s -> %2$s'
     title-station: '&f%1$s'
     spawned: '&a已发车 -> &5%1$s&a。'
     spawn-failed: '在线路 %1$s 站点 %2$s 生成地铁矿车失败。'
@@ -264,7 +233,6 @@ fare:
   refunded-item: '&e已退回车费：&6%1$d x %2$s&e。'
   free-pass: '&7已享受免票通行。'
   payment-failed: '&c车费支付失败，请重试。'
-  summary-item: '%1$d %2$s'
   invalid-item-material: '配置的 fare.item.material %1$s 不是有效的物品材质，已跳过实物扣费。'
   refund-money-failed: '无法向玩家 %2$s 退回 Vault 车费 %1$s。'
 

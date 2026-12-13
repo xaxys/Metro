@@ -29,7 +29,7 @@ Metro v2.0 is designed around low learning cost and vanilla rail gameplay: place
 - **Bidirectional and multi-platform stations**: Supports classic single-track stations, dual-track upbound (`+`) / downbound (`-`) platforms, automatic platform attachment by station name, automatic arrival-only terminus platforms, and dual-track bidirectional loop lines.
 - **Line-scoped smart routers**: Up to 2 rules per `[Metro:router]` sign, open-ended trailing ranges (`9-`), just-in-time switching (1-2 blocks ahead), and automatic index shifting when stations are inserted or removed.
 - **Reliable cart physics and protection**: 3D swept-block traversal (no station or router skipping at high speed), read-only acceleration lookahead, idle cart timeout, stall/region watchdog, and block/explosion/piston/fluid protection for Metro signs and rails.
-- **Per-player localization**: Ships with `en_us` and `zh_cn`, detects each player's Minecraft client locale automatically, and lets server admins add custom language files.
+- **Per-player localization**: Ships with `en_us` and `zh_cn`, detects each player's Minecraft client locale automatically, and lets server admins add custom language files (localizes prompt, notification, and log messages only; in-world signs and entity/item NBT stay fixed in English).
 - **Optional third-party integrations**: Thread-safe PlaceholderAPI (17 placeholders), Residence, WorldGuard 7, GriefPrevention, Towny, Lands, PlotSquared, CoreProtect, and WorldEdit / FastAsyncWorldEdit.
 - **Optional Phase-2 gameplay extensions (disabled by default)**: Configurable boarding fares (Vault economy with automatic physical item fallback and spawn-failure refunds), platform-side `[Metro:gate]` sliding glass screen doors with crash-safe block recovery, and pure-redstone `[Metro:signal]` lever outputs.
 
@@ -62,7 +62,7 @@ When a platform sign is created:
   - If `<index>` is omitted (for example `E` or `W-`), the station is appended at the end of the line.
 - **Existing station name on the line**:
   - Metro **automatically attaches** the sign as an additional platform (`P2`, `P3`, ...) of that station. Station indices and router rules are left untouched. (If an index was written and differs from the station's current index, Metro warns that the existing index is kept.)
-- **Rendered appearance** (customizable in `messages/<locale>.yml` under `sign.*`):
+- **Rendered appearance** (fixed English in-world sign format, independent of `messages/<locale>.yml`):
 
 ```text
 [Metro]
@@ -385,7 +385,7 @@ In Metro v1.4.4, `[Metro:router]` signs were plain world signs and were **not** 
 - Bundled locales: `en_us.yml` and `zh_cn.yml`. Copied to `plugins/Metro/messages/` on startup when absent and never overwritten.
 - **Per-player client locale**: With `locale.use-client-locale: true` (default), Metro detects each player's Minecraft client language via `Player#getLocale()` and updates automatically on `PlayerLocaleChangeEvent`.
 - **Fallback chain**: Exact normalized code (`xx_yy`, e.g. `zh_tw`) -> language code (`xx`, e.g. `zh`) -> `locale.default` -> `en_us`.
-- **Signs and logs**: World sign text, cart custom names, and console logs always render in `locale.default`.
+- **Scope of localization**: `messages/<locale>.yml` translates player/console prompt, notification, command, and log messages only (console logs use `locale.default`). Persisted in-world sign text (platform, router, gate, and signal signs) and entity/item NBT (minecart custom names, scoreboard tags, and gate item fare summaries) always stay fixed in English so changing locale or editing message files never desynchronizes world data.
 - **Adding custom languages**: Copy `en_us.yml` to `plugins/Metro/messages/<locale>.yml` (for example `ja_jp.yml` or `de_de.yml`, UTF-8 encoded), translate the values using `&` color codes and positional `String.format` placeholders (`%1$s`, `%2$d`), and run `/metro reload`.
   - Missing keys automatically fall back to jar defaults at runtime.
   - Set any message to `''` to silence it.
@@ -398,7 +398,7 @@ Invalid values in `config.yml` automatically fall back to their defaults with a 
 | Section / Key | Default | Description |
 |---|---|---|
 | `debug` | `false` | Verbose debug logging (also toggleable live via `/metro debug on\|off`). |
-| `locale.default` | `en_us` | Default locale for console logs, signs, and fallback. |
+| `locale.default` | `en_us` | Default locale for console logs and player fallback (in-world signs and NBT stay fixed in English). |
 | `locale.use-client-locale` | `true` | Send messages in each player's Minecraft client locale. |
 | `storage.backend` | `sqlite` | `sqlite` (WAL via server-bundled driver) or `bitcask` (pure-Java WAL). |
 | `storage.sqlite.file` | `metro.db` | SQLite database file name inside `plugins/Metro/`. |

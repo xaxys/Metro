@@ -179,7 +179,6 @@ public final class MetroPlugin extends JavaPlugin {
                 worldLookup,
                 this.compatLayer.signAccess(),
                 this.compatLayer.blocks(),
-                this.messages,
                 configSupplier,
                 AuditGateway.NOOP);
         this.metroService = new MetroService(

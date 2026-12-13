@@ -1,7 +1,6 @@
 package com.github.xaxys.metro.psd;
 
 import java.util.List;
-import java.util.Locale;
 import java.util.Objects;
 import java.util.function.Supplier;
 
@@ -13,11 +12,10 @@ import org.bukkit.block.Sign;
 import com.github.xaxys.metro.compat.BlockCompat;
 import com.github.xaxys.metro.compat.SignAccess;
 import com.github.xaxys.metro.config.MetroConfig;
-import com.github.xaxys.metro.i18n.MessageService;
+import com.github.xaxys.metro.i18n.WorldFormats;
 import com.github.xaxys.metro.model.BlockPos;
 import com.github.xaxys.metro.model.MetroPlatform;
 import com.github.xaxys.metro.model.MetroStation;
-import com.github.xaxys.metro.model.PlatformBound;
 import com.github.xaxys.metro.service.AuditGateway;
 import com.github.xaxys.metro.service.WorldLookup;
 import com.github.xaxys.metro.state.MetroRegistry;
@@ -32,7 +30,6 @@ final class PsdSignWriter {
     private final WorldLookup worlds;
     private final SignAccess signAccess;
     private final BlockCompat blockCompat;
-    private final MessageService messages;
     private final Supplier<MetroConfig> configSupplier;
     private final Supplier<AuditGateway> auditSupplier;
 
@@ -41,14 +38,12 @@ final class PsdSignWriter {
             WorldLookup worlds,
             SignAccess signAccess,
             BlockCompat blockCompat,
-            MessageService messages,
             Supplier<MetroConfig> configSupplier,
             Supplier<AuditGateway> auditSupplier) {
         this.registry = Objects.requireNonNull(registry, "registry");
         this.worlds = Objects.requireNonNull(worlds, "worlds");
         this.signAccess = Objects.requireNonNull(signAccess, "signAccess");
         this.blockCompat = Objects.requireNonNull(blockCompat, "blockCompat");
-        this.messages = Objects.requireNonNull(messages, "messages");
         this.configSupplier = Objects.requireNonNull(configSupplier, "configSupplier");
         this.auditSupplier = Objects.requireNonNull(auditSupplier, "auditSupplier");
     }
@@ -112,23 +107,7 @@ final class PsdSignWriter {
 
     /** Formats a concise platform badge such as {@code P1}, {@code P1+}, or {@code P2-}. */
     String formatPlatformBadge(MetroPlatform platform) {
-        String suffix = boundSymbol(platform.bound());
-        if (suffix.isEmpty()) {
-            return platform.tag();
-        }
-        return String.format(Locale.ROOT, "%1$s%2$s", platform.tag(), suffix);
-    }
-
-    private String boundSymbol(PlatformBound bound) {
-        switch (bound) {
-            case FORWARD:
-                return messages.formatDefault("sign.bound.forward");
-            case BACKWARD:
-                return messages.formatDefault("sign.bound.backward");
-            case BOTH:
-            default:
-                return messages.formatDefault("sign.bound.both");
-        }
+        return WorldFormats.platformBadge(platform.tag(), platform.bound());
     }
 
     /** Writes front lines and applies waxing on MC 1.20+ without recreating missing blocks. */

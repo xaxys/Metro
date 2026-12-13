@@ -1,4 +1,6 @@
 # Metro v2.0 English (US) message catalog (UTF-8)
+# Localizes player/console prompts, notifications, and logs only.
+# In-world sign text and entity/item NBT stay fixed in English for consistency.
 # Use '&' colour codes and positional String.format placeholders (%1$s, %2$d).
 # Set any entry to '' to silence it. Missing keys fall back to jar defaults.
 
@@ -29,38 +31,6 @@ common:
     both: 'both'
     forward: 'forward (+)'
     backward: 'backward (-)'
-
-sign:
-  title: '&a[&3&lMetro&a]'
-  error: '[&4Wrong Metro Format&r]'
-  bound:
-    both: ''
-    forward: '+'
-    backward: '-'
-  platform:
-    line-header: '%1$s &7[%2$d%3$s]'
-    destination: '&8> &5%1$s &8<'
-    arrival-only: '&7[Arrival Only]'
-    station: '%1$s'
-  router:
-    title: '&a[&3&lMetro&a]'
-    line: '%1$s'
-    rule: '&l%1$s'
-    rule-empty: ''
-    match-all: '[*]%1$s'
-  gate:
-    title: '&a[&3&lMetro&a]'
-    line-header: '%1$s &7[%2$s]'
-    destination: '&8> &5%1$s &8<'
-    destination-fare: '&8> &5%1$s &6(%2$s)&8<'
-    arrival-only: '&7[Arrival Only]'
-    station: '%1$s'
-  signal:
-    title: '&a[&3&lMetro&a]'
-    line: '%1$s'
-    station: '%1$s &7[%2$s]'
-    state-on: '&a[ON]'
-    state-off: '&7[OFF]'
 
 command:
   help:
@@ -101,6 +71,7 @@ command:
     platform: '&7|  - &3P%1$d &7[%2$s, %3$s] -> &5%4$s'
     platform-verbose: '&7|  - &3P%1$d &7[%2$s, %3$s] @ %4$s (%5$d, %6$d, %7$d)'
     router-verbose: '&7|- &6R%1$d &7@ %2$s (%3$d, %4$d, %5$d) [%6$s | %7$s]'
+    arrival-only: '[Arrival Only]'
   mode:
     current: '&7Line &b%1$s&7 mode is currently &f%2$s&7.'
     updated: '&aLine &b%1$s&a mode changed to &f%2$s&a.'
@@ -171,7 +142,6 @@ runtime:
     destination-selected: '&aDestination set to &5%1$s&a.'
     no-destination: '&cNo valid destination is available from this platform.'
   cart:
-    name: '%1$s -> %2$s'
     title-station: '&f%1$s'
     spawned: '&aCart spawned -> &5%1$s&a.'
     spawn-failed: 'Failed to spawn metro cart on line %1$s at station %2$s.'
@@ -264,7 +234,6 @@ fare:
   refunded-item: '&eRefunded fare: &6%1$d x %2$s&e.'
   free-pass: '&7Fare waived (free pass).'
   payment-failed: '&cFare payment failed. Please try again.'
-  summary-item: '%1$d %2$s'
   invalid-item-material: 'Configured fare.item.material %1$s is not a valid item material; item fare skipped.'
   refund-money-failed: 'Failed to refund Vault fare %1$s to player %2$s.'
 

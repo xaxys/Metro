@@ -13,16 +13,11 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import java.io.File;
-import java.io.InputStream;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
-import java.util.logging.Logger;
 
 import org.bukkit.ChatColor;
 import org.bukkit.Material;
@@ -38,14 +33,9 @@ import org.junit.jupiter.api.Test;
 
 import com.github.xaxys.metro.compat.BlockCompat;
 import com.github.xaxys.metro.compat.SignAccess;
+import com.github.xaxys.metro.config.LocaleConfig;
 import com.github.xaxys.metro.config.MetroConfig;
 import com.github.xaxys.metro.config.SignConfig;
-import com.github.xaxys.metro.i18n.CatalogLoader;
-import com.github.xaxys.metro.i18n.LocaleCatalog;
-import com.github.xaxys.metro.i18n.LocaleResolver;
-import com.github.xaxys.metro.i18n.LocalizedMessage;
-import com.github.xaxys.metro.i18n.MessageService;
-import com.github.xaxys.metro.i18n.MessageTemplate;
 import com.github.xaxys.metro.model.BlockPos;
 import com.github.xaxys.metro.model.Direction;
 import com.github.xaxys.metro.model.LineMode;
@@ -65,7 +55,6 @@ class SignRendererTest {
     private World world;
     private WorldLookup worlds;
     private BlockCompat blockCompat;
-    private MessageService messages;
     private MetroConfig config;
     private AuditGateway audit;
     private SignAccess signAccess;
@@ -83,14 +72,13 @@ class SignRendererTest {
             }
         };
         blockCompat = BlockCompat.createDefault();
-        messages = createMessages("en_us");
         config = MetroConfig.defaults();
         audit = mock(AuditGateway.class);
         signAccess = createWaxCapableSignAccess();
     }
 
     @Test
-    void rendersPlatformAndRouterSignTemplatesInDefaultLocale() {
+    void rendersPlatformRouterAndErrorSignTemplatesInFixedEnglishEvenUnderZhCnLocale() {
         UUID lineId = UUID.randomUUID();
         UUID s0Id = UUID.randomUUID();
         UUID s1Id = UUID.randomUUID();
@@ -110,21 +98,34 @@ class SignRendererTest {
                 Direction.WEST, RouterRule.parse("0,2-5E"), RouterRule.matchAll(Direction.NORTH));
 
         SignRenderer renderer = newRenderer();
-        String[] activeLines = renderer.renderPlatformLines(line, s0, forwardP, stations);
-        assertEquals(ChatColor.translateAlternateColorCodes('&', "&a[&3&lMetro&a]"), activeLines[0]);
-        assertEquals(ChatColor.translateAlternateColorCodes('&', "Red &7[0+]"), activeLines[1]);
-        assertEquals(ChatColor.translateAlternateColorCodes('&', "&8> &5Beta &8<"), activeLines[2]);
-        assertEquals("Alpha", activeLines[3]);
+        String[] activeEn = renderer.renderPlatformLines(line, s0, forwardP, stations);
+        assertEquals(ChatColor.translateAlternateColorCodes('&', "&a[&3&lMetro&a]"), activeEn[0]);
+        assertEquals(ChatColor.translateAlternateColorCodes('&', "Red &7[0+]"), activeEn[1]);
+        assertEquals(ChatColor.translateAlternateColorCodes('&', "&8> &5Beta &8<"), activeEn[2]);
+        assertEquals("Alpha", activeEn[3]);
 
-        String[] arrivalLines = renderer.renderPlatformLines(line, s0, arrivalOnlyP, stations);
-        assertEquals(ChatColor.translateAlternateColorCodes('&', "Red &7[0-]"), arrivalLines[1]);
-        assertEquals(ChatColor.translateAlternateColorCodes('&', "&7[Arrival Only]"), arrivalLines[2]);
+        String[] arrivalEn = renderer.renderPlatformLines(line, s0, arrivalOnlyP, stations);
+        assertEquals(ChatColor.translateAlternateColorCodes('&', "Red &7[0-]"), arrivalEn[1]);
+        assertEquals(ChatColor.translateAlternateColorCodes('&', "&7[Arrival Only]"), arrivalEn[2]);
 
-        String[] routerLines = renderer.renderRouterLines(line, router);
-        assertEquals(ChatColor.translateAlternateColorCodes('&', "&a[&3&lMetro&a]"), routerLines[0]);
-        assertEquals("Red", routerLines[1]);
-        assertEquals(ChatColor.translateAlternateColorCodes('&', "&l0,2-5E"), routerLines[2]);
-        assertEquals(ChatColor.translateAlternateColorCodes('&', "&l[*]N"), routerLines[3]);
+        String[] routerEn = renderer.renderRouterLines(line, router);
+        assertEquals(ChatColor.translateAlternateColorCodes('&', "&a[&3&lMetro&a]"), routerEn[0]);
+        assertEquals("Red", routerEn[1]);
+        assertEquals(ChatColor.translateAlternateColorCodes('&', "&l0,2-5E"), routerEn[2]);
+        assertEquals(ChatColor.translateAlternateColorCodes('&', "&l[*]N"), routerEn[3]);
+
+        String[] errorEn = renderer.renderErrorLines();
+        assertEquals(ChatColor.translateAlternateColorCodes('&', "[&4Wrong Metro Format&r]"), errorEn[0]);
+
+        // Switching config locale.default to zh_cn must keep every sign line byte-for-byte identical English.
+        config = new MetroConfig(
+                config.debug(), new LocaleConfig("zh_cn", true), config.storage(), config.cart(),
+                config.sign(), config.disabledWorlds(), config.migration(),
+                config.integration(), config.fare(), config.psd());
+        assertArrayEquals(activeEn, renderer.renderPlatformLines(line, s0, forwardP, stations));
+        assertArrayEquals(arrivalEn, renderer.renderPlatformLines(line, s0, arrivalOnlyP, stations));
+        assertArrayEquals(routerEn, renderer.renderRouterLines(line, router));
+        assertArrayEquals(errorEn, renderer.renderErrorLines());
     }
 
     @Test
@@ -289,7 +290,6 @@ class SignRendererTest {
                 worlds,
                 signAccess,
                 blockCompat,
-                messages,
                 new Supplier<MetroConfig>() {
                     @Override
                     public MetroConfig get() {
@@ -384,20 +384,6 @@ class SignRendererTest {
                 return java.util.Optional.empty();
             }
         };
-    }
-
-    static MessageService createMessages(String defaultLocale) {
-        CatalogLoader loader = new CatalogLoader(new File("unused"), new java.util.function.Function<String, InputStream>() {
-            @Override
-            public InputStream apply(String path) {
-                return SignRendererTest.class.getClassLoader().getResourceAsStream(path);
-            }
-        });
-        List<LocalizedMessage> issues = new ArrayList<LocalizedMessage>();
-        Map<String, Map<String, MessageTemplate>> defaults = loader.loadJarDefaults(issues);
-        Logger logger = Logger.getLogger("metro-sign-renderer-test-" + UUID.randomUUID());
-        logger.setUseParentHandlers(false);
-        return new MessageService(LocaleCatalog.of(defaults), defaultLocale, new LocaleResolver(), logger);
     }
 
     private static final class SignHolder {

@@ -137,7 +137,7 @@ final class InfoCommandHandler {
                             platform.selectedDestStationId());
                     String destLabel = dest != null
                             ? dest.name()
-                            : ChatColor.stripColor(messages.format(sender, "sign.platform.arrival-only"));
+                            : ChatColor.stripColor(messages.format(sender, "command.info.arrival-only"));
                     messages.sendRaw(
                             sender,
                             "command.info.platform",

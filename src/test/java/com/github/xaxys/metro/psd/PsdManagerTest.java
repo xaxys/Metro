@@ -27,6 +27,7 @@ import java.util.logging.Handler;
 import java.util.logging.LogRecord;
 import java.util.logging.Logger;
 
+import org.bukkit.ChatColor;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
@@ -61,8 +62,11 @@ import com.github.xaxys.metro.compat.SignAccess;
 import com.github.xaxys.metro.compat.SoundCompat;
 import com.github.xaxys.metro.compat.reflect.SelectionContext;
 import com.github.xaxys.metro.compat.reflect.SemanticVersion;
+import com.github.xaxys.metro.config.FareConfig;
+import com.github.xaxys.metro.config.LocaleConfig;
 import com.github.xaxys.metro.config.MetroConfig;
 import com.github.xaxys.metro.config.PsdConfig;
+import com.github.xaxys.metro.fare.FareService;
 import com.github.xaxys.metro.i18n.CatalogLoader;
 import com.github.xaxys.metro.i18n.LocaleCatalog;
 import com.github.xaxys.metro.i18n.LocaleResolver;
@@ -157,7 +161,7 @@ class PsdManagerTest {
         persistence = new PersistenceExecutor(storage, StorageLogger.NOOP);
 
         signRenderer = new SignRenderer(
-                registry, worldLookup, signAccess, blockCompat, messages, configRef::get, AuditGateway.NOOP);
+                registry, worldLookup, signAccess, blockCompat, configRef::get, AuditGateway.NOOP);
         metroService = new MetroService(
                 registry, persistence, signRenderer, messages, signAccess, blockCompat, worldLookup, configRef::get);
 
@@ -678,6 +682,87 @@ class PsdManagerTest {
             assertEquals(Material.GLASS, blockMaterial(x, 65, 2));
         }
         assertTrue(storage.openDoors.isEmpty());
+    }
+
+    @Test
+    void zhCnDefaultLocaleKeepsGateSignalAndErrorSignsFixedEnglishWhileLocalizingPrompts() {
+        messages.update(messages.catalog(), "zh_cn");
+        MetroConfig base = configRef.get();
+        LocaleConfig zhLocale = new LocaleConfig("zh_cn", true);
+        FareConfig itemFare = new FareConfig(
+                true, FareConfig.FareMode.FIXED, 2.0,
+                Collections.<String, Double>emptyMap(), false, "GOLD_NUGGET", 1);
+        configRef.set(new MetroConfig(
+                base.debug(), zhLocale, base.storage(), base.cart(), base.sign(),
+                base.disabledWorlds(), base.migration(), base.integration(), itemFare, base.psd()));
+
+        FareService fareService = new FareService(registry, configRef::get, messages, null, s -> null);
+        psdManager.setFareSummaryProvider((line, origin, plat, dest) ->
+                fareService.formatFareSummary(null, line, origin, plat, dest));
+
+        Player zhAdmin = mockPlayer("ZhAdmin", true, true, true);
+        when(zhAdmin.getLocale()).thenReturn("zh_CN");
+        List<String> adminChat = new ArrayList<String>();
+        doAnswer(inv -> {
+            adminChat.add(inv.getArgument(0));
+            return null;
+        }).when(zhAdmin).sendMessage(anyString());
+
+        // 1. Active gate sign with item fare must stay fixed English
+        Block gateSign = putWallSign(0, 65, 3, BlockFace.SOUTH);
+        SignChangeEvent gateEvt = new SignChangeEvent(
+                gateSign, zhAdmin, new String[] {"[Metro:gate]", "Line1", "Alpha", ""});
+        psdManager.listener().onSignChange(gateEvt);
+        assertFalse(gateEvt.isCancelled());
+        assertEquals(ChatColor.translateAlternateColorCodes('&', "&a[&3&lMetro&a]"), gateEvt.getLine(0));
+        assertEquals(ChatColor.translateAlternateColorCodes('&', "Line1 &7[P1+]"), gateEvt.getLine(1));
+        assertEquals(
+                ChatColor.translateAlternateColorCodes('&', "&8> &5Beta &6(2 Gold Nugget)&8<"),
+                gateEvt.getLine(2));
+        assertEquals("Alpha", gateEvt.getLine(3));
+
+        // 2. Arrival-only gate sign must render fixed English [Arrival Only]
+        putRail(20, 64, 4);
+        putWallSign(20, 65, 4, BlockFace.SOUTH);
+        metroService.createOrAttachPlatform(
+                null, new BlockPos(WORLD_ID, 20, 65, 4), Direction.SOUTH,
+                "Line1", Integer.valueOf(2), Direction.EAST, PlatformBound.FORWARD, "Gamma");
+        Block arrivalGate = putWallSign(20, 65, 5, BlockFace.SOUTH);
+        SignChangeEvent arrivalGateEvt = new SignChangeEvent(
+                arrivalGate, zhAdmin, new String[] {"[Metro:gate]", "Line1", "Gamma", "+"});
+        psdManager.listener().onSignChange(arrivalGateEvt);
+        assertFalse(arrivalGateEvt.isCancelled());
+        assertEquals(ChatColor.translateAlternateColorCodes('&', "&7[Arrival Only]"), arrivalGateEvt.getLine(2));
+
+        // 3. Signal sign must render fixed English [OFF] and [ON]
+        putBlock(0, 65, 2, Material.STONE, "minecraft:stone");
+        Block sigSign = putWallSign(0, 65, 1, BlockFace.SOUTH);
+        putLever(0, 65, 0, false);
+        SignChangeEvent sigEvt = new SignChangeEvent(
+                sigSign, zhAdmin, new String[] {"[Metro:signal]", "Line1", "Alpha", ""});
+        psdManager.listener().onSignChange(sigEvt);
+        assertFalse(sigEvt.isCancelled());
+        assertEquals(ChatColor.translateAlternateColorCodes('&', "&a[&3&lMetro&a]"), sigEvt.getLine(0));
+        assertEquals("Line1", sigEvt.getLine(1));
+        assertEquals(ChatColor.translateAlternateColorCodes('&', "Alpha &7[P1+]"), sigEvt.getLine(2));
+        assertEquals(ChatColor.translateAlternateColorCodes('&', "&7[OFF]"), sigEvt.getLine(3));
+        copyLinesToSign(sigSign, sigEvt.getLines());
+
+        psdManager.onCartWaiting(alphaPlatform.id());
+        assertEquals(ChatColor.translateAlternateColorCodes('&', "&a[ON]"), signLines(sigSign)[3]);
+
+        // 4. Error sign must stay fixed English [Wrong Metro Format]
+        Block badGate = putWallSign(0, 65, 25, BlockFace.SOUTH);
+        SignChangeEvent badEvt = new SignChangeEvent(
+                badGate, zhAdmin, new String[] {"[Metro:gate]", "Line1", "Alpha", ""});
+        psdManager.listener().onSignChange(badEvt);
+        assertEquals(ChatColor.translateAlternateColorCodes('&', "[&4Wrong Metro Format&r]"), badEvt.getLine(0));
+
+        // 5. Meanwhile player prompt messages ARE localized in zh_cn
+        String expectedZhCreated = messages.formatPrefixed(zhAdmin, "psd.gate.created", "Line1", "Alpha", "P1+");
+        String enCreated = messages.format("en_us", "psd.gate.created", "Line1", "Alpha", "P1+");
+        assertTrue(adminChat.contains(expectedZhCreated));
+        assertFalse(expectedZhCreated.contains(enCreated));
     }
 
     private MetroConfig configWithPsd(

@@ -27,6 +27,7 @@ import com.github.xaxys.metro.config.MetroConfig;
 import com.github.xaxys.metro.config.PsdConfig;
 import com.github.xaxys.metro.i18n.LocalizedMessage;
 import com.github.xaxys.metro.i18n.MessageService;
+import com.github.xaxys.metro.i18n.WorldFormats;
 import com.github.xaxys.metro.model.BlockPos;
 import com.github.xaxys.metro.model.MetroLine;
 import com.github.xaxys.metro.model.MetroPlatform;
@@ -339,17 +340,16 @@ public final class SignalService {
         }
     }
 
-    /** Formats the 4 front lines of a {@code [Metro:signal]} sign. */
+    /** Formats the 4 front lines of a {@code [Metro:signal]} sign using fixed-English templates. */
     public String[] renderSignalLines(
             MetroLine line,
             MetroStation station,
             MetroPlatform platform,
             boolean powered) {
-        String title = messages.formatDefault("sign.signal.title");
-        String lineText = messages.formatDefault("sign.signal.line", line.name());
-        String stationText = messages.formatDefault(
-                "sign.signal.station", station.name(), signWriter.formatPlatformBadge(platform));
-        String stateText = messages.formatDefault(powered ? "sign.signal.state-on" : "sign.signal.state-off");
+        String title = WorldFormats.signalTitle();
+        String lineText = WorldFormats.signalLine(line.name());
+        String stationText = WorldFormats.signalStation(station.name(), signWriter.formatPlatformBadge(platform));
+        String stateText = WorldFormats.signalState(powered);
         return new String[] {title, lineText, stationText, stateText};
     }
 

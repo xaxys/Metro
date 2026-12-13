@@ -22,7 +22,7 @@ import com.github.xaxys.metro.compat.BlockCompat;
 import com.github.xaxys.metro.compat.SignAccess;
 import com.github.xaxys.metro.config.MetroConfig;
 import com.github.xaxys.metro.config.SignConfig;
-import com.github.xaxys.metro.i18n.MessageService;
+import com.github.xaxys.metro.i18n.WorldFormats;
 import com.github.xaxys.metro.model.BlockPos;
 import com.github.xaxys.metro.model.DestinationPlanner;
 import com.github.xaxys.metro.model.Direction;
@@ -30,13 +30,13 @@ import com.github.xaxys.metro.model.MetroLine;
 import com.github.xaxys.metro.model.MetroPlatform;
 import com.github.xaxys.metro.model.MetroRouter;
 import com.github.xaxys.metro.model.MetroStation;
-import com.github.xaxys.metro.model.PlatformBound;
 import com.github.xaxys.metro.model.RouterRule;
 import com.github.xaxys.metro.state.MetroRegistry;
 
 /**
  * Renders, updates, and clears Metro platform and router signs using {@link SignAccess},
- * {@link BlockCompat}, and {@code sign.*} templates in the default locale (spec 2.3, 4).
+ * {@link BlockCompat}, and fixed-English {@link WorldFormats} templates (never localized via
+ * {@code messages/*.yml}).
  *
  * <p>Critical invariants:
  * <ul>
@@ -57,7 +57,6 @@ public final class SignRenderer {
     private final WorldLookup worlds;
     private final SignAccess signAccess;
     private final BlockCompat blockCompat;
-    private final MessageService messages;
     private final Supplier<MetroConfig> configSupplier;
     private volatile AuditGateway auditGateway;
 
@@ -66,14 +65,12 @@ public final class SignRenderer {
             WorldLookup worlds,
             SignAccess signAccess,
             BlockCompat blockCompat,
-            MessageService messages,
             Supplier<MetroConfig> configSupplier,
             AuditGateway auditGateway) {
         this.registry = Objects.requireNonNull(registry, "registry");
         this.worlds = Objects.requireNonNull(worlds, "worlds");
         this.signAccess = Objects.requireNonNull(signAccess, "signAccess");
         this.blockCompat = Objects.requireNonNull(blockCompat, "blockCompat");
-        this.messages = Objects.requireNonNull(messages, "messages");
         this.configSupplier = Objects.requireNonNull(configSupplier, "configSupplier");
         this.auditGateway = auditGateway == null ? AuditGateway.NOOP : auditGateway;
     }
@@ -131,7 +128,8 @@ public final class SignRenderer {
     }
 
     /**
-     * Formats the 4 front lines of a platform sign using the default locale templates.
+     * Formats the 4 front lines of a platform sign using fixed-English {@link WorldFormats}
+     * templates.
      */
     public String[] renderPlatformLines(
             MetroLine line,
@@ -143,13 +141,8 @@ public final class SignRenderer {
         Objects.requireNonNull(platform, "platform");
         Objects.requireNonNull(lineStations, "lineStations");
 
-        String line0 = messages.formatDefault("sign.title");
-        String boundSymbol = boundSymbol(platform.bound());
-        String line1 = messages.formatDefault(
-                "sign.platform.line-header",
-                line.name(),
-                Integer.valueOf(station.index()),
-                boundSymbol);
+        String line0 = WorldFormats.signTitle();
+        String line1 = WorldFormats.platformLineHeader(line.name(), station.index(), platform.bound());
 
         MetroStation resolvedDest = DestinationPlanner.resolveDestination(
                 line.mode(),
@@ -158,10 +151,10 @@ public final class SignRenderer {
                 station.index(),
                 platform.selectedDestStationId());
         String line2 = resolvedDest != null
-                ? messages.formatDefault("sign.platform.destination", resolvedDest.name())
-                : messages.formatDefault("sign.platform.arrival-only");
+                ? WorldFormats.platformDestination(resolvedDest.name())
+                : WorldFormats.platformArrivalOnly();
 
-        String line3 = messages.formatDefault("sign.platform.station", station.name());
+        String line3 = WorldFormats.platformStation(station.name());
         return new String[] {line0, line1, line2, line3};
     }
 
@@ -185,14 +178,15 @@ public final class SignRenderer {
     }
 
     /**
-     * Formats the 4 front lines of a router sign using the default locale templates.
+     * Formats the 4 front lines of a router sign using fixed-English {@link WorldFormats}
+     * templates.
      */
     public String[] renderRouterLines(MetroLine line, MetroRouter router) {
         Objects.requireNonNull(line, "line");
         Objects.requireNonNull(router, "router");
 
-        String line0 = messages.formatDefault("sign.router.title");
-        String line1 = messages.formatDefault("sign.router.line", line.name());
+        String line0 = WorldFormats.routerTitle();
+        String line1 = WorldFormats.routerLine(line.name());
         String line2 = renderRouterRuleLine(router.rule(0));
         String line3 = renderRouterRuleLine(router.rule(1));
         return new String[] {line0, line1, line2, line3};
@@ -217,7 +211,7 @@ public final class SignRenderer {
      * Formats the 4 front lines displayed when a player enters an invalid Metro sign format.
      */
     public String[] renderErrorLines() {
-        return new String[] {messages.formatDefault("sign.error"), "", "", ""};
+        return new String[] {WorldFormats.signError(), "", "", ""};
     }
 
     /**
@@ -466,29 +460,17 @@ public final class SignRenderer {
         return RenderStatus.UPDATED;
     }
 
-    private String boundSymbol(PlatformBound bound) {
-        switch (bound) {
-            case FORWARD:
-                return messages.formatDefault("sign.bound.forward");
-            case BACKWARD:
-                return messages.formatDefault("sign.bound.backward");
-            case BOTH:
-            default:
-                return messages.formatDefault("sign.bound.both");
-        }
-    }
-
-    private String renderRouterRuleLine(RouterRule rule) {
+    private static String renderRouterRuleLine(RouterRule rule) {
         if (rule == null || rule.isEmpty()) {
-            return messages.formatDefault("sign.router.rule-empty");
+            return WorldFormats.routerRuleEmpty();
         }
         String body;
         if (rule.isMatchAll()) {
-            body = messages.formatDefault("sign.router.match-all", rule.direction().shortName());
+            body = WorldFormats.routerMatchAll(rule.direction().shortName());
         } else {
             body = rule.format();
         }
-        return messages.formatDefault("sign.router.rule", body);
+        return WorldFormats.routerRule(body);
     }
 
     private String effectiveActor(String actor) {

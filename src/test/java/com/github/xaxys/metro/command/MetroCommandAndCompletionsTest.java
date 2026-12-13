@@ -162,7 +162,7 @@ class MetroCommandAndCompletionsTest {
         SignAccess signAccess = new LegacySignAccess();
         BlockCompat blockCompat = BlockCompat.createDefault();
         SignRenderer renderer = new SignRenderer(
-                registry, lookup, signAccess, blockCompat, messages, cfgSupplier, AuditGateway.NOOP);
+                registry, lookup, signAccess, blockCompat, cfgSupplier, AuditGateway.NOOP);
         metroService = new MetroService(
                 registry, persistence, renderer, messages, signAccess, blockCompat, lookup, cfgSupplier);
 
@@ -276,6 +276,21 @@ class MetroCommandAndCompletionsTest {
         String verboseOut = admin.joinedPlain();
         assertTrue(verboseOut.contains("world (0, 65, 0)"));
         assertTrue(verboseOut.contains("R1"));
+
+        // Arrival-only platform renders localized command.info.arrival-only in chat while sign stays English
+        placeSignWithRail(pos(30, 65, 0));
+        metroService.createOrAttachPlatform(
+                admin.player, pos(30, 65, 0), Direction.SOUTH, "Solo", 0, Direction.EAST, PlatformBound.FORWARD, "Only");
+        basic.clear();
+        command.onCommand(basic.player, bukkitCmd, "metro", new String[] {"info", "Solo"});
+        assertTrue(basic.joinedPlain().contains("[Arrival Only]"));
+
+        TestSender zhBasic = new TestSender("ZhGuest", UUID.randomUUID(), PermissionService.INFO);
+        when(zhBasic.player.getLocale()).thenReturn("zh_CN");
+        command.onCommand(zhBasic.player, bukkitCmd, "metro", new String[] {"info", "Solo"});
+        String expectedZhArrival = ChatColor.stripColor(messages.format("zh_cn", "command.info.arrival-only"));
+        assertTrue(zhBasic.joinedPlain().contains(expectedZhArrival));
+        assertFalse("[Arrival Only]".equals(expectedZhArrival));
     }
 
     @Test

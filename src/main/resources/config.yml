@@ -11,7 +11,8 @@ debug: false
 # Admins may add extra locale files (for example ja_jp.yml).
 # ------------------------------------------------------------------------------
 locale:
-  # Default locale for console logs, sign text, and players without a matching client locale.
+  # Default locale for console logs and players without a matching client locale.
+  # Note: in-world sign text and entity/item NBT always stay fixed in English.
   default: en_us
   # Detect each player's Minecraft client locale (Player#getLocale + PlayerLocaleChangeEvent).
   use-client-locale: true
@@ -66,7 +67,7 @@ cart:
 
 # ------------------------------------------------------------------------------
 # Signs
-# Sign text and title templates live in messages/<locale>.yml under the sign.* section.
+# In-world sign text is fixed in English (not configured via messages/<locale>.yml).
 # ------------------------------------------------------------------------------
 sign:
   # Allow hanging signs on Minecraft 1.20+ in addition to wall signs.
