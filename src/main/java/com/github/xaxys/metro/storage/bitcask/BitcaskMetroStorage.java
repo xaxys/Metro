@@ -184,13 +184,13 @@ public final class BitcaskMetroStorage implements MetroStorage {
     }
 
     @Override
-    public synchronized Map<String, String> diagnostics() {
+    public Map<String, String> diagnostics() {
         Map<String, String> map = new LinkedHashMap<String, String>();
         map.put("backend", BACKEND_NAME);
         map.put("file", store.file().toAbsolutePath().toString());
         map.put("codec", codecs.writeCodec().name());
         if (!store.isClosed()) {
-            map.put("wal.keys", Integer.toString(store.keyCount()));
+            map.put("wal.keys", Integer.toString(store.liveKeyCount()));
             map.put("wal.size_bytes", Long.toString(store.fileSize()));
             map.put("wal.live_bytes", Long.toString(store.liveBytes()));
         }

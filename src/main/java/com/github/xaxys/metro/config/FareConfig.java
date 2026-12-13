@@ -5,6 +5,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 
+import com.github.xaxys.metro.model.NameRules;
+
 /**
  * Immutable Phase 2 boarding fare settings from {@code config.yml} (disabled by default).
  */
@@ -26,6 +28,7 @@ public final class FareConfig {
     private final FareMode mode;
     private final double defaultPrice;
     private final Map<String, Double> linePrices;
+    private final Map<String, Double> linePricesByKey;
     private final boolean useVault;
     private final String itemMaterial;
     private final int itemAmount;
@@ -42,6 +45,13 @@ public final class FareConfig {
         this.mode = Objects.requireNonNull(mode, "mode");
         this.defaultPrice = defaultPrice;
         this.linePrices = Collections.unmodifiableMap(new LinkedHashMap<String, Double>(linePrices));
+        Map<String, Double> byKey = new LinkedHashMap<String, Double>(this.linePrices.size());
+        for (Map.Entry<String, Double> entry : this.linePrices.entrySet()) {
+            if (entry.getKey() != null && entry.getValue() != null) {
+                byKey.put(NameRules.lineKey(entry.getKey()), entry.getValue());
+            }
+        }
+        this.linePricesByKey = Collections.unmodifiableMap(byKey);
         this.useVault = useVault;
         this.itemMaterial = Objects.requireNonNull(itemMaterial, "itemMaterial");
         this.itemAmount = itemAmount;
@@ -74,10 +84,14 @@ public final class FareConfig {
         return linePrices;
     }
 
-    /** Configured price for a line, or {@link #defaultPrice()} when no override exists. */
+    /** Configured price for a line (case-insensitive), or {@link #defaultPrice()} when no override exists. */
     public double priceForLine(String lineName) {
         if (lineName != null) {
             Double override = linePrices.get(lineName);
+            if (override != null) {
+                return override;
+            }
+            override = linePricesByKey.get(NameRules.lineKey(lineName));
             if (override != null) {
                 return override;
             }

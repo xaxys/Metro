@@ -103,15 +103,36 @@ public final class CartPhysics {
                 || lineId == null || destIndex < 0) {
             return;
         }
+        // Fallback horizontal direction derived from overall swept displacement in case the very
+        // first DDA step on a slope is purely vertical (dx == 0, dz == 0, dy != 0).
+        Direction fallbackHorizontal = null;
+        BlockPos first = sweptBlocks.get(0);
+        BlockPos last = sweptBlocks.get(sweptBlocks.size() - 1);
+        int netDx = Integer.compare(last.x(), first.x());
+        int netDz = Integer.compare(last.z(), first.z());
+        if ((netDx != 0) ^ (netDz != 0)) {
+            fallbackHorizontal = Direction.fromDelta(netDx, 0, netDz);
+        }
+
+        Direction lastHorizontal = fallbackHorizontal;
         for (int i = 1; i < sweptBlocks.size(); i++) {
             BlockPos prev = sweptBlocks.get(i - 1);
             BlockPos curr = sweptBlocks.get(i);
             int dx = Integer.compare(curr.x(), prev.x());
             int dz = Integer.compare(curr.z(), prev.z());
-            if ((dx == 0 && dz == 0) || (dx != 0 && dz != 0)) {
+            if (dx != 0 && dz != 0) {
                 continue;
             }
-            Direction stepDir = Direction.fromDelta(dx, 0, dz);
+            Direction stepDir;
+            if (dx == 0 && dz == 0) {
+                // Vertical-only DDA step on an ascending/descending slope: reuse horizontal heading.
+                stepDir = lastHorizontal;
+            } else {
+                stepDir = Direction.fromDelta(dx, 0, dz);
+                if (stepDir != null && stepDir.isCardinal()) {
+                    lastHorizontal = stepDir;
+                }
+            }
             if (stepDir != null && stepDir.isCardinal()) {
                 trySwitchRouterBlock(
                         world, curr, stepDir.opposite(), lineId, destIndex, registry, blockCompat, legacyRouterAdopter);
@@ -120,8 +141,8 @@ public final class CartPhysics {
     }
 
     /**
-     * Just-in-time router switching: switches matching line-scoped routers ONLY within 1-2 blocks
-     * ahead of {@code railPos} along {@code travelDirection}. Never switches routers further ahead.
+     * Just-in-time router switching: switches matching line-scoped routers within 1-2 blocks
+     * ahead of {@code railPos} along {@code travelDirection}.
      */
     public static void switchUpcomingRouters(
             World world,
@@ -132,7 +153,9 @@ public final class CartPhysics {
             int destIndex,
             MetroRegistry registry,
             BlockCompat blockCompat) {
-        switchUpcomingRouters(world, railPos, railShape, travelDirection, lineId, destIndex, registry, blockCompat, null);
+        switchUpcomingRouters(
+                world, railPos, railShape, travelDirection, lineId, destIndex,
+                CartConfig.DEFAULT_SPEED, registry, blockCompat, null);
     }
 
     /**
@@ -148,19 +171,50 @@ public final class CartPhysics {
             MetroRegistry registry,
             BlockCompat blockCompat,
             BiFunction<Block, UUID, Optional<MetroRouter>> legacyRouterAdopter) {
+        switchUpcomingRouters(
+                world, railPos, railShape, travelDirection, lineId, destIndex,
+                CartConfig.DEFAULT_SPEED, registry, blockCompat, legacyRouterAdopter);
+    }
+
+    /**
+     * Just-in-time router switching scaled to {@code currentSpeed} (looking ahead
+     * {@code max(2, ceil(currentSpeed) + 1)} straight blocks) with optional lazy adoption of
+     * legacy router signs.
+     */
+    public static void switchUpcomingRouters(
+            World world,
+            BlockPos railPos,
+            Rail.Shape railShape,
+            Direction travelDirection,
+            UUID lineId,
+            int destIndex,
+            double currentSpeed,
+            MetroRegistry registry,
+            BlockCompat blockCompat,
+            BiFunction<Block, UUID, Optional<MetroRouter>> legacyRouterAdopter) {
         if (world == null || railPos == null || railShape == null || travelDirection == null
                 || lineId == null || destIndex < 0) {
             return;
         }
+        int maxSteps = computeLinearSwitchLookahead(currentSpeed);
         if (travelDirection.isDiagonal()) {
             switchObliqueRouters(
-                    world, railPos, railShape, travelDirection, lineId, destIndex, registry, blockCompat,
+                    world, railPos, railShape, travelDirection, lineId, destIndex, maxSteps, registry, blockCompat,
                     legacyRouterAdopter);
             return;
         }
         switchLinearRouters(
-                world, railPos, railShape, travelDirection, lineId, destIndex, registry, blockCompat,
+                world, railPos, railShape, travelDirection, lineId, destIndex, maxSteps, registry, blockCompat,
                 legacyRouterAdopter);
+    }
+
+    static int computeLinearSwitchLookahead(double currentSpeed) {
+        int cap = (int) Math.ceil(CartConfig.MAX_ALLOWED_SPEED) + 2;
+        if (!Double.isFinite(currentSpeed) || currentSpeed <= 0.0) {
+            return 2;
+        }
+        int needed = (int) Math.ceil(currentSpeed) + 1;
+        return Math.min(cap, Math.max(2, needed));
     }
 
     private static void switchLinearRouters(
@@ -170,6 +224,7 @@ public final class CartPhysics {
             Direction travelDirection,
             UUID lineId,
             int destIndex,
+            int maxSteps,
             MetroRegistry registry,
             BlockCompat blockCompat,
             BiFunction<Block, UUID, Optional<MetroRouter>> legacyRouterAdopter) {
@@ -178,48 +233,37 @@ public final class CartPhysics {
             return;
         }
 
-        // Distance 1
-        BlockPos rail1Pos = railPos.relative(travelDirection);
-        Optional<Block> opt1 = blockCompat.getBlockIfLoaded(world, rail1Pos.x(), rail1Pos.y(), rail1Pos.z());
-        if (!opt1.isPresent()) {
-            return;
-        }
-        Block rail1 = opt1.get();
-        if (!blockCompat.isRail(rail1)) {
-            // When travelling flat into a descending junction, the switch rail sits 1 block lower.
-            if (!travelDirection.isSloped()) {
-                BlockPos dropPos = rail1Pos.down(1);
-                trySwitchRouterBlock(
-                        world, dropPos, incomingFacing, lineId, destIndex, registry, blockCompat, legacyRouterAdopter);
+        BlockPos cursor = railPos;
+        for (int step = 1; step <= maxSteps; step++) {
+            cursor = cursor.relative(travelDirection);
+            Optional<Block> opt = blockCompat.getBlockIfLoaded(world, cursor.x(), cursor.y(), cursor.z());
+            if (!opt.isPresent()) {
+                return;
             }
-            return;
-        }
+            Block nextRail = opt.get();
+            if (!blockCompat.isRail(nextRail)) {
+                // When travelling flat into a descending junction, the switch rail sits 1 block lower.
+                if (!travelDirection.isSloped()) {
+                    trySwitchRouterBlock(
+                            world, cursor.down(1), incomingFacing, lineId, destIndex, registry, blockCompat,
+                            legacyRouterAdopter);
+                }
+                return;
+            }
 
-        Direction switched1 = trySwitchRouterBlock(
-                world, rail1Pos, incomingFacing, lineId, destIndex, registry, blockCompat, legacyRouterAdopter);
-        Rail.Shape effectiveShape1 = switched1 != null
-                ? switched1.toRailShape()
-                : blockCompat.getRailShape(rail1).orElse(null);
+            Direction switched = trySwitchRouterBlock(
+                    world, cursor, incomingFacing, lineId, destIndex, registry, blockCompat, legacyRouterAdopter);
+            if (step == maxSteps) {
+                return;
+            }
+            Rail.Shape effectiveShape = switched != null
+                    ? switched.toRailShape()
+                    : blockCompat.getRailShape(nextRail).orElse(null);
 
-        // Stop before distance 2 if the rail at distance 1 redirects or changes slope.
-        if (effectiveShape1 != railShape) {
-            return;
-        }
-
-        // Distance 2 (only reached when rail 1 continues straight in the same shape)
-        BlockPos rail2Pos = rail1Pos.relative(travelDirection);
-        Optional<Block> opt2 = blockCompat.getBlockIfLoaded(world, rail2Pos.x(), rail2Pos.y(), rail2Pos.z());
-        if (!opt2.isPresent()) {
-            return;
-        }
-        Block rail2 = opt2.get();
-        if (blockCompat.isRail(rail2)) {
-            trySwitchRouterBlock(
-                    world, rail2Pos, incomingFacing, lineId, destIndex, registry, blockCompat, legacyRouterAdopter);
-        } else if (!travelDirection.isSloped()) {
-            trySwitchRouterBlock(
-                    world, rail2Pos.down(1), incomingFacing, lineId, destIndex, registry, blockCompat,
-                    legacyRouterAdopter);
+            // Stop scanning further if this rail redirects or changes slope.
+            if (effectiveShape != railShape) {
+                return;
+            }
         }
     }
 
@@ -230,6 +274,7 @@ public final class CartPhysics {
             Direction travelDirection,
             UUID lineId,
             int destIndex,
+            int maxSteps,
             MetroRegistry registry,
             BlockCompat blockCompat,
             BiFunction<Block, UUID, Optional<MetroRouter>> legacyRouterAdopter) {
@@ -274,10 +319,12 @@ public final class CartPhysics {
         // Safe fallback when cart velocity still has a diagonal component on a straight rail.
         if (railShape == Rail.Shape.EAST_WEST) {
             switchLinearRouters(
-                    world, railPos, railShape, velX, lineId, destIndex, registry, blockCompat, legacyRouterAdopter);
+                    world, railPos, railShape, velX, lineId, destIndex, maxSteps, registry, blockCompat,
+                    legacyRouterAdopter);
         } else if (railShape == Rail.Shape.NORTH_SOUTH) {
             switchLinearRouters(
-                    world, railPos, railShape, velZ, lineId, destIndex, registry, blockCompat, legacyRouterAdopter);
+                    world, railPos, railShape, velZ, lineId, destIndex, maxSteps, registry, blockCompat,
+                    legacyRouterAdopter);
         }
     }
 

@@ -60,6 +60,10 @@ class FareCalculatorTest {
         assertEquals(10, localQuote.itemAmount());
 
         // Case-insensitive per-line lookup ("express" matches "Express")
+        assertEquals(12.5, config.priceForLine("Express"), 1e-9);
+        assertEquals(12.5, config.priceForLine("express"), 1e-9);
+        assertEquals(12.5, config.priceForLine("EXPRESS"), 1e-9);
+        assertEquals(5.0, config.priceForLine("UnknownLine"), 1e-9);
         MetroLine express = new MetroLine(UUID.randomUUID(), "express", LineMode.NORMAL, 0.8, null);
         List<MetroStation> expressStations = createStations(express.id(), 3);
         FareQuote expressQuote = FareCalculator.calculate(

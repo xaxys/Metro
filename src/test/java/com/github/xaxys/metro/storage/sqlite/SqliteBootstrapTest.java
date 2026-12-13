@@ -7,9 +7,14 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
 import java.sql.Connection;
+import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.UUID;
+
+import com.github.xaxys.metro.storage.StorageLogger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -121,5 +126,48 @@ class SqliteBootstrapTest {
                         dbFile, StorageConfig.SqliteSyncMode.NORMAL,
                         SqliteBootstrap.BUSY_TIMEOUT_MILLIS, () -> false));
         assertEquals("storage.error.sqlite-driver-missing", ex.errorKey());
+    }
+
+    @Test
+    void tamperedNullSchemaVersionAndNullEntityColumnThrowStorageExceptionInsteadOfNpe() throws Exception {
+        // 1. Tampered schema_meta table allowing NULL schema_version
+        Path nullSchemaDb = tempDir.resolve("null-schema.db");
+        try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + nullSchemaDb.toAbsolutePath());
+             Statement stmt = conn.createStatement()) {
+            stmt.execute("CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT)");
+            stmt.execute("INSERT INTO schema_meta (key, value) VALUES ('schema_version', NULL)");
+        }
+        StorageException schemaEx = assertThrows(StorageException.class, () ->
+                SqliteBootstrap.open(
+                        nullSchemaDb, StorageConfig.SqliteSyncMode.NORMAL,
+                        SqliteBootstrap.BUSY_TIMEOUT_MILLIS, SqliteDriverProbe.DEFAULT));
+        assertEquals("storage.error.schema-corrupt", schemaEx.errorKey());
+
+        // 2. Tampered metro_lines table with NULL name column -> throws StorageException, not NPE
+        Path nullColDb = tempDir.resolve("null-col.db");
+        try (SqliteMetroStorage init = SqliteMetroStorage.open(
+                nullColDb, StorageConfig.defaults(), StorageLogger.NOOP)) {
+            assertNotNull(init);
+        }
+        try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + nullColDb.toAbsolutePath());
+             Statement stmt = conn.createStatement()) {
+            stmt.execute("PRAGMA foreign_keys=OFF");
+            stmt.execute("DROP TABLE metro_lines");
+            stmt.execute("CREATE TABLE metro_lines (id TEXT PRIMARY KEY, name TEXT, mode TEXT, speed REAL, creator_uuid TEXT)");
+            stmt.execute("INSERT INTO metro_lines (id, name, mode, speed, creator_uuid) VALUES ('"
+                    + UUID.randomUUID() + "', NULL, 'NORMAL', 0.4, NULL)");
+        }
+        try (SqliteMetroStorage storage = SqliteMetroStorage.open(
+                nullColDb, StorageConfig.defaults(), StorageLogger.NOOP)) {
+            StorageException rowEx = assertThrows(StorageException.class, storage::loadAll);
+            assertEquals("storage.error.sqlite-corrupt-row", rowEx.errorKey());
+        }
+
+        // 3. Dead pre-3.8 org.sqlite.NativeDB frame must not trigger driver-load fallback
+        SQLException fakeNativeDbErr = new SQLException("ordinary sqlite error");
+        fakeNativeDbErr.setStackTrace(new StackTraceElement[] {
+                new StackTraceElement("org.sqlite.NativeDB", "open", "NativeDB.java", 1)
+        });
+        assertFalse(SqliteBootstrap.isDriverOrNativeLoadFailure(fakeNativeDbErr));
     }
 }

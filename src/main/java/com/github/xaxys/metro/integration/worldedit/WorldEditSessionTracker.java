@@ -67,7 +67,7 @@ public final class WorldEditSessionTracker {
         if (!snapshot.isTrackedPackedPosition(worldId, packed)) {
             return true;
         }
-        if (protectMode && !actorCanDestroy && snapshot.isTrackedPackedSignPosition(worldId, packed)) {
+        if (protectMode && !actorCanDestroy && snapshot.isTrackedPackedProtectedPosition(worldId, packed)) {
             if (notifyProtected != null && protectedNotified.compareAndSet(false, true)) {
                 try {
                     notifyProtected.run();

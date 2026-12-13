@@ -47,6 +47,7 @@ import org.bukkit.block.data.BlockData;
 import org.bukkit.block.data.Rail;
 import org.bukkit.block.data.type.RedstoneRail;
 import org.bukkit.entity.Entity;
+import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Minecart;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Villager;
@@ -88,6 +89,7 @@ import com.github.xaxys.metro.model.MetroPlatform;
 import com.github.xaxys.metro.model.MetroRouter;
 import com.github.xaxys.metro.model.MetroStation;
 import com.github.xaxys.metro.model.PlatformBound;
+import com.github.xaxys.metro.model.RouterRule;
 import com.github.xaxys.metro.service.AuditGateway;
 import com.github.xaxys.metro.service.ProtectionGateway;
 import com.github.xaxys.metro.state.MetroRegistry;
@@ -444,13 +446,19 @@ class CartServiceTest {
         cartService.onVehicleEnter(new VehicleEnterEvent(cart.mock, player));
 
         cart.velocity = new Vector(0.4, 0.0, 0.0);
+        Location lastAllowed = new Location(world, 5.8, 64.0, 0.5);
         cartService.onVehicleMove(new VehicleMoveEvent(
-                cart.mock, new Location(world, 5.8, 64.0, 0.5), new Location(world, 6.2, 64.0, 0.5)));
+                cart.mock, lastAllowed, new Location(world, 6.2, 64.0, 0.5)));
 
         assertTrue(cart.dead);
         assertTrue(cart.ejected);
         assertNull(cartService.activeTrip(cart.id));
         assertNull(registry.asyncSnapshot().trip(player.getUniqueId()));
+        org.mockito.ArgumentCaptor<Location> tpCaptor = org.mockito.ArgumentCaptor.forClass(Location.class);
+        verify(player, times(1)).teleport(tpCaptor.capture());
+        assertEquals(5.8, tpCaptor.getValue().getX(), 1e-6, "Rider must be teleported back to last permitted location");
+        assertEquals(64.0, tpCaptor.getValue().getY(), 1e-6);
+        assertEquals(0.5, tpCaptor.getValue().getZ(), 1e-6);
     }
 
     @Test
@@ -622,6 +630,209 @@ class CartServiceTest {
         assertFalse(expectedZh.contains(enPrompt));
     }
 
+    @Test
+    void waitingCartRejectsHijackAndRefundsUnstartedBoardingDecisionAcrossTerminationPaths() {
+        Player alice = mockPlayer("Alice", true);
+        Player bob = mockPlayer("Bob", true);
+        AtomicInteger refundCount = new AtomicInteger(0);
+        cartService.setBoardingGatekeeper((p, l, o, plat, d) -> BoardingDecision.allow(refundCount::incrementAndGet));
+
+        // 1. Stranger cannot hijack Alice's paid waiting cart; idle timeout refunds once.
+        MockCart cart1 = installSpawnedCart();
+        assertTrue(cartService.spawnAtPlatform(alice, platA));
+        VehicleEnterEvent hijack = new VehicleEnterEvent(cart1.mock, bob);
+        cartService.onVehicleEnter(hijack);
+        assertTrue(hijack.isCancelled(), "Non-spawner must not hijack a waiting cart");
+        assertFalse(cartService.activeTrip(cart1.id).isStarted());
+        assertEquals(0, refundCount.get());
+
+        scheduler.advanceTicks(15 * 20);
+        assertTrue(cart1.dead);
+        assertEquals(1, refundCount.get(), "Idle timeout of unboarded waiting cart must refund once");
+
+        // 2. Destroying an unboarded waiting cart refunds once.
+        MockCart cart2 = installSpawnedCart();
+        assertTrue(cartService.spawnAtPlatform(alice, platA));
+        cartService.onVehicleDestroy(new VehicleDestroyEvent(cart2.mock, alice));
+        assertTrue(cart2.dead);
+        assertEquals(2, refundCount.get(), "Destroy of unboarded waiting cart must refund once");
+
+        // 3. Admin platform removal cancels unboarded waiting cart and refunds once.
+        MockCart cart3 = installSpawnedCart();
+        assertTrue(cartService.spawnAtPlatform(alice, platA));
+        cartService.cancelTripsForPlatform(platA.id());
+        assertTrue(cart3.dead);
+        assertEquals(3, refundCount.get(), "Platform cancellation of unboarded waiting cart must refund once");
+
+        // 4. Spawner quitting before boarding removes waiting cart and refunds once.
+        MockCart cart4 = installSpawnedCart();
+        assertTrue(cartService.spawnAtPlatform(alice, platA));
+        cartService.handlePlayerQuit(alice.getUniqueId());
+        assertTrue(cart4.dead);
+        assertEquals(4, refundCount.get(), "Spawner quit before boarding must refund once");
+
+        // 5. Plugin shutdown before boarding refunds once.
+        MockCart cart5 = installSpawnedCart();
+        assertTrue(cartService.spawnAtPlatform(alice, platA));
+        cartService.shutdown();
+        assertTrue(cart5.dead);
+        assertEquals(5, refundCount.get(), "Shutdown of unboarded waiting cart must refund once");
+
+        // 6. Once spawner actually boards, subsequent cancel/destroy must NOT refund.
+        cartService.start();
+        MockCart cart6 = installSpawnedCart();
+        assertTrue(cartService.spawnAtPlatform(alice, platA));
+        cart6.passengers.add(alice);
+        VehicleEnterEvent legitBoard = new VehicleEnterEvent(cart6.mock, alice);
+        cartService.onVehicleEnter(legitBoard);
+        assertFalse(legitBoard.isCancelled());
+        assertTrue(cartService.activeTrip(cart6.id).isStarted());
+        cartService.onVehicleDestroy(new VehicleDestroyEvent(cart6.mock, alice));
+        assertEquals(5, refundCount.get(), "Started trip must never refund fare after boarding");
+
+        // 7. Free-pass waiting cart (e.g. metro.fare.free) also blocks non-spawner hijack.
+        cartService.setBoardingGatekeeper((p, l, o, plat, d) -> BoardingDecision.allow());
+        MockCart cart7 = installSpawnedCart();
+        assertTrue(cartService.spawnAtPlatform(alice, platA));
+        VehicleEnterEvent freeHijack = new VehicleEnterEvent(cart7.mock, bob);
+        cartService.onVehicleEnter(freeHijack);
+        assertTrue(freeHijack.isCancelled(), "Non-spawner must not hijack a free-pass waiting cart");
+    }
+
+    @Test
+    void waitingAndArrivedCartsStayStationaryCancelPlayerCollisionsAndSnapOnOvershoot() {
+        Player alice = mockPlayer("Alice", true);
+        Player bystander = mockPlayer("Bystander", true);
+        MockCart cart = installSpawnedCart();
+        assertTrue(cartService.spawnAtPlatform(alice, platA));
+
+        assertEquals(0.0, cart.maxSpeed, 1e-9, "Waiting cart maxSpeed must be 0.0 to prevent powered-rail creep");
+        assertEquals(0.0, cart.velocity.length(), 1e-9);
+
+        // Player pushing a waiting cart must be cancelled completely.
+        VehicleEntityCollisionEvent waitBump = new VehicleEntityCollisionEvent(cart.mock, bystander);
+        cartService.onVehicleEntityCollision(waitBump);
+        assertTrue(waitBump.isCancelled());
+        assertTrue(waitBump.isCollisionCancelled());
+        assertTrue(waitBump.isPickupCancelled());
+
+        // Boarding restores configured defaultSpeed.
+        cart.passengers.add(alice);
+        cartService.onVehicleEnter(new VehicleEnterEvent(cart.mock, alice));
+        assertEquals(configRef.get().cart().defaultSpeed(), cart.maxSpeed, 1e-9);
+
+        // Fast cart overshoots Gamma P1 rail (20, 64, 0) from x=19.2 to x=21.8 in one tick.
+        cart.location = new Location(world, 21.8, 64.0, 0.5);
+        cart.velocity = new Vector(2.0, 0.0, 0.0);
+        cartService.onVehicleMove(new VehicleMoveEvent(
+                cart.mock, new Location(world, 19.2, 64.0, 0.5), new Location(world, 21.8, 64.0, 0.5)));
+
+        assertTrue(cartService.activeTrip(cart.id).isArrived());
+        assertEquals(0.0, cart.maxSpeed, 1e-9, "Arrived cart maxSpeed must be 0.0");
+        assertEquals(0.0, cart.velocity.length(), 1e-9, "Arrived cart velocity must be zeroed");
+        assertEquals(20.5, cart.location.getX(), 1e-6, "Overshot arrival must snap cart X to platform rail center");
+        assertEquals(64.0625, cart.location.getY(), 1e-6, "Overshot arrival must snap cart Y to platform rail");
+        assertEquals(0.5, cart.location.getZ(), 1e-6, "Overshot arrival must snap cart Z to platform rail center");
+
+        // Player pushing an arrived cart must also be cancelled.
+        VehicleEntityCollisionEvent arrivedBump = new VehicleEntityCollisionEvent(cart.mock, bystander);
+        cartService.onVehicleEntityCollision(arrivedBump);
+        assertTrue(arrivedBump.isCancelled());
+        assertTrue(arrivedBump.isCollisionCancelled());
+        assertTrue(arrivedBump.isPickupCancelled());
+    }
+
+    @Test
+    void arrivalSnapHandlesSpigotOccupiedTeleportRejectionAndRemountDenialCleanly() {
+        // 1. Live Spigot/Paper CraftEntity#teleport rejects occupied minecarts (returns false while passengers != empty).
+        Player alice = mockPlayer("Alice", true);
+        List<String> activity = new ArrayList<String>();
+        cartService.addPlatformActivityListener(recordingListener(activity));
+
+        MockCart cart = installSpawnedCart();
+        cart.allowOccupiedTeleport = false;
+        cart.dispatchVehicleEvents = true;
+        assertTrue(cartService.spawnAtPlatform(alice, platA));
+        cart.passengers.add(alice);
+        cartService.onVehicleEnter(new VehicleEnterEvent(cart.mock, alice));
+
+        // Fast overshoot past Gamma P1 (20, 64, 0)
+        cart.location = new Location(world, 21.8, 64.0, 0.5);
+        cart.velocity = new Vector(2.0, 0.0, 0.0);
+        cartService.onVehicleMove(new VehicleMoveEvent(
+                cart.mock, new Location(world, 19.2, 64.0, 0.5), new Location(world, 21.8, 64.0, 0.5)));
+
+        assertTrue(cartService.activeTrip(cart.id) != null, "Temporary snap eject must NOT end the arrived trip");
+        assertTrue(cartService.activeTrip(cart.id).isArrived());
+        assertFalse(cartService.activeTrip(cart.id).isEnded());
+        assertFalse(cartService.activeTrip(cart.id).isSnapping());
+        assertEquals(20.5, cart.location.getX(), 1e-6, "Cart must snap to rail center after temporary eject");
+        assertEquals(64.0625, cart.location.getY(), 1e-6);
+        assertEquals(0.5, cart.location.getZ(), 1e-6);
+        assertTrue(cart.passengers.contains(alice), "Rider must be re-mounted onto the snapped cart");
+        verify(alice, times(1)).teleport(any(Location.class));
+        assertEquals(
+                Arrays.asList("waiting:" + platA.id(), "departed:" + platA.id(), "arrived:" + platC1.id()),
+                activity);
+
+        // 2. If another plugin denies re-mounting during arrival snap, clean up arrived cart gracefully.
+        cartService.cancelTripsForLine(line.id());
+        activity.clear();
+        Player bob = mockPlayer("Bob", true);
+        MockCart cart2 = installSpawnedCart();
+        cart2.allowOccupiedTeleport = false;
+        cart2.dispatchVehicleEvents = true;
+        assertTrue(cartService.spawnAtPlatform(bob, platA));
+        cart2.passengers.add(bob);
+        cartService.onVehicleEnter(new VehicleEnterEvent(cart2.mock, bob));
+        cart2.allowAddPassenger = false; // Protection plugin denies re-mount on arrival snap
+
+        cart2.location = new Location(world, 21.8, 64.0, 0.5);
+        cart2.velocity = new Vector(2.0, 0.0, 0.0);
+        cartService.onVehicleMove(new VehicleMoveEvent(
+                cart2.mock, new Location(world, 19.2, 64.0, 0.5), new Location(world, 21.8, 64.0, 0.5)));
+
+        assertEquals(20.5, cart2.location.getX(), 1e-6);
+        assertNull(cartService.activeTrip(cart2.id), "Empty cart after rejected re-mount must clean up trip state");
+        assertEquals(
+                Arrays.asList("waiting:" + platA.id(), "departed:" + platA.id(),
+                        "arrived:" + platC1.id(), "cleared:" + platC1.id()),
+                activity);
+        scheduler.advanceTicks(1);
+        assertTrue(cart2.dead, "Empty cart after rejected re-mount must be removed on next tick");
+    }
+
+    @Test
+    void accelerationBoostFromSlowToHighSpeedSwitchesUpcomingCurvedRouterInSameTick() {
+        // Configure fast line (3.5 blocks/tick) with short adjust/buffer so lookahead boosts immediately.
+        setCartConfig(new CartConfig(0.4, 4.0, 0.6, 1.2, 4, 2, 15, 40, false, CartConfig.AnnounceMode.ACTIONBAR));
+        registry.commit(registry.planSetLineSpeed(line.id(), 3.5, 4.0));
+
+        // Router at x=6 (distance 3 from x=3) has sign at (5, 62, 0) facing WEST, rule "2E" (EAST_WEST for Gamma=2).
+        // Its rail block at (6, 64, 0) is currently left CURVED (NORTH_WEST) from a previous train!
+        registry.commit(registry.planCreateRouter(
+                UUID.randomUUID(), line.id(), new BlockPos(WORLD_ID, 5, 62, 0), Direction.WEST,
+                Arrays.asList(RouterRule.parse("2E"), RouterRule.empty())));
+        AtomicReference<Rail.Shape> routerRailShape = putSwitchableRail(6, 64, 0, Rail.Shape.NORTH_WEST);
+
+        Player rider = mockPlayer("Flash", true);
+        MockCart cart = installSpawnedCart();
+        assertTrue(cartService.spawnAtPlatform(rider, platA));
+        cart.passengers.add(rider);
+        cartService.onVehicleEnter(new VehicleEnterEvent(cart.mock, rider));
+
+        // Cart enters powered rail at x=3 moving slowly at 0.4 (pre-boost switch lookahead = 2 -> only reaches x=5).
+        // Step 5 predicts straight-through at x=6 and boosts velocity from 0.4 -> 3.5; post-boost pass MUST switch x=6!
+        cart.maxSpeed = 0.4;
+        cart.velocity = new Vector(0.4, 0.0, 0.0);
+        cartService.onVehicleMove(new VehicleMoveEvent(
+                cart.mock, new Location(world, 2.8, 64.0, 0.5), new Location(world, 3.2, 64.0, 0.5)));
+
+        assertEquals(3.5, cart.maxSpeed, 1e-9, "Cart must boost to 3.5 on clear straightaway");
+        assertEquals(Rail.Shape.EAST_WEST, routerRailShape.get(),
+                "Curved router at distance 3 must be switched in the SAME tick after boosting 0.4 -> 3.5");
+    }
+
     private void setCartConfig(CartConfig cartConfig) {
         MetroConfig base = configRef.get();
         configRef.set(new MetroConfig(
@@ -704,12 +915,28 @@ class CartServiceTest {
             if (!holder.allowAddPassenger) {
                 return false;
             }
-            holder.passengers.add(inv.getArgument(0));
+            Entity passenger = inv.getArgument(0);
+            if (holder.dispatchVehicleEvents) {
+                VehicleEnterEvent enterEvent = new VehicleEnterEvent(cart, passenger);
+                cartService.onVehicleEnter(enterEvent);
+                if (enterEvent.isCancelled()) {
+                    return false;
+                }
+            }
+            holder.passengers.add(passenger);
             return true;
         });
         when(cart.eject()).thenAnswer(inv -> {
             holder.ejected = true;
+            List<Entity> prev = new ArrayList<Entity>(holder.passengers);
             holder.passengers.clear();
+            if (holder.dispatchVehicleEvents) {
+                for (Entity p : prev) {
+                    if (p instanceof LivingEntity) {
+                        cartService.onVehicleExit(new VehicleExitEvent(cart, (LivingEntity) p));
+                    }
+                }
+            }
             return true;
         });
         when(cart.isDead()).thenAnswer(inv -> holder.dead);
@@ -728,7 +955,27 @@ class CartServiceTest {
             holder.maxSpeed = inv.getArgument(0);
             return null;
         }).when(cart).setMaxSpeed(anyDouble());
+        when(cart.teleport(any(Location.class))).thenAnswer(inv -> {
+            if (!holder.allowOccupiedTeleport && !holder.passengers.isEmpty()) {
+                return false;
+            }
+            holder.location = ((Location) inv.getArgument(0)).clone();
+            return true;
+        });
         return holder;
+    }
+
+    private AtomicReference<Rail.Shape> putSwitchableRail(int x, int y, int z, Rail.Shape initialShape) {
+        final AtomicReference<Rail.Shape> shapeRef = new AtomicReference<Rail.Shape>(initialShape);
+        Rail data = mock(Rail.class);
+        when(data.getShape()).thenAnswer(inv -> shapeRef.get());
+        when(data.getShapes()).thenReturn(EnumSet.allOf(Rail.Shape.class));
+        doAnswer(inv -> {
+            shapeRef.set(inv.getArgument(0));
+            return null;
+        }).when(data).setShape(any(Rail.Shape.class));
+        blocks.put(new BlockPos(WORLD_ID, x, y, z), mockBlock(x, y, z, Material.RAIL, data));
+        return shapeRef;
     }
 
     private void putPoweredRail(int x, int y, int z, Rail.Shape shape, boolean powered) {
@@ -772,6 +1019,8 @@ class CartServiceTest {
         boolean dead;
         boolean ejected;
         boolean allowAddPassenger = true;
+        boolean allowOccupiedTeleport = true;
+        boolean dispatchVehicleEvents;
     }
 
     private static final class FakeScheduler implements SchedulerAdapter {

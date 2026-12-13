@@ -207,4 +207,29 @@ class SignListenerTest {
         verify(builder).sendMessage(eq(expectedUnsupported));
         assertNull(harness.registry.platformAtSign(new BlockPos(harness.worldId, 12, 65, 12)));
     }
+
+    @Test
+    void externalPsdSignPositionGuardPreventsOverlappingMetroSignCreation() {
+        Player builder = harness.mockPlayer("Builder", true, true, true);
+        harness.putRail(25, 64, 25);
+        Block psdOccupied = harness.putWallSign(25, 65, 25, BlockFace.NORTH);
+        BlockPos psdPos = new BlockPos(harness.worldId, 25, 65, 25);
+
+        SignListener guarded = new SignListener(
+                harness.metroService,
+                harness.registry,
+                signAccess,
+                harness.configRef::get,
+                harness.messages,
+                harness.scheduler,
+                pos -> psdPos.equals(pos));
+
+        SignChangeEvent event = new SignChangeEvent(
+                psdOccupied, builder, new String[] {"[Metro]", "Red", "0E", "Overlap"});
+        guarded.onSignChange(event);
+
+        assertTrue(event.isCancelled(), "SignListener must cancel edits on registered PSD sign positions");
+        assertNull(harness.registry.platformAtSign(psdPos),
+                "Overlapping Metro platform must not be registered on a PSD sign position");
+    }
 }

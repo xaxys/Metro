@@ -328,6 +328,52 @@ class BitcaskStoreTest {
         }
     }
 
+    @Test
+    void compactRecoveryReopensChannelWhenMoveAndTempDeleteBothFail() throws IOException {
+        Path wal = tempDir.resolve("compact-fail.wal");
+        try (BitcaskStore store = BitcaskStore.open(wal)) {
+            store.put("L:1", utf8("v1"));
+            store.put("L:1", utf8("v2"));
+
+            BitcaskStore.CompactFileOps failingOps = new BitcaskStore.CompactFileOps() {
+                private int deleteCalls;
+
+                @Override
+                public void moveReplace(Path source, Path target) throws IOException {
+                    throw new IOException("simulated-move-locked");
+                }
+
+                @Override
+                public void deleteIfExists(Path path) throws IOException {
+                    deleteCalls++;
+                    if (deleteCalls > 1) {
+                        throw new IOException("simulated-tmp-delete-locked");
+                    }
+                    Files.deleteIfExists(path);
+                }
+            };
+
+            IOException thrown = assertThrows(IOException.class, () -> store.compactWithOps(failingOps));
+            assertEquals("simulated-move-locked", thrown.getMessage());
+            assertEquals(1, thrown.getSuppressed().length,
+                    "Failed temp cleanup must be attached as suppressed exception");
+            assertEquals("simulated-tmp-delete-locked", thrown.getSuppressed()[0].getMessage());
+            assertFalse(store.isClosed(), "Store must reopen original channel cleanly after failed compaction");
+
+            // Subsequent writes MUST succeed (never NPE on null channel!)
+            store.put("L:2", utf8("after-failed-compact"));
+            assertArrayEquals(utf8("v2"), store.get("L:1"));
+            assertArrayEquals(utf8("after-failed-compact"), store.get("L:2"));
+        }
+
+        // Remove leftover temp file if still present and verify durability on reopen
+        Files.deleteIfExists(tempDir.resolve("compact-fail.wal.compact"));
+        try (BitcaskStore reopened = BitcaskStore.open(wal)) {
+            assertArrayEquals(utf8("v2"), reopened.get("L:1"));
+            assertArrayEquals(utf8("after-failed-compact"), reopened.get("L:2"));
+        }
+    }
+
     private static byte[] utf8(String text) {
         return text.getBytes(StandardCharsets.UTF_8);
     }

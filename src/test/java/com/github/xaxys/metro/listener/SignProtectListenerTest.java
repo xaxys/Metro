@@ -136,12 +136,36 @@ class SignProtectListenerTest {
         listener.onBlockBreak(breakPillar);
 
         assertFalse(breakPillar.isCancelled());
+        // HIGH phase performs zero state mutations until MONITOR confirms event survived HIGHEST!
+        assertNotNull(harness.registry.platformAtSign(northSignPos));
+        assertNotNull(harness.registry.platformAtSign(southSignPos));
+
+        listener.onBlockBreakMonitor(breakPillar);
         assertNull(harness.registry.platformAtSign(northSignPos));
         assertNull(harness.registry.platformAtSign(southSignPos));
         assertNull(harness.registry.lineByName("Green"),
                 "Removing last station via physical break must auto-delete empty line");
         assertNull(harness.registry.routerAtSign(routerSignPos),
                 "Auto-deleting empty line must cascade-delete its routers");
+    }
+
+    @Test
+    void highestPriorityCancellationBetweenHighAndMonitorLeavesDatabaseIntact() {
+        Player admin = harness.mockPlayer("Admin", true, true, true);
+        BlockBreakEvent breakPillar = new BlockBreakEvent(pillarBlock, admin);
+
+        // HIGH passes (admin has metro.destroy and protection allows)
+        listener.onBlockBreak(breakPillar);
+        assertFalse(breakPillar.isCancelled());
+
+        // Another plugin (spawn protection / anti-grief) cancels at HIGHEST before MONITOR!
+        breakPillar.setCancelled(true);
+
+        // MONITOR has ignoreCancelled=true so Bukkit does not invoke it -> DB remains 100% intact!
+        assertNotNull(harness.registry.platformAtSign(northSignPos));
+        assertNotNull(harness.registry.platformAtSign(southSignPos));
+        assertNotNull(harness.registry.lineByName("Green"));
+        assertNotNull(harness.registry.routerAtSign(routerSignPos));
     }
 
     @Test
@@ -286,6 +310,7 @@ class SignProtectListenerTest {
         BlockBreakEvent allowedBreak = new BlockBreakEvent(ceilingSupport, admin);
         hangingListener.onBlockBreak(allowedBreak);
         assertFalse(allowedBreak.isCancelled());
+        hangingListener.onBlockBreakMonitor(allowedBreak);
         assertNull(harness.registry.platformAtSign(hangingPos));
     }
 }

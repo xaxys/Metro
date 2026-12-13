@@ -35,6 +35,14 @@ public interface TripCancelHook {
     void cancelTripsForLine(UUID lineId);
 
     /**
+     * Cancels all active trips and waiting carts belonging to {@code lineId}, optionally allowing
+     * synchronous chunk loading for admin command cleanup.
+     */
+    default void cancelTripsForLine(UUID lineId, boolean allowChunkLoad) {
+        cancelTripsForLine(lineId);
+    }
+
+    /**
      * Cancels active trips targeting or originating from {@code stationId} and waiting carts at its
      * platforms.
      *
@@ -43,11 +51,27 @@ public interface TripCancelHook {
     void cancelTripsForStation(UUID stationId);
 
     /**
+     * Cancels active trips targeting or originating from {@code stationId}, optionally allowing
+     * synchronous chunk loading for admin command cleanup.
+     */
+    default void cancelTripsForStation(UUID stationId, boolean allowChunkLoad) {
+        cancelTripsForStation(stationId);
+    }
+
+    /**
      * Cancels waiting carts or trips bound to {@code platformId}.
      *
      * @param platformId removed platform UUID
      */
     void cancelTripsForPlatform(UUID platformId);
+
+    /**
+     * Cancels waiting carts or trips bound to {@code platformId}, optionally allowing synchronous
+     * chunk loading for admin command cleanup.
+     */
+    default void cancelTripsForPlatform(UUID platformId, boolean allowChunkLoad) {
+        cancelTripsForPlatform(platformId);
+    }
 
     /**
      * Adapts a simple line-cancellation {@link Consumer} into a {@link TripCancelHook}.

@@ -192,7 +192,7 @@ public final class SqliteMetroStorage implements MetroStorage {
     }
 
     @Override
-    public synchronized Map<String, String> diagnostics() {
+    public Map<String, String> diagnostics() {
         Map<String, String> map = new LinkedHashMap<String, String>();
         map.put("backend", BACKEND_NAME);
         map.put("file", dbFile.toAbsolutePath().toString());
@@ -234,12 +234,12 @@ public final class SqliteMetroStorage implements MetroStorage {
             while (rs.next()) {
                 try {
                     UUID id = parseUuid(rs.getString(1));
-                    String name = rs.getString(2);
+                    String name = requireNonNullColumn(rs.getString(2));
                     LineMode mode = parseLineMode(rs.getString(3));
-                    double speed = rs.getDouble(4);
+                    double speed = requireDoubleColumn(rs, 4);
                     UUID creatorUuid = parseNullableUuid(rs.getString(5));
                     result.add(new MetroLine(id, name, mode, speed, creatorUuid));
-                } catch (MetroException | IllegalArgumentException e) {
+                } catch (MetroException | IllegalArgumentException | NullPointerException e) {
                     throw new StorageException("storage.error.sqlite-corrupt-row", e, "metro_lines");
                 }
             }
@@ -256,10 +256,10 @@ public final class SqliteMetroStorage implements MetroStorage {
                 try {
                     UUID id = parseUuid(rs.getString(1));
                     UUID lineId = parseUuid(rs.getString(2));
-                    int index = rs.getInt(3);
-                    String name = rs.getString(4);
+                    int index = requireIntColumn(rs, 3);
+                    String name = requireNonNullColumn(rs.getString(4));
                     result.add(new MetroStation(id, lineId, index, name));
-                } catch (MetroException | IllegalArgumentException e) {
+                } catch (MetroException | IllegalArgumentException | NullPointerException e) {
                     throw new StorageException("storage.error.sqlite-corrupt-row", e, "metro_stations");
                 }
             }
@@ -278,19 +278,19 @@ public final class SqliteMetroStorage implements MetroStorage {
                 try {
                     UUID id = parseUuid(rs.getString(1));
                     UUID stationId = parseUuid(rs.getString(2));
-                    int tagNumber = rs.getInt(3);
+                    int tagNumber = requireIntColumn(rs, 3);
                     BlockPos pos = new BlockPos(
                             parseUuid(rs.getString(4)),
-                            rs.getInt(5),
-                            rs.getInt(6),
-                            rs.getInt(7));
+                            requireIntColumn(rs, 5),
+                            requireIntColumn(rs, 6),
+                            requireIntColumn(rs, 7));
                     Direction signFacing = parseNullableDirection(rs.getString(8));
                     Direction launchDirection = parseRequiredDirection(rs.getString(9));
                     PlatformBound bound = parsePlatformBound(rs.getString(10));
                     UUID selectedDest = parseNullableUuid(rs.getString(11));
                     result.add(new MetroPlatform(
                             id, stationId, tagNumber, pos, signFacing, launchDirection, bound, selectedDest));
-                } catch (MetroException | IllegalArgumentException e) {
+                } catch (MetroException | IllegalArgumentException | NullPointerException e) {
                     throw new StorageException("storage.error.sqlite-corrupt-row", e, "metro_platforms");
                 }
             }
@@ -308,17 +308,17 @@ public final class SqliteMetroStorage implements MetroStorage {
                 try {
                     UUID id = parseUuid(rs.getString(1));
                     UUID lineId = parseUuid(rs.getString(2));
-                    int tagNumber = rs.getInt(3);
+                    int tagNumber = requireIntColumn(rs, 3);
                     BlockPos pos = new BlockPos(
                             parseUuid(rs.getString(4)),
-                            rs.getInt(5),
-                            rs.getInt(6),
-                            rs.getInt(7));
+                            requireIntColumn(rs, 5),
+                            requireIntColumn(rs, 6),
+                            requireIntColumn(rs, 7));
                     Direction facing = parseRequiredDirection(rs.getString(8));
-                    RouterRule rule1 = RouterRule.parse(rs.getString(9));
-                    RouterRule rule2 = RouterRule.parse(rs.getString(10));
+                    RouterRule rule1 = RouterRule.parse(requireNonNullColumn(rs.getString(9)));
+                    RouterRule rule2 = RouterRule.parse(requireNonNullColumn(rs.getString(10)));
                     result.add(new MetroRouter(id, lineId, tagNumber, pos, facing, rule1, rule2));
-                } catch (MetroException | IllegalArgumentException e) {
+                } catch (MetroException | IllegalArgumentException | NullPointerException e) {
                     throw new StorageException("storage.error.sqlite-corrupt-row", e, "metro_routers");
                 }
             }
@@ -335,13 +335,13 @@ public final class SqliteMetroStorage implements MetroStorage {
                 try {
                     BlockPos pos = new BlockPos(
                             parseUuid(rs.getString(1)),
-                            rs.getInt(2),
-                            rs.getInt(3),
-                            rs.getInt(4));
-                    String blockData = rs.getString(5);
-                    long openedAt = rs.getLong(6);
+                            requireIntColumn(rs, 2),
+                            requireIntColumn(rs, 3),
+                            requireIntColumn(rs, 4));
+                    String blockData = requireNonNullColumn(rs.getString(5));
+                    long openedAt = requireLongColumn(rs, 6);
                     result.add(new OpenDoorRecord(pos, blockData, openedAt));
-                } catch (IllegalArgumentException e) {
+                } catch (IllegalArgumentException | NullPointerException e) {
                     throw new StorageException("storage.error.sqlite-corrupt-row", e, "metro_open_doors");
                 }
             }
@@ -349,14 +349,19 @@ public final class SqliteMetroStorage implements MetroStorage {
         return result;
     }
 
-    private Map<String, String> loadMeta() throws SQLException {
+    private Map<String, String> loadMeta() throws SQLException, StorageException {
         Map<String, String> result = new LinkedHashMap<String, String>();
         try (PreparedStatement ps = connection.prepareStatement(
                 "SELECT key, value FROM schema_meta WHERE key <> ?")) {
             ps.setString(1, SqliteBootstrap.SCHEMA_VERSION_KEY);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
-                    result.put(rs.getString(1), rs.getString(2));
+                    String key = rs.getString(1);
+                    String value = rs.getString(2);
+                    if (key == null || value == null) {
+                        throw new StorageException("storage.error.sqlite-corrupt-row", "schema_meta");
+                    }
+                    result.put(key, value);
                 }
             }
         }
@@ -579,6 +584,37 @@ public final class SqliteMetroStorage implements MetroStorage {
         } else {
             ps.setString(index, value);
         }
+    }
+
+    private static String requireNonNullColumn(String raw) {
+        if (raw == null) {
+            throw new IllegalArgumentException("storage.error.null-column");
+        }
+        return raw;
+    }
+
+    private static int requireIntColumn(ResultSet rs, int index) throws SQLException {
+        int val = rs.getInt(index);
+        if (rs.wasNull()) {
+            throw new IllegalArgumentException("storage.error.null-column");
+        }
+        return val;
+    }
+
+    private static long requireLongColumn(ResultSet rs, int index) throws SQLException {
+        long val = rs.getLong(index);
+        if (rs.wasNull()) {
+            throw new IllegalArgumentException("storage.error.null-column");
+        }
+        return val;
+    }
+
+    private static double requireDoubleColumn(ResultSet rs, int index) throws SQLException {
+        double val = rs.getDouble(index);
+        if (rs.wasNull()) {
+            throw new IllegalArgumentException("storage.error.null-column");
+        }
+        return val;
     }
 
     private static UUID parseUuid(String raw) {

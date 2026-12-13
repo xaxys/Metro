@@ -227,6 +227,30 @@ class BukkitAdaptersTest {
     }
 
     @Test
+    void signAccessDispatcherProbesSideIndependentlyOfPlayerSignOpenEvent() throws Exception {
+        // Verify SignAccess dispatcher only probes Side (not PlayerSignOpenEvent) so Spigot 1.20.0
+        // still selects ModernSignAccess (with graceful no-op sign-open protector when the event is absent).
+        VersionedDispatcher<SignAccess> dispatcher = SignAccess.createDispatcher();
+        java.lang.reflect.Field candidatesField = VersionedDispatcher.class.getDeclaredField("candidates");
+        candidatesField.setAccessible(true);
+        java.util.List<?> candidates = (java.util.List<?>) candidatesField.get(dispatcher);
+        assertEquals(2, candidates.size());
+        Object modernCandidate = candidates.get(0);
+        java.lang.reflect.Field probesField = modernCandidate.getClass().getDeclaredField("probes");
+        probesField.setAccessible(true);
+        java.util.List<?> probes = (java.util.List<?>) probesField.get(modernCandidate);
+        assertEquals(1, probes.size(), "modern-v1_20 must probe only Side, not PlayerSignOpenEvent");
+
+        SelectionContext sp1200 = SelectionContext.of(
+                SemanticVersion.of(1, 20, 0), Collections.<String, String>emptyMap());
+        SignAccess resolved = dispatcher.require(sp1200);
+        assertEquals("legacy-v1_13", dispatcher.bindingStatus());
+        assertFalse(resolved.supportsWaxing());
+        assertEquals("modern-v1_20", dispatcher.attempts().get(0).candidateId());
+        assertEquals(VersionedDispatcher.Outcome.SKIPPED_PROBE, dispatcher.attempts().get(0).outcome());
+    }
+
+    @Test
     void soundCompatPlaysStringKeysAndIgnoresBlankKeys() {
         SoundCompat sounds = new SoundCompat();
         World world = mock(World.class);

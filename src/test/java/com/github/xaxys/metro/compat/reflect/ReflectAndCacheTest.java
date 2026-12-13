@@ -200,6 +200,19 @@ class ReflectAndCacheTest {
         ReflectException mismatch = assertThrows(ReflectException.class,
                 () -> Reflect.invokeCompatible(collectStrings.get(), target, "a", 123));
         assertEquals("compat.reflect.invoke", mismatch.code());
+
+        // Passing a typed subtype array (String[]) to an Object... varargs method must not throw ArrayStoreException
+        Optional<Method> collectObjects = Reflect.findMethod(OverloadTarget.class, "collect", Object[].class);
+        assertTrue(collectObjects.isPresent());
+        String[] typedArgs = new String[] {"x", "y"};
+        assertEquals("objects:2", Reflect.invokeCompatible(collectObjects.get(), target, (Object[]) typedArgs));
+
+        Optional<Method> joinMethod = Reflect.findMethod(BaseTarget.class, "join", String.class, String[].class);
+        assertTrue(joinMethod.isPresent());
+        BaseTarget baseTarget = new BaseTarget();
+        String[] joinTypedArgs = new String[] {"head", "tail1", "tail2"};
+        assertEquals("head:tail1:tail2",
+                Reflect.invokeCompatible(joinMethod.get(), baseTarget, (Object[]) joinTypedArgs));
     }
 
     @Test

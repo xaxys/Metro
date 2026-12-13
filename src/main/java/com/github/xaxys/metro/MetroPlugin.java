@@ -3,6 +3,7 @@ package com.github.xaxys.metro;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -475,16 +476,19 @@ public final class MetroPlugin extends JavaPlugin {
                 if (touched == null || touched.isEmpty() || metroService == null) {
                     return;
                 }
+                Set<BlockPos> expanded = expandWithAttachedSignNeighbors(touched);
                 MetroConfig activeConfig = config;
                 String actorName = activeConfig != null
                         ? activeConfig.integration().coreProtectActorName()
                         : IntegrationConfig.DEFAULT_COREPROTECT_ACTOR;
-                OperationReport report = metroService.reconcileDestroyedPositions(actorName, touched, false);
+                OperationReport report = metroService.reconcileDestroyedPositions(actorName, expanded, false);
+                int psdRemoved = 0;
                 if (psdManager != null) {
-                    psdManager.reconcileOrphans(false);
+                    psdRemoved += psdManager.reconcileDestroyedPositions(expanded);
+                    psdRemoved += psdManager.reconcileOrphans(false);
                     psdManager.refreshAllSigns(false);
                 }
-                int removed = report.totalMissing() + report.totalCleared();
+                int removed = report.totalMissing() + report.totalCleared() + psdRemoved;
                 int refreshed = report.totalUpdated();
                 if (messages != null && (removed > 0 || refreshed > 0)) {
                     messages.log(
@@ -498,6 +502,22 @@ public final class MetroPlugin extends JavaPlugin {
         };
     }
 
+    private static Set<BlockPos> expandWithAttachedSignNeighbors(Set<BlockPos> touched) {
+        Set<BlockPos> expanded = new LinkedHashSet<BlockPos>(touched.size() * 6);
+        for (BlockPos pos : touched) {
+            if (pos == null) {
+                continue;
+            }
+            expanded.add(pos);
+            expanded.add(pos.offset(1, 0, 0));
+            expanded.add(pos.offset(-1, 0, 0));
+            expanded.add(pos.offset(0, 0, 1));
+            expanded.add(pos.offset(0, 0, -1));
+            expanded.add(pos.down(1));
+        }
+        return expanded;
+    }
+
     private void registerListeners(Supplier<MetroConfig> configSupplier, SchedulerAdapter scheduler) {
         PluginManager pm = getServer().getPluginManager();
         pm.registerEvents(
@@ -507,7 +527,8 @@ public final class MetroPlugin extends JavaPlugin {
                         this.compatLayer.signAccess(),
                         configSupplier,
                         this.messages,
-                        scheduler),
+                        scheduler,
+                        pos -> psdManager != null && psdManager.isPsdSignPosition(pos)),
                 this);
         pm.registerEvents(
                 new InteractListener(
@@ -605,6 +626,7 @@ public final class MetroPlugin extends JavaPlugin {
                         }
                         if (lineId != null) {
                             psdManager.gateService().refreshGatesForLine(lineId, true);
+                            psdManager.signalService().refreshSignalsForLine(lineId, true);
                         } else {
                             psdManager.refreshAllSigns(true);
                         }

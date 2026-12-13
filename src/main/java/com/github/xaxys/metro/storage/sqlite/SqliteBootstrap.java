@@ -177,7 +177,7 @@ public final class SqliteBootstrap {
             }
             for (StackTraceElement frame : current.getStackTrace()) {
                 String cls = frame.getClassName();
-                if ("org.sqlite.SQLiteJDBCLoader".equals(cls) || "org.sqlite.NativeDB".equals(cls)) {
+                if ("org.sqlite.SQLiteJDBCLoader".equals(cls)) {
                     return true;
                 }
             }
@@ -260,6 +260,9 @@ public final class SqliteBootstrap {
                     return null;
                 }
                 String raw = rs.getString(1);
+                if (raw == null) {
+                    throw new StorageException("storage.error.schema-corrupt", "null");
+                }
                 try {
                     return Integer.valueOf(Integer.parseInt(raw.trim()));
                 } catch (NumberFormatException e) {

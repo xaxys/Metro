@@ -1,6 +1,7 @@
 package com.github.xaxys.metro.listener;
 
 import java.util.Objects;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 import org.bukkit.World;
@@ -42,6 +43,7 @@ public final class SignListener implements Listener {
     private final Supplier<MetroConfig> configSupplier;
     private final MessageService messages;
     private final SchedulerAdapter scheduler;
+    private final Predicate<BlockPos> externalSignPositionGuard;
 
     public SignListener(
             MetroService metroService,
@@ -50,12 +52,26 @@ public final class SignListener implements Listener {
             Supplier<MetroConfig> configSupplier,
             MessageService messages,
             SchedulerAdapter scheduler) {
+        this(metroService, registry, signAccess, configSupplier, messages, scheduler, null);
+    }
+
+    public SignListener(
+            MetroService metroService,
+            MetroRegistry registry,
+            SignAccess signAccess,
+            Supplier<MetroConfig> configSupplier,
+            MessageService messages,
+            SchedulerAdapter scheduler,
+            Predicate<BlockPos> externalSignPositionGuard) {
         this.metroService = Objects.requireNonNull(metroService, "metroService");
         this.registry = Objects.requireNonNull(registry, "registry");
         this.signAccess = Objects.requireNonNull(signAccess, "signAccess");
         this.configSupplier = Objects.requireNonNull(configSupplier, "configSupplier");
         this.messages = Objects.requireNonNull(messages, "messages");
         this.scheduler = Objects.requireNonNull(scheduler, "scheduler");
+        this.externalSignPositionGuard = externalSignPositionGuard != null
+                ? externalSignPositionGuard
+                : pos -> false;
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
@@ -72,8 +88,8 @@ public final class SignListener implements Listener {
         final BlockPos signPos = new BlockPos(world.getUID(), block.getX(), block.getY(), block.getZ());
         Player player = event.getPlayer();
 
-        // Protect any already-registered Metro sign from front or back edits.
-        if (registry.isMetroSignPosition(signPos)) {
+        // Protect any already-registered Metro or PSD sign from front or back edits.
+        if (registry.isMetroSignPosition(signPos) || externalSignPositionGuard.test(signPos)) {
             event.setCancelled(true);
             messages.send(player, "runtime.sign.edit-protected");
             return;

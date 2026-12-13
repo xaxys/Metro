@@ -8,10 +8,14 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -424,5 +428,71 @@ class WorldEditHookTest {
         assertFalse(hook.isActive());
         assertEquals(null, hook.activePluginName());
         verify(registration, times(2)).unregister();
+    }
+
+    @Test
+    void snapshotTracksAndProtectsSignSupportBlocksAndExternalPsdSignsAndFaweOverloadExists() throws Exception {
+        MetroRegistry registry = sampleRegistry();
+        RegistrySnapshot snapshot = registry.asyncSnapshot();
+
+        // Platform sign at (10, 65, 20) faces SOUTH -> support block at (10, 65, 19)
+        // Router sign at (15, 62, 20) faces WEST -> support block at (16, 62, 20)
+        assertTrue(snapshot.isTrackedPosition(WORLD, 10, 65, 19));
+        assertTrue(snapshot.isTrackedSupportPosition(WORLD, 10, 65, 19));
+        assertTrue(snapshot.isTrackedProtectedPosition(WORLD, 10, 65, 19));
+        assertTrue(snapshot.isTrackedSupportPosition(WORLD, 16, 62, 20));
+
+        // Publish PSD gate sign at (30, 65, 20) and its support pillar at (30, 65, 19)
+        Map<UUID, Set<Long>> psdSigns = new HashMap<UUID, Set<Long>>();
+        psdSigns.put(WORLD, Collections.singleton(Long.valueOf(BlockPos.pack(30, 65, 20))));
+        Map<UUID, Set<Long>> psdSupports = new HashMap<UUID, Set<Long>>();
+        psdSupports.put(WORLD, Collections.singleton(Long.valueOf(BlockPos.pack(30, 65, 19))));
+        snapshot.publishExternalPositions(psdSigns, psdSupports);
+
+        assertTrue(snapshot.isTrackedSignPosition(WORLD, 30, 65, 20));
+        assertTrue(snapshot.isTrackedSupportPosition(WORLD, 30, 65, 19));
+
+        // Protect mode without metro.destroy blocks BOTH Metro sign supports AND PSD sign + support!
+        Queue<Runnable> queue = new ConcurrentLinkedQueue<Runnable>();
+        List<Set<BlockPos>> batches = new ArrayList<Set<BlockPos>>();
+        WorldEditSessionTracker protectedTracker = new WorldEditSessionTracker(
+                WORLD, true, false, snapshot, queue::add, batches::add, null);
+        assertFalse(protectedTracker.onSetBlock(10, 65, 19), "Metro sign support must be blocked in protect mode");
+        assertFalse(protectedTracker.onSetBlock(16, 62, 20), "Router sign support must be blocked in protect mode");
+        assertFalse(protectedTracker.onSetBlock(30, 65, 20), "PSD sign must be blocked in protect mode");
+        assertFalse(protectedTracker.onSetBlock(30, 65, 19), "PSD sign support must be blocked in protect mode");
+        assertTrue(queue.isEmpty());
+
+        // Authorized actor (metro.destroy) can edit and queues all 4 positions for reconciliation!
+        WorldEditSessionTracker authorizedTracker = new WorldEditSessionTracker(
+                WORLD, true, true, snapshot, queue::add, batches::add, null);
+        assertTrue(authorizedTracker.onSetBlock(10, 65, 19));
+        assertTrue(authorizedTracker.onSetBlock(30, 65, 20));
+        assertTrue(authorizedTracker.onSetBlock(30, 65, 19));
+        authorizedTracker.onCommit();
+        while (!queue.isEmpty()) {
+            queue.poll().run();
+        }
+        assertEquals(1, batches.size());
+        assertEquals(
+                new HashSet<BlockPos>(Arrays.asList(pos(10, 65, 19), pos(30, 65, 20), pos(30, 65, 19))),
+                batches.get(0));
+
+        // Verify MetroWorldEditExtent.class bytecode exposes FAWE 2.x 3-int setBlock(int, int, int, BlockStateHolder)
+        String resource = "com/github/xaxys/metro/integration/worldedit/MetroWorldEditExtent.class";
+        byte[] bytes;
+        try (InputStream in = WorldEditHookTest.class.getClassLoader().getResourceAsStream(resource)) {
+            assertTrue(in != null, "MetroWorldEditExtent.class must exist");
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) >= 0) {
+                out.write(buf, 0, n);
+            }
+            bytes = out.toByteArray();
+        }
+        String ascii = new String(bytes, StandardCharsets.ISO_8859_1);
+        assertTrue(ascii.contains("(IIILcom/sk89q/worldedit/world/block/BlockStateHolder;)Z"),
+                "MetroWorldEditExtent must declare FAWE 2.x 3-int setBlock(int, int, int, T)");
     }
 }

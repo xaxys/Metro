@@ -97,7 +97,8 @@ public final class SignProtectListener implements Listener {
             return;
         }
 
-        // Atomic pre-check: validate permission & region protection for EVERY affected sign first.
+        // Atomic pre-check at HIGH with ZERO state mutations so HIGHEST listeners or peer
+        // listeners (such as PsdListener on a shared support pillar) can still cancel cleanly.
         Player player = event.getPlayer();
         if (!player.hasPermission(PERM_DESTROY)) {
             event.setCancelled(true);
@@ -112,9 +113,32 @@ public final class SignProtectListener implements Listener {
                 return;
             }
         }
+    }
 
-        // All checks passed: delegate removals (re-checking registry in case an earlier removal
-        // auto-deleted an empty line and cascade-deleted a router attached to the same pillar).
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onBlockBreakMonitor(BlockBreakEvent event) {
+        ProtectionGateway protection = metroService.protectionGateway();
+        if (protection.isSyntheticProbe(event)) {
+            return;
+        }
+        Block block = event.getBlock();
+        if (block == null) {
+            return;
+        }
+        World world = block.getWorld();
+        if (world == null || currentConfig().isWorldDisabled(world.getName())) {
+            return;
+        }
+
+        List<Block> affectedSigns = collectAffectedMetroSigns(block);
+        if (affectedSigns.isEmpty()) {
+            return;
+        }
+
+        // Event survived all HIGH/HIGHEST cancellation checks: commit actual removals (re-checking
+        // registry in case an earlier removal auto-deleted an empty line and cascade-deleted a
+        // router attached to the same pillar).
+        Player player = event.getPlayer();
         for (Block signBlock : affectedSigns) {
             BlockPos signPos = toPos(signBlock);
             if (registry.platformAtSign(signPos) != null) {

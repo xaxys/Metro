@@ -13,14 +13,18 @@ import static org.mockito.Mockito.when;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Handler;
@@ -39,12 +43,15 @@ import org.bukkit.block.data.BlockData;
 import org.bukkit.block.data.Directional;
 import org.bukkit.block.data.Powerable;
 import org.bukkit.block.data.Rail;
+import org.bukkit.block.data.type.Switch;
+import org.bukkit.entity.Entity;
 import org.bukkit.entity.Minecart;
 import org.bukkit.entity.Player;
 import org.bukkit.event.block.Action;
 import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.block.SignChangeEvent;
+import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.vehicle.VehicleEnterEvent;
 import org.bukkit.event.vehicle.VehicleMoveEvent;
@@ -557,11 +564,13 @@ class PsdManagerTest {
         assertTrue(deniedRegion.isCancelled());
         assertEquals(1, psdManager.gateService().gateCount());
 
-        // Allow DESTROY -> succeeds and unregisters gate!
+        // Allow DESTROY -> HIGH pre-check does not mutate; MONITOR commits gate removal!
         metroService.setProtectionGateway(ProtectionGateway.ALLOW_ALL);
         BlockBreakEvent allowed = new BlockBreakEvent(gateSign, admin);
         psdManager.listener().onBlockBreak(allowed);
         assertFalse(allowed.isCancelled());
+        assertEquals(1, psdManager.gateService().gateCount(), "HIGH handler must not mutate state before MONITOR");
+        psdManager.listener().onBlockBreakMonitor(allowed);
         assertEquals(0, psdManager.gateService().gateCount());
     }
 
@@ -765,6 +774,321 @@ class PsdManagerTest {
         assertFalse(expectedZhCreated.contains(enCreated));
     }
 
+    @Test
+    void closingWaveProtectsOuterBlocksAgainstBreakPlaceExplodeOverlapAndReopenDupe() throws Exception {
+        // Attach a second platform P2 at Alpha so a second gate on the opposite pillar can contend for the same glass.
+        putRail(2, 64, 0);
+        putWallSign(2, 65, 0, BlockFace.NORTH);
+        metroService.createOrAttachPlatform(
+                null, new BlockPos(WORLD_ID, 2, 65, 0), Direction.NORTH,
+                "Line1", Integer.valueOf(0), Direction.EAST, PlatformBound.FORWARD, "Alpha");
+        MetroPlatform alphaP2 = registry.platformAtSign(new BlockPos(WORLD_ID, 2, 65, 0));
+
+        putBlock(0, 65, 2, Material.STONE, "minecraft:stone");
+        Block gate1 = putWallSign(0, 65, 3, BlockFace.SOUTH);
+        for (int x = 1; x <= 4; x++) {
+            putBlock(x, 65, 2, Material.GLASS, "minecraft:glass");
+        }
+        putBlock(5, 65, 2, Material.STONE, "minecraft:stone");
+        Block gate2 = putWallSign(5, 65, 3, BlockFace.SOUTH);
+
+        Player admin = mockPlayer("Admin", true, true, true);
+        psdManager.listener().onSignChange(new SignChangeEvent(
+                gate1, admin, new String[] {"[Metro:gate]", "Line1", "Alpha", "P1"}));
+        psdManager.listener().onSignChange(new SignChangeEvent(
+                gate2, admin, new String[] {"[Metro:gate]", "Line1", "Alpha", "P2"}));
+
+        // Open gate1 fully, then depart -> close delay 10 ticks -> Wave 0 restores outer blocks x=1,4 while x=2,3 AIR
+        psdManager.onCartWaiting(alphaPlatform.id());
+        scheduler.advanceTicks(2L);
+        psdManager.onCartDeparted(alphaPlatform.id());
+        scheduler.advanceTicks(10L);
+        assertEquals(Material.GLASS, blockMaterial(1, 65, 2));
+        assertEquals(Material.GLASS, blockMaterial(4, 65, 2));
+        assertEquals(Material.AIR, blockMaterial(2, 65, 2));
+
+        // Outer restored block (1, 65, 2) MUST STILL be protected until the ENTIRE session reaches CLOSED!
+        BlockPos outerPos = new BlockPos(WORLD_ID, 1, 65, 2);
+        Block outerBlock = worldBlocks.get(outerPos).block;
+        assertTrue(psdManager.isOpenDoorPosition(outerPos), "Restored Wave 0 block must stay claimed until CLOSED");
+
+        Player rider = mockPlayer("Rider", false, false, true);
+        BlockBreakEvent breakOuter = new BlockBreakEvent(outerBlock, rider);
+        psdManager.listener().onBlockBreak(breakOuter);
+        assertTrue(breakOuter.isCancelled(), "Breaking Wave 0 restored glass mid-close must be blocked (anti-dupe)");
+
+        BlockPlaceEvent placeOuter = new BlockPlaceEvent(
+                outerBlock, outerBlock.getState(), outerBlock, mock(ItemStack.class), rider, true, EquipmentSlot.HAND);
+        psdManager.listener().onBlockPlace(placeOuter);
+        assertTrue(placeOuter.isCancelled(), "Placing onto Wave 0 claimed block mid-close must be blocked");
+
+        List<Block> explodeBlocks = new ArrayList<Block>(Collections.singletonList(outerBlock));
+        EntityExplodeEvent explodeOuter = new EntityExplodeEvent(
+                mock(Entity.class), new Location(world, 1, 65, 2), explodeBlocks, 1.0f);
+        psdManager.listener().onEntityExplode(explodeOuter);
+        assertTrue(explodeBlocks.isEmpty(), "Explosion must strip claimed Wave 0 block from blockList");
+
+        // Second gate sharing the same glass wall must NOT overlap/claim gate1's still-closing blocks!
+        psdManager.onCartWaiting(alphaP2.id());
+        assertEquals(Material.GLASS, blockMaterial(1, 65, 2), "Contending gate2 must not steal gate1's closing blocks");
+        assertEquals(Material.GLASS, blockMaterial(4, 65, 2));
+
+        // Reopening gate1 mid-close cleanly reopens all 4 blocks without losing persisted records
+        psdManager.onCartWaiting(alphaPlatform.id());
+        scheduler.advanceTicks(2L);
+        persistence.flush();
+        for (int x = 1; x <= 4; x++) {
+            assertEquals(Material.AIR, blockMaterial(x, 65, 2));
+            assertTrue(psdManager.isOpenDoorPosition(new BlockPos(WORLD_ID, x, 65, 2)));
+        }
+        assertEquals(4, storage.openDoors.size());
+
+        // Full close releases all claims
+        psdManager.onCartDeparted(alphaPlatform.id());
+        scheduler.advanceTicks(12L);
+        persistence.flush();
+        for (int x = 1; x <= 4; x++) {
+            assertEquals(Material.GLASS, blockMaterial(x, 65, 2));
+            assertFalse(psdManager.isOpenDoorPosition(new BlockPos(WORLD_ID, x, 65, 2)));
+        }
+        assertTrue(storage.openDoors.isEmpty());
+    }
+
+    @Test
+    void sharedSupportPillarChecksBothMetroAndPsdPermissionsAndRespectsHighestCancel() {
+        // alphaPlatform sign is at (0, 65, 0) facing NORTH -> its support pillar is (0, 65, 1)!
+        // Place a PSD gate sign on the SOUTH face of that SAME pillar: (0, 65, 2) facing SOUTH!
+        Block sharedPillar = putBlock(0, 65, 1, Material.STONE, "minecraft:stone");
+        Block gateSign = putWallSign(0, 65, 2, BlockFace.SOUTH);
+        Player admin = mockPlayer("Admin", true, true, true);
+        psdManager.listener().onSignChange(new SignChangeEvent(
+                gateSign, admin, new String[] {"[Metro:gate]", "Line1", "Alpha", ""}));
+
+        SignProtectListener metroProtect = new SignProtectListener(
+                metroService, registry, blockCompat, configRef::get, messages);
+
+        // 1. ProtectionGateway allows breaking platform sign (0,65,0) & pillar (0,65,1) but DENIES gate sign (0,65,2).
+        metroService.setProtectionGateway(new ProtectionGateway() {
+            @Override
+            public boolean allows(Player player, Action action, Location location) {
+                return !(action == Action.DESTROY
+                        && location.getBlockX() == 0 && location.getBlockY() == 65 && location.getBlockZ() == 2);
+            }
+
+            @Override
+            public boolean canEnter(Player player, Location location) {
+                return true;
+            }
+        });
+
+        BlockBreakEvent deniedByPsd = new BlockBreakEvent(sharedPillar, admin);
+        metroProtect.onBlockBreak(deniedByPsd);
+        assertFalse(deniedByPsd.isCancelled());
+        psdManager.listener().onBlockBreak(deniedByPsd);
+        assertTrue(deniedByPsd.isCancelled(), "PsdListener HIGH check must cancel shared pillar break");
+        // Neither MONITOR runs when cancelled -> BOTH platform and gate remain intact!
+        assertTrue(registry.platform(alphaPlatform.id()) != null, "Platform must stay intact when PsdListener cancels");
+        assertEquals(1, psdManager.gateService().gateCount());
+
+        // 2. Allow all, run both HIGH handlers, then simulate a HIGHEST listener cancelling the event.
+        metroService.setProtectionGateway(ProtectionGateway.ALLOW_ALL);
+        BlockBreakEvent cancelledByHighest = new BlockBreakEvent(sharedPillar, admin);
+        metroProtect.onBlockBreak(cancelledByHighest);
+        psdManager.listener().onBlockBreak(cancelledByHighest);
+        assertFalse(cancelledByHighest.isCancelled());
+        cancelledByHighest.setCancelled(true);
+        assertTrue(registry.platform(alphaPlatform.id()) != null);
+        assertEquals(1, psdManager.gateService().gateCount());
+
+        // 3. Uncancelled break -> HIGH then MONITOR removes both platform and gate cleanly.
+        BlockBreakEvent allowed = new BlockBreakEvent(sharedPillar, admin);
+        metroProtect.onBlockBreak(allowed);
+        psdManager.listener().onBlockBreak(allowed);
+        assertFalse(allowed.isCancelled());
+        metroProtect.onBlockBreakMonitor(allowed);
+        psdManager.listener().onBlockBreakMonitor(allowed);
+        assertTrue(registry.platform(alphaPlatform.id()) == null);
+        assertEquals(0, psdManager.gateService().gateCount());
+    }
+
+    @Test
+    void gateAndSignalRejectOverlappingPositionsAndCancelOffHandInteract() {
+        putBlock(0, 65, 2, Material.STONE, "minecraft:stone");
+        Block gateSign = putWallSign(0, 65, 3, BlockFace.SOUTH);
+        putBlock(0, 65, -2, Material.STONE, "minecraft:stone");
+        Block sigSign = putWallSign(0, 65, -3, BlockFace.NORTH);
+
+        Player admin = mockPlayer("Admin", true, true, true);
+        psdManager.listener().onSignChange(new SignChangeEvent(
+                gateSign, admin, new String[] {"[Metro:gate]", "Line1", "Alpha", ""}));
+        psdManager.listener().onSignChange(new SignChangeEvent(
+                sigSign, admin, new String[] {"[Metro:signal]", "Line1", "Alpha", ""}));
+        assertEquals(1, psdManager.gateService().gateCount());
+        assertEquals(1, psdManager.signalService().signalCount());
+
+        // Overlapping registrations at the opposite sign's coordinates must be rejected!
+        SignChangeEvent signalOnGate = new SignChangeEvent(
+                gateSign, admin, new String[] {"[Metro:signal]", "Line1", "Alpha", ""});
+        psdManager.listener().onSignChange(signalOnGate);
+        assertEquals(1, psdManager.signalService().signalCount(), "Signal must not overwrite existing gate position");
+
+        SignChangeEvent gateOnSignal = new SignChangeEvent(
+                sigSign, admin, new String[] {"[Metro:gate]", "Line1", "Alpha", ""});
+        psdManager.listener().onSignChange(gateOnSignal);
+        assertEquals(1, psdManager.gateService().gateCount(), "Gate must not overwrite existing signal position");
+
+        // Off-hand right-click on gate or signal sign MUST cancel without spawning or cycling!
+        Player rider = mockPlayer("Rider", false, false, true);
+        PlayerInteractEvent offHandGate = new PlayerInteractEvent(
+                rider, Action.RIGHT_CLICK_BLOCK, null, gateSign, BlockFace.SOUTH, EquipmentSlot.OFF_HAND);
+        psdManager.listener().onPlayerInteract(offHandGate);
+        assertTrue(offHandGate.isCancelled(), "OFF_HAND right-click on gate sign must be cancelled");
+        assertFalse(cartService.hasWaitingCart(alphaPlatform.id()), "OFF_HAND click must not spawn cart");
+
+        PlayerInteractEvent offHandSignal = new PlayerInteractEvent(
+                rider, Action.RIGHT_CLICK_BLOCK, null, sigSign, BlockFace.NORTH, EquipmentSlot.OFF_HAND);
+        psdManager.listener().onPlayerInteract(offHandSignal);
+        assertTrue(offHandSignal.isCancelled(), "OFF_HAND right-click on signal sign must be cancelled");
+
+        // Off-hand click on unrelated block is not cancelled.
+        Block unrelated = putBlock(50, 65, 50, Material.STONE, "minecraft:stone");
+        PlayerInteractEvent offHandOther = new PlayerInteractEvent(
+                rider, Action.RIGHT_CLICK_BLOCK, null, unrelated, BlockFace.UP, EquipmentSlot.OFF_HAND);
+        psdManager.listener().onPlayerInteract(offHandOther);
+        assertFalse(offHandOther.isCancelled());
+    }
+
+    @Test
+    void wallSwitchLeverNotifiesSupportBlockAndCeilingHangingSignalFindsUpSupportLever() {
+        // Wall-mounted Switch lever at (10, 65, 1) facing NORTH -> attached support block is SOUTH = (10, 65, 2)
+        Block supportBlock = putBlock(10, 65, 2, Material.STONE, "minecraft:stone");
+        AtomicInteger supportUpdates = new AtomicInteger(0);
+        BlockState supportState = mock(BlockState.class);
+        when(supportState.update(true, true)).thenAnswer(inv -> {
+            supportUpdates.incrementAndGet();
+            return true;
+        });
+        when(supportBlock.getState()).thenReturn(supportState);
+        doAnswer(inv -> {
+            if (((Boolean) inv.getArgument(1)).booleanValue()) {
+                supportUpdates.incrementAndGet();
+            }
+            return null;
+        }).when(supportBlock).setBlockData(any(BlockData.class), anyBoolean());
+
+        Block sigSign = putWallSign(10, 65, 3, BlockFace.SOUTH);
+        WallSwitchLeverStub wallLever = putWallSwitchLever(10, 65, 1, BlockFace.NORTH, false);
+
+        Player admin = mockPlayer("Admin", true, true, true);
+        psdManager.listener().onSignChange(new SignChangeEvent(
+                sigSign, admin, new String[] {"[Metro:signal]", "Line1", "Beta", ""}));
+
+        psdManager.onCartWaiting(betaPlatform.id());
+        assertTrue(wallLever.powered.get());
+        assertTrue(supportUpdates.get() >= 1, "Toggling wall lever must trigger physics update on its support wall block");
+
+        // Ceiling-hanging signal sign at (20, 65, 5) with ceiling beam at (20, 66, 5) and lever ON TOP at (20, 67, 5)
+        Block ceilingSign = putBlock(20, 65, 5, Material.SIGN, "minecraft:oak_hanging_sign");
+        putBlock(20, 66, 5, Material.STONE, "minecraft:stone");
+        putLever(20, 67, 5, false);
+        List<Block> foundLevers = psdManager.signalService().findAdjacentLevers(ceilingSign, true);
+        assertEquals(1, foundLevers.size(), "Ceiling hanging signal must find lever adjacent to BlockFace.UP support");
+        assertEquals(67, foundLevers.get(0).getY());
+    }
+
+    @Test
+    void adminRemovalClearsUnloadedOrphanPhysicalBreakDefersUntilChunkLoadAndRefreshSignalsForLine()
+            throws Exception {
+        // Place gate & signal at Alpha in chunk (0, 0), and signal at Gamma in chunk (1, 0)
+        putBlock(0, 65, 2, Material.STONE, "minecraft:stone");
+        Block alphaGate = putWallSign(0, 65, 3, BlockFace.SOUTH);
+        putBlock(0, 65, -2, Material.STONE, "minecraft:stone");
+        Block alphaSig = putWallSign(0, 65, -3, BlockFace.NORTH);
+        LeverStub alphaLever = putLever(0, 66, -2, false);
+
+        putBlock(20, 65, 2, Material.STONE, "minecraft:stone");
+        Block gammaSig = putWallSign(20, 65, 3, BlockFace.SOUTH);
+
+        Player admin = mockPlayer("Admin", true, true, true);
+        SignChangeEvent gateEvt = new SignChangeEvent(
+                alphaGate, admin, new String[] {"[Metro:gate]", "Line1", "Alpha", ""});
+        psdManager.listener().onSignChange(gateEvt);
+        copyLinesToSign(alphaGate, gateEvt.getLines());
+
+        SignChangeEvent alphaSigEvt = new SignChangeEvent(
+                alphaSig, admin, new String[] {"[Metro:signal]", "Line1", "Alpha", ""});
+        psdManager.listener().onSignChange(alphaSigEvt);
+        copyLinesToSign(alphaSig, alphaSigEvt.getLines());
+
+        SignChangeEvent gammaSigEvt = new SignChangeEvent(
+                gammaSig, admin, new String[] {"[Metro:signal]", "Line1", "Gamma", ""});
+        psdManager.listener().onSignChange(gammaSigEvt);
+        copyLinesToSign(gammaSig, gammaSigEvt.getLines());
+
+        // 1. refreshSignalsForLine re-renders Gamma signal sign on /metro update <line>!
+        copyLinesToSign(gammaSig, new String[] {"Stale", "Stale", "Stale", "Stale"});
+        psdManager.signalService().refreshSignalsForLine(registry.lineByName("Line1").id(), true);
+        assertEquals("Line1", signLines(gammaSig)[1], "refreshSignalsForLine must re-render signal signs on line update");
+        assertTrue(signLines(gammaSig)[2].contains("Gamma"));
+
+        // 2. Physical break (allowChunkLoad=false) when signal chunk (0, -1) is unloaded defers clear until onChunkLoad!
+        psdManager.onCartWaiting(alphaPlatform.id());
+        assertTrue(alphaLever.powered.get());
+        when(world.isChunkLoaded(0, -1)).thenReturn(false);
+        metroService.removePlatformByPos(admin, alphaPlatform.signPos());
+        assertEquals(1, psdManager.signalService().signalCount(), "Alpha signal removed; Gamma signal remains");
+        assertTrue(alphaLever.powered.get(), "Unloaded orphan lever clear must defer when allowChunkLoad=false");
+
+        // Chunk loads -> deferred orphan clear runs!
+        when(world.isChunkLoaded(0, -1)).thenReturn(true);
+        psdManager.onChunkLoad(WORLD_ID, 0, -1);
+        assertFalse(alphaLever.powered.get(), "Deferred orphan lever must unpower on chunk load");
+        assertEquals("", signLines(alphaSig)[0], "Deferred orphan signal sign must clear on chunk load");
+
+        // 3. Admin remove (allowChunkLoad=true) clears unloaded orphan signal immediately!
+        when(world.isChunkLoaded(1, 0)).thenReturn(false);
+        metroService.removeStation(admin, "Line1", "Gamma", false);
+        assertEquals(0, psdManager.signalService().signalCount());
+        assertEquals("", signLines(gammaSig)[0], "Admin removal with allowChunkLoad=true must clear unloaded orphan sign");
+    }
+
+    @Test
+    void psdPositionsPublishedToRegistrySnapshotAndWorldEditReconcileRemovesDestroyedGateAndSignal() {
+        putBlock(0, 65, 2, Material.STONE, "minecraft:stone");
+        Block gateSign = putWallSign(0, 65, 3, BlockFace.SOUTH);
+        putBlock(0, 65, -2, Material.STONE, "minecraft:stone");
+        Block sigSign = putWallSign(0, 65, -3, BlockFace.NORTH);
+
+        Player admin = mockPlayer("Admin", true, true, true);
+        psdManager.listener().onSignChange(new SignChangeEvent(
+                gateSign, admin, new String[] {"[Metro:gate]", "Line1", "Alpha", ""}));
+        psdManager.listener().onSignChange(new SignChangeEvent(
+                sigSign, admin, new String[] {"[Metro:signal]", "Line1", "Alpha", ""}));
+
+        BlockPos gatePos = new BlockPos(WORLD_ID, 0, 65, 3);
+        BlockPos gateSupport = new BlockPos(WORLD_ID, 0, 65, 2);
+        BlockPos sigPos = new BlockPos(WORLD_ID, 0, 65, -3);
+        BlockPos sigSupport = new BlockPos(WORLD_ID, 0, 65, -2);
+
+        assertTrue(registry.asyncSnapshot().isTrackedSignPosition(WORLD_ID, gatePos.x(), gatePos.y(), gatePos.z()));
+        assertTrue(registry.asyncSnapshot().isTrackedSignPosition(WORLD_ID, sigPos.x(), sigPos.y(), sigPos.z()));
+        assertTrue(registry.asyncSnapshot().isTrackedProtectedPosition(
+                WORLD_ID, gateSupport.x(), gateSupport.y(), gateSupport.z()));
+        assertTrue(registry.asyncSnapshot().isTrackedProtectedPosition(
+                WORLD_ID, sigSupport.x(), sigSupport.y(), sigSupport.z()));
+
+        // Simulate WorldEdit //set air wiping gateSign & sigSign, then reconcile callback
+        gateSign.setType(Material.AIR, false);
+        sigSign.setType(Material.AIR, false);
+        Set<BlockPos> touched = new HashSet<BlockPos>(Arrays.asList(gatePos, sigPos));
+        psdManager.reconcileDestroyedPositions(touched);
+
+        assertEquals(0, psdManager.gateService().gateCount());
+        assertEquals(0, psdManager.signalService().signalCount());
+        assertFalse(registry.asyncSnapshot().isTrackedSignPosition(WORLD_ID, gatePos.x(), gatePos.y(), gatePos.z()));
+        assertFalse(registry.asyncSnapshot().isTrackedSignPosition(WORLD_ID, sigPos.x(), sigPos.y(), sigPos.z()));
+    }
+
     private MetroConfig configWithPsd(
             boolean enabled, int radius, int maxBlocks, int stepTicks, int closeDelay, int openTimeout) {
         MetroConfig base = MetroConfig.defaults();
@@ -833,6 +1157,14 @@ class PsdManagerTest {
             }
             return null;
         }).when(cell.block).setBlockData(any(BlockData.class), anyBoolean());
+        worldBlocks.put(pos, cell);
+        return stub;
+    }
+
+    private WallSwitchLeverStub putWallSwitchLever(int x, int y, int z, BlockFace facing, boolean initiallyPowered) {
+        BlockPos pos = new BlockPos(WORLD_ID, x, y, z);
+        WallSwitchLeverStub stub = new WallSwitchLeverStub(facing, initiallyPowered);
+        BlockCell cell = new BlockCell(pos, Material.LEVER, stub.data);
         worldBlocks.put(pos, cell);
         return stub;
     }
@@ -954,6 +1286,24 @@ class PsdManagerTest {
             this.powered = new AtomicBoolean(initiallyPowered);
             this.data = mock(Powerable.class);
             when(data.getMaterial()).thenReturn(Material.LEVER);
+            when(data.isPowered()).thenAnswer(inv -> Boolean.valueOf(powered.get()));
+            doAnswer(inv -> {
+                powered.set(((Boolean) inv.getArgument(0)).booleanValue());
+                return null;
+            }).when(data).setPowered(anyBoolean());
+        }
+    }
+
+    private static final class WallSwitchLeverStub {
+        final AtomicBoolean powered;
+        final Switch data;
+
+        WallSwitchLeverStub(BlockFace facing, boolean initiallyPowered) {
+            this.powered = new AtomicBoolean(initiallyPowered);
+            this.data = mock(Switch.class);
+            when(data.getMaterial()).thenReturn(Material.LEVER);
+            when(data.getFace()).thenReturn(Switch.Face.WALL);
+            when(data.getFacing()).thenReturn(facing);
             when(data.isPowered()).thenAnswer(inv -> Boolean.valueOf(powered.get()));
             doAnswer(inv -> {
                 powered.set(((Boolean) inv.getArgument(0)).booleanValue());

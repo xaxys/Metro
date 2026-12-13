@@ -142,11 +142,27 @@ class InteractListenerTest {
     @Test
     void offHandAndDeniedProtectionOrPermissionDoNotSpawnOrCycle() {
         Player player = harness.mockPlayer("Rider", false, false, true);
-        PlayerInteractEvent offHand = new PlayerInteractEvent(
-                player, Action.RIGHT_CLICK_BLOCK, null, platSignA, BlockFace.NORTH, EquipmentSlot.OFF_HAND);
-        listener.onPlayerInteract(offHand);
-        assertFalse(offHand.isCancelled());
+        // Off-hand right-click on registered platform or router sign MUST cancel (prevents off-hand
+        // dye/glow-ink/block placement) without spawning or cycling!
+        PlayerInteractEvent offHandPlat = new PlayerInteractEvent(
+                player, Action.RIGHT_CLICK_BLOCK, mockItem(Material.STICK), platSignA, BlockFace.NORTH, EquipmentSlot.OFF_HAND);
+        listener.onPlayerInteract(offHandPlat);
+        assertTrue(offHandPlat.isCancelled(), "Off-hand click on registered platform sign must be cancelled");
         assertEquals(0, harness.cartService.activeCartCount());
+        assertEquals(stBId, harness.registry.platformAtSign(platPosA).selectedDestStationId(),
+                "Off-hand click must not cycle destination");
+
+        PlayerInteractEvent offHandRouter = new PlayerInteractEvent(
+                player, Action.RIGHT_CLICK_BLOCK, mockItem(Material.STICK), routerSign, BlockFace.WEST, EquipmentSlot.OFF_HAND);
+        listener.onPlayerInteract(offHandRouter);
+        assertTrue(offHandRouter.isCancelled(), "Off-hand click on registered router sign must be cancelled");
+
+        // Off-hand click on an ordinary non-Metro block MUST NOT be cancelled
+        Block ordinary = harness.putSolidBlock(99, 65, 99, Material.STONE);
+        PlayerInteractEvent offHandOrdinary = new PlayerInteractEvent(
+                player, Action.RIGHT_CLICK_BLOCK, mockItem(Material.STICK), ordinary, BlockFace.NORTH, EquipmentSlot.OFF_HAND);
+        listener.onPlayerInteract(offHandOrdinary);
+        assertFalse(offHandOrdinary.isCancelled(), "Off-hand click on non-Metro block must not be cancelled");
 
         // Protection USE deny
         harness.metroService.setProtectionGateway(new ProtectionGateway() {

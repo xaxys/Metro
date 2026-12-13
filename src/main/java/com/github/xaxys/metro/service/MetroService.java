@@ -565,7 +565,7 @@ public final class MetroService {
         registry.commit(result);
         persistence.submit(delta);
 
-        tripCancelHook.cancelTripsForLine(line.id());
+        tripCancelHook.cancelTripsForLine(line.id(), true);
 
         List<LocalizedMessage> details = new ArrayList<LocalizedMessage>();
         OperationReport.Builder reportBuilder = OperationReport.success(
@@ -621,9 +621,9 @@ public final class MetroService {
         persistence.submit(delta);
 
         if (outcome.lineAutoDeleted()) {
-            tripCancelHook.cancelTripsForLine(line.id());
+            tripCancelHook.cancelTripsForLine(line.id(), true);
         } else {
-            tripCancelHook.cancelTripsForStation(station.id());
+            tripCancelHook.cancelTripsForStation(station.id(), true);
         }
 
         LocalizedMessage summary = outcome.lineAutoDeleted()
@@ -762,11 +762,11 @@ public final class MetroService {
         persistence.submit(delta);
 
         if (outcome.lineAutoDeleted()) {
-            tripCancelHook.cancelTripsForLine(outcome.line().id());
+            tripCancelHook.cancelTripsForLine(outcome.line().id(), allowChunkLoad);
         } else if (outcome.stationRemoved()) {
-            tripCancelHook.cancelTripsForStation(outcome.station().id());
+            tripCancelHook.cancelTripsForStation(outcome.station().id(), allowChunkLoad);
         } else {
-            tripCancelHook.cancelTripsForPlatform(platform.id());
+            tripCancelHook.cancelTripsForPlatform(platform.id(), allowChunkLoad);
         }
 
         OperationReport.Builder reportBuilder;

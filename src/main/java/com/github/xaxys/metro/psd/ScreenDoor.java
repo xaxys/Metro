@@ -63,6 +63,7 @@ public final class ScreenDoor {
     private final Map<UUID, DoorSession> activeSessionsByGate = new HashMap<UUID, DoorSession>();
     private final Map<BlockPos, OpenDoorRecord> openDoorBlocks = new HashMap<BlockPos, OpenDoorRecord>();
     private final Map<BlockPos, OpenDoorRecord> pendingRestoreBlocks = new HashMap<BlockPos, OpenDoorRecord>();
+    private final Map<BlockPos, UUID> claimedDoorBlocks = new HashMap<BlockPos, UUID>();
 
     public ScreenDoor(
             PersistenceExecutor persistence,
@@ -107,14 +108,17 @@ public final class ScreenDoor {
     }
 
     /**
-     * Returns {@code true} if {@code pos} belongs to a currently open (or pending-restore) screen
-     * door, used to cancel block placement and fluid flow inside open doorways.
+     * Returns {@code true} if {@code pos} belongs to a currently open, animating/closing, or
+     * pending-restore screen door, used to protect active doorways against block break/place,
+     * explosions, pistons, and fluid flow until the entire session reaches {@code CLOSED}.
      */
     public boolean isOpenDoorPosition(BlockPos pos) {
         if (pos == null) {
             return false;
         }
-        return openDoorBlocks.containsKey(pos) || pendingRestoreBlocks.containsKey(pos);
+        return openDoorBlocks.containsKey(pos)
+                || pendingRestoreBlocks.containsKey(pos)
+                || claimedDoorBlocks.containsKey(pos);
     }
 
     /** Returns the number of currently open door blocks tracked in memory. */
@@ -163,13 +167,19 @@ public final class ScreenDoor {
             return false;
         }
 
+        Set<BlockPos> excluded = new HashSet<BlockPos>(
+                openDoorBlocks.size() + pendingRestoreBlocks.size() + claimedDoorBlocks.size());
+        excluded.addAll(openDoorBlocks.keySet());
+        excluded.addAll(pendingRestoreBlocks.keySet());
+        excluded.addAll(claimedDoorBlocks.keySet());
+
         DoorMaterialMatcher matcher = new DoorMaterialMatcher(psd.doorMaterials());
         GlassDoorScanner.ScanResult scan = GlassDoorScanner.scan(
                 signBlockOpt.get(),
                 blockCompat,
                 matcher,
                 psd.maxDoorBlocks(),
-                openDoorBlocks.keySet());
+                excluded);
         if (scan.status() != GlassDoorScanner.Status.FOUND || scan.blocks().isEmpty()) {
             return false;
         }
@@ -179,6 +189,9 @@ public final class ScreenDoor {
         List<StorageOp> putOps = new ArrayList<StorageOp>(scan.blocks().size());
 
         for (BlockPos pos : scan.blocks()) {
+            if (claimedDoorBlocks.containsKey(pos) || openDoorBlocks.containsKey(pos)) {
+                continue;
+            }
             Optional<Block> blockOpt = blockCompat.getBlockIfLoaded(world, pos.x(), pos.y(), pos.z());
             if (!blockOpt.isPresent()) {
                 continue;
@@ -207,6 +220,9 @@ public final class ScreenDoor {
         // Persist original block data BEFORE removing any door blocks for SIGKILL crash safety.
         persistence.submit(putOps);
         openDoorBlocks.putAll(captured);
+        for (BlockPos pos : captured.keySet()) {
+            claimedDoorBlocks.put(pos, gate.id());
+        }
 
         DoorSession session = new DoorSession(
                 gate.id(),
@@ -265,6 +281,7 @@ public final class ScreenDoor {
         }
         session.cancelAllTasks();
         session.state = DoorState.CLOSED;
+        releaseClaimedBlocks(session);
         restoreRecords(session.records.values(), allowChunkLoad);
     }
 
@@ -318,6 +335,7 @@ public final class ScreenDoor {
     public void shutdown() {
         List<DoorSession> snapshot = new ArrayList<DoorSession>(activeSessionsByGate.values());
         activeSessionsByGate.clear();
+        claimedDoorBlocks.clear();
         for (DoorSession session : snapshot) {
             session.cancelAllTasks();
             session.state = DoorState.CLOSED;
@@ -432,6 +450,15 @@ public final class ScreenDoor {
 
         int stepTicks = Math.max(1, currentPsdConfig().openStepTicks());
         final int waveCount = session.closeWaves.size();
+        if (waveCount == 0) {
+            if (activeSessionsByGate.get(session.gateId) == session) {
+                session.cancelAllTasks();
+                session.state = DoorState.CLOSED;
+                activeSessionsByGate.remove(session.gateId);
+                releaseClaimedBlocks(session);
+            }
+            return;
+        }
         for (int i = 0; i < waveCount; i++) {
             final int waveIndex = i;
             final List<BlockPos> wave = session.closeWaves.get(i);
@@ -466,6 +493,13 @@ public final class ScreenDoor {
             session.cancelAllTasks();
             session.state = DoorState.CLOSED;
             activeSessionsByGate.remove(session.gateId);
+            releaseClaimedBlocks(session);
+        }
+    }
+
+    private void releaseClaimedBlocks(DoorSession session) {
+        for (BlockPos pos : session.records.keySet()) {
+            claimedDoorBlocks.remove(pos, session.gateId);
         }
     }
 

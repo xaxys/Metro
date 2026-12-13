@@ -35,7 +35,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.LogRecord;
@@ -271,6 +275,142 @@ class StorageFactoryAndExecutorTest {
         assertEquals("12", diag.get("queue.completed"));
         assertEquals("1", diag.get("queue.failed"));
         assertNotNull(diag.get("queue.last_error"));
+    }
+
+    @Test
+    void storageDiagnosticsAreLockFreeWhileWriteMonitorIsHeld() throws Exception {
+        try (BitcaskMetroStorage bitcask = BitcaskMetroStorage.open(
+                tempDir.resolve("diag.wal"), StorageConfig.defaults(), StorageLogger.NOOP);
+             SqliteMetroStorage sqlite = SqliteMetroStorage.open(
+                     tempDir.resolve("diag.db"), StorageConfig.defaults(), StorageLogger.NOOP)) {
+            MetroLine line = new MetroLine(UUID.randomUUID(), "Diag", LineMode.NORMAL, 0.4d, null);
+            bitcask.apply(Collections.singletonList(StorageOp.putLine(line)));
+            sqlite.apply(Collections.singletonList(StorageOp.putLine(line)));
+
+            assertDiagnosticsNonBlocking(bitcask, "bitcask");
+            assertDiagnosticsNonBlocking(sqlite, "sqlite");
+        }
+    }
+
+    private static void assertDiagnosticsNonBlocking(final MetroStorage storage, String expectedBackend)
+            throws Exception {
+        final CountDownLatch lockHeld = new CountDownLatch(1);
+        final CountDownLatch releaseLock = new CountDownLatch(1);
+        Thread holder = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                synchronized (storage) {
+                    lockHeld.countDown();
+                    try {
+                        releaseLock.await(5L, TimeUnit.SECONDS);
+                    } catch (InterruptedException ignored) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+            }
+        });
+        holder.start();
+        try {
+            assertTrue(lockHeld.await(2L, TimeUnit.SECONDS));
+            final AtomicReference<Map<String, String>> result = new AtomicReference<Map<String, String>>();
+            Thread reader = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    result.set(storage.diagnostics());
+                }
+            });
+            reader.start();
+            reader.join(1000L);
+            assertFalse(reader.isAlive(), expectedBackend + " diagnostics() must not block on storage monitor");
+            assertNotNull(result.get());
+            assertEquals(expectedBackend, result.get().get("backend"));
+        } finally {
+            releaseLock.countDown();
+            holder.join(2000L);
+        }
+    }
+
+    @Test
+    void persistenceExecutorFlushAwaitsDrainDuringShutdownAndThrowsAfterClose() throws Exception {
+        final CountDownLatch inApply = new CountDownLatch(1);
+        final CountDownLatch allowFinish = new CountDownLatch(1);
+        final AtomicBoolean batchDone = new AtomicBoolean(false);
+        MetroStorage slowStorage = new MetroStorage() {
+            @Override
+            public String backendName() {
+                return "slow-test";
+            }
+
+            @Override
+            public StorageSnapshot loadAll() {
+                return StorageSnapshot.empty();
+            }
+
+            @Override
+            public void apply(List<StorageOp> ops) {
+                inApply.countDown();
+                try {
+                    allowFinish.await(5L, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                batchDone.set(true);
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+
+        final PersistenceExecutor executor = new PersistenceExecutor(slowStorage, StorageLogger.NOOP);
+        MetroLine line = new MetroLine(UUID.randomUUID(), "Drain", LineMode.NORMAL, 0.4d, null);
+        executor.submit(Collections.singletonList(StorageOp.putLine(line)));
+        assertTrue(inApply.await(2L, TimeUnit.SECONDS));
+
+        Thread shutdownThread = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    executor.shutdownAndClose(5000L);
+                } catch (StorageException ignored) {
+                }
+            }
+        });
+        shutdownThread.start();
+
+        // Wait until shutdown=true while the batch is still blocked inside apply()
+        long waitDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2L);
+        while (!executor.isShutdown() && System.nanoTime() < waitDeadline) {
+            Thread.sleep(5L);
+        }
+        assertTrue(executor.isShutdown());
+
+        final AtomicBoolean flushReturned = new AtomicBoolean(false);
+        final AtomicBoolean sawBatchDoneOnFlushReturn = new AtomicBoolean(false);
+        Thread flusher = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    executor.flush();
+                    sawBatchDoneOnFlushReturn.set(batchDone.get());
+                    flushReturned.set(true);
+                } catch (StorageException ignored) {
+                }
+            }
+        });
+        flusher.start();
+        Thread.sleep(50L);
+        assertFalse(flushReturned.get(), "flush() must wait for shutdown drain instead of returning early");
+
+        allowFinish.countDown();
+        flusher.join(2000L);
+        shutdownThread.join(2000L);
+        assertTrue(flushReturned.get());
+        assertTrue(sawBatchDoneOnFlushReturn.get());
+
+        // Calling flush() after close throws storage.error.executor-shutdown
+        StorageException ex = assertThrows(StorageException.class, executor::flush);
+        assertEquals("storage.error.executor-shutdown", ex.errorKey());
     }
 
     private static StorageConfig configFor(

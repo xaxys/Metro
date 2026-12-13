@@ -64,9 +64,6 @@ public final class InteractListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onPlayerInteract(PlayerInteractEvent event) {
-        if (event.getHand() != EquipmentSlot.HAND) {
-            return;
-        }
         if (event.getAction() != Action.RIGHT_CLICK_BLOCK) {
             return;
         }
@@ -81,18 +78,17 @@ public final class InteractListener implements Listener {
 
         BlockPos pos = new BlockPos(world.getUID(), clicked.getX(), clicked.getY(), clicked.getZ());
 
-        // Prevent MC 1.20+ edit screen on registered router signs.
-        if (registry.routerAtSign(pos) != null) {
-            event.setCancelled(true);
-            return;
-        }
-
-        MetroPlatform platform = registry.platformAtSign(pos);
-        if (platform == null) {
+        // Prevent MC 1.20+ edit screen and off-hand dye/glow-ink/block actions on registered signs.
+        boolean isRouter = registry.routerAtSign(pos) != null;
+        MetroPlatform platform = isRouter ? null : registry.platformAtSign(pos);
+        if (!isRouter && platform == null) {
             return;
         }
 
         event.setCancelled(true);
+        if (isRouter || event.getHand() != EquipmentSlot.HAND) {
+            return;
+        }
 
         Player player = event.getPlayer();
         if (!player.hasPermission(CartService.PERM_USE)) {

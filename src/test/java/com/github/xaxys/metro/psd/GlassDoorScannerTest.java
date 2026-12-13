@@ -206,6 +206,50 @@ class GlassDoorScannerTest {
     }
 
     @Test
+    void excludesGlassBlocksSupportingOtherAttachedWallOrCeilingSigns() {
+        putBlock(0, 65, 0, Material.STONE);
+        Block gateSign = putWallSign(0, 65, 1, BlockFace.SOUTH);
+        // Glass door at x=1..3, y=65, z=0; another wall sign is attached to glass at (2, 65, 0) on NORTH face,
+        // and a ceiling hanging sign hangs beneath glass at (3, 65, 0).
+        putBlock(1, 65, 0, Material.GLASS);
+        putBlock(2, 65, 0, Material.GLASS);
+        putWallSign(2, 65, -1, BlockFace.NORTH);
+        putBlock(3, 65, 0, Material.GLASS);
+        Block ceilingSign = putBlock(3, 64, 0, Material.SIGN);
+
+        BlockCompat spied = spy(blockCompat);
+        doReturn(true).when(spied).isCeilingHangingSign(ceilingSign);
+
+        GlassDoorScanner.ScanResult res = GlassDoorScanner.scan(
+                gateSign, spied, defaultMatcher, 24, Collections.<BlockPos>emptySet());
+        assertEquals(GlassDoorScanner.Status.FOUND, res.status());
+        assertEquals(Collections.singletonList(new BlockPos(WORLD_ID, 1, 65, 0)), res.blocks(),
+                "Blocks supporting other wall or ceiling signs must be excluded from glass door scan");
+    }
+
+    @Test
+    void singleColumnDoorTouchingLargePerpendicularGlassWallKeepsPrimaryDoor() {
+        // Gate sign on SOUTH face of pillar (0, 65, 0) -> preferredAxis = X.
+        // Valid 1-column x 2-high glass door at x=1, y=64..65, z=0 (2 blocks along X),
+        // touching a huge perpendicular glass wall along Z at x=1, z=1..15, y=64..65 (32 blocks > max 12).
+        putBlock(0, 65, 0, Material.STONE);
+        Block gateSign = putWallSign(0, 65, 1, BlockFace.SOUTH);
+        putBlock(1, 64, 0, Material.GLASS);
+        putBlock(1, 65, 0, Material.GLASS);
+        for (int z = 1; z <= 15; z++) {
+            putBlock(1, 64, z, Material.GLASS);
+            putBlock(1, 65, z, Material.GLASS);
+        }
+
+        GlassDoorScanner.ScanResult res = GlassDoorScanner.scan(
+                gateSign, blockCompat, defaultMatcher, 12, Collections.<BlockPos>emptySet());
+        assertEquals(GlassDoorScanner.Status.FOUND, res.status(),
+                "Oversized perpendicular partition must not reject valid 1-column primary door");
+        assertEquals(GlassDoorScanner.HorizontalAxis.X, res.axis());
+        assertEquals(2, res.blocks().size());
+    }
+
+    @Test
     void parserAndMetaRecordsHandleAllValidAndInvalidFormats() {
         PsdSignParser.ParseResult nearest = PsdSignParser.parse(
                 new String[] {"[Metro:gate]", "Line1", "Central", ""});

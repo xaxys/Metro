@@ -89,24 +89,43 @@ public final class PersistenceExecutor implements AutoCloseable {
 
     /**
      * Blocks until every batch submitted before this call has finished executing on the
-     * persistence thread.
+     * persistence thread. If shutdown is in progress, awaits executor drain instead of returning
+     * early; if already closed, throws {@link StorageException}.
      */
     public void flush() throws StorageException {
-        Future<Void> barrier;
+        Future<Void> barrier = null;
+        boolean awaitShutdownDrain = false;
         synchronized (lifecycleLock) {
+            if (closed) {
+                throw new StorageException("storage.error.executor-shutdown");
+            }
             if (shutdown) {
-                return;
+                awaitShutdownDrain = true;
+            } else {
+                try {
+                    barrier = executor.submit(new Callable<Void>() {
+                        @Override
+                        public Void call() {
+                            return null;
+                        }
+                    });
+                } catch (RejectedExecutionException e) {
+                    awaitShutdownDrain = true;
+                }
             }
+        }
+        if (awaitShutdownDrain) {
             try {
-                barrier = executor.submit(new Callable<Void>() {
-                    @Override
-                    public Void call() {
-                        return null;
+                while (!executor.isTerminated()) {
+                    if (executor.awaitTermination(50L, TimeUnit.MILLISECONDS)) {
+                        return;
                     }
-                });
-            } catch (RejectedExecutionException e) {
-                return;
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new StorageException("storage.error.flush-interrupted", e);
             }
+            return;
         }
         try {
             barrier.get();

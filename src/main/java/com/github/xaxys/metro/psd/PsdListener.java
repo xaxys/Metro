@@ -178,7 +178,7 @@ public final class PsdListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onPlayerInteract(PlayerInteractEvent event) {
-        if (event.getHand() != EquipmentSlot.HAND || event.getAction() != Action.RIGHT_CLICK_BLOCK) {
+        if (event.getAction() != Action.RIGHT_CLICK_BLOCK) {
             return;
         }
         Block clicked = event.getClickedBlock();
@@ -191,7 +191,7 @@ public final class PsdListener implements Listener {
         }
         BlockPos pos = toPos(clicked);
 
-        // Always prevent MC 1.20+ edit screens on registered signal signs.
+        // Always prevent MC 1.20+ edit screens and off-hand dye/wax/block actions on registered PSD signs.
         if (signalService.signalAt(pos) != null) {
             event.setCancelled(true);
             return;
@@ -202,6 +202,9 @@ public final class PsdListener implements Listener {
         }
 
         event.setCancelled(true);
+        if (event.getHand() != EquipmentSlot.HAND) {
+            return;
+        }
         if (!currentConfig().psd().enabled()) {
             return;
         }
@@ -289,7 +292,7 @@ public final class PsdListener implements Listener {
         }
 
         // Prevent breaking blocks belonging to an actively opening/open/closing screen door
-        // (closes item-duplication window while outer columns are still solid mid-animation).
+        // (closes item-duplication window across the entire session lifetime).
         if (screenDoor.isOpenDoorPosition(toPos(block))) {
             event.setCancelled(true);
             return;
@@ -300,6 +303,8 @@ public final class PsdListener implements Listener {
             return;
         }
 
+        // Validate permissions & region protection at HIGH with ZERO state mutations so HIGHEST
+        // listeners or SignProtectListener on a shared support pillar can still cancel cleanly.
         Player player = event.getPlayer();
         if (!player.hasPermission(SignProtectListener.PERM_DESTROY)) {
             event.setCancelled(true);
@@ -314,7 +319,29 @@ public final class PsdListener implements Listener {
                 return;
             }
         }
+    }
 
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onBlockBreakMonitor(BlockBreakEvent event) {
+        ProtectionGateway protection = metroService.protectionGateway();
+        if (protection.isSyntheticProbe(event)) {
+            return;
+        }
+        Block block = event.getBlock();
+        if (block == null) {
+            return;
+        }
+        World world = block.getWorld();
+        if (world == null || currentConfig().isWorldDisabled(world.getName())) {
+            return;
+        }
+
+        List<Block> affected = collectAffectedPsdSigns(block);
+        if (affected.isEmpty()) {
+            return;
+        }
+
+        Player player = event.getPlayer();
         for (Block signBlock : affected) {
             BlockPos pos = toPos(signBlock);
             if (gateService.gateAt(pos) != null) {

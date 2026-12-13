@@ -4,11 +4,15 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 import org.bukkit.Material;
@@ -58,9 +62,16 @@ public final class GateService {
     private final Supplier<UUID> idGenerator;
 
     private volatile FareSummaryProvider fareSummaryProvider = FareSummaryProvider.NONE;
+    private volatile Predicate<BlockPos> extraPositionGuard = pos -> false;
+    private volatile Runnable onPositionsChanged = new Runnable() {
+        @Override
+        public void run() {
+        }
+    };
 
     private final Map<BlockPos, GateRecord> gatesByPos = new LinkedHashMap<BlockPos, GateRecord>();
     private final Map<UUID, List<GateRecord>> gatesByPlatform = new HashMap<UUID, List<GateRecord>>();
+    private final Set<BlockPos> pendingOrphanSignClears = new LinkedHashSet<BlockPos>();
 
     GateService(
             MetroRegistry registry,
@@ -91,17 +102,34 @@ public final class GateService {
         this.fareSummaryProvider = provider == null ? FareSummaryProvider.NONE : provider;
     }
 
+    void setExtraPositionGuard(Predicate<BlockPos> guard) {
+        this.extraPositionGuard = guard != null ? guard : pos -> false;
+    }
+
+    void setOnPositionsChanged(Runnable callback) {
+        this.onPositionsChanged = callback != null ? callback : new Runnable() {
+            @Override
+            public void run() {
+            }
+        };
+    }
+
+    public Collection<GateRecord> allGates() {
+        return Collections.unmodifiableCollection(gatesByPos.values());
+    }
+
     void loadRecords(Collection<GateRecord> records) {
         gatesByPos.clear();
         gatesByPlatform.clear();
-        if (records == null) {
-            return;
-        }
-        for (GateRecord record : records) {
-            if (record != null) {
-                indexRecord(record);
+        pendingOrphanSignClears.clear();
+        if (records != null) {
+            for (GateRecord record : records) {
+                if (record != null) {
+                    indexRecord(record);
+                }
             }
         }
+        onPositionsChanged.run();
     }
 
     public GateRecord gateAt(BlockPos pos) {
@@ -146,7 +174,9 @@ public final class GateService {
             return RegisterResult.failure(LocalizedMessage.of("service.sign.invalid-format"));
         }
         BlockPos signPos = new BlockPos(world.getUID(), signBlock.getX(), signBlock.getY(), signBlock.getZ());
-        if (gatesByPos.containsKey(signPos) || registry.isMetroSignPosition(signPos)) {
+        if (gatesByPos.containsKey(signPos)
+                || extraPositionGuard.test(signPos)
+                || registry.isMetroSignPosition(signPos)) {
             return RegisterResult.failure(LocalizedMessage.of("service.sign.duplicate-position"));
         }
 
@@ -176,7 +206,9 @@ public final class GateService {
         }
 
         GateRecord record = new GateRecord(idGenerator.get(), platform.id(), signPos);
+        pendingOrphanSignClears.remove(signPos);
         indexRecord(record);
+        onPositionsChanged.run();
         persistence.submit(Collections.singletonList(StorageOp.putMeta(record.toMetaKey(), record.toMetaValue())));
 
         String[] lines = renderGateLines(line, station, platform);
@@ -271,6 +303,7 @@ public final class GateService {
         if (removed == null) {
             return false;
         }
+        onPositionsChanged.run();
         screenDoor.closeImmediatelyForGate(removed.id(), allowChunkLoad);
         persistence.submit(Collections.singletonList(StorageOp.deleteMeta(removed.toMetaKey())));
 
@@ -315,8 +348,12 @@ public final class GateService {
             unindexRecord(orphan.signPos());
             screenDoor.closeImmediatelyForGate(orphan.id(), allowChunkLoad);
             deleteOps.add(StorageOp.deleteMeta(orphan.toMetaKey()));
-            signRenderer.clearSign(orphan.signPos(), null, allowChunkLoad);
+            SignRenderer.RenderStatus status = signRenderer.clearSign(orphan.signPos(), null, allowChunkLoad);
+            if (status == SignRenderer.RenderStatus.SKIPPED_UNLOADED) {
+                pendingOrphanSignClears.add(orphan.signPos());
+            }
         }
+        onPositionsChanged.run();
         persistence.submit(deleteOps);
         return orphans.size();
     }
@@ -359,9 +396,30 @@ public final class GateService {
         }
     }
 
-    /** Re-renders registered {@code [Metro:gate]} signs in a newly loaded chunk. */
+    /** Re-renders registered {@code [Metro:gate]} signs and clears any deferred orphan signs in a newly loaded chunk. */
     public void refreshSignsInChunk(UUID worldId, int chunkX, int chunkZ) {
-        if (worldId == null || gatesByPos.isEmpty()) {
+        if (worldId == null) {
+            return;
+        }
+        if (!pendingOrphanSignClears.isEmpty()) {
+            Iterator<BlockPos> it = pendingOrphanSignClears.iterator();
+            while (it.hasNext()) {
+                BlockPos pos = it.next();
+                if (worldId.equals(pos.worldId()) && (pos.x() >> 4) == chunkX && (pos.z() >> 4) == chunkZ) {
+                    if (gatesByPos.containsKey(pos)
+                            || extraPositionGuard.test(pos)
+                            || registry.isMetroSignPosition(pos)) {
+                        it.remove();
+                        continue;
+                    }
+                    SignRenderer.RenderStatus status = signRenderer.clearSign(pos, null, false);
+                    if (status != SignRenderer.RenderStatus.SKIPPED_UNLOADED) {
+                        it.remove();
+                    }
+                }
+            }
+        }
+        if (gatesByPos.isEmpty()) {
             return;
         }
         for (GateRecord gate : new ArrayList<GateRecord>(gatesByPos.values())) {

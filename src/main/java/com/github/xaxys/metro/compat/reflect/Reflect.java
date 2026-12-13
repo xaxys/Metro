@@ -482,7 +482,7 @@ public final class Reflect {
         } catch (IllegalArgumentException failure) {
             throw new ReflectException("compat.reflect.invoke", failure);
         }
-        Object[] packed = Arrays.copyOf(args, params.length);
+        Object[] packed = Arrays.copyOf(args, params.length, Object[].class);
         packed[fixed] = array;
         return packed;
     }

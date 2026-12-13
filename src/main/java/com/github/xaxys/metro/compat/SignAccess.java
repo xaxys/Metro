@@ -141,7 +141,6 @@ public interface SignAccess {
         return VersionedDispatcher.<SignAccess>builder("sign-access")
                 .candidate("modern-v1_20")
                 .requireClass(MODERN_SIDE_CLASS)
-                .requireClass(MODERN_OPEN_EVENT_CLASS)
                 .implementationClass(MODERN_CLASS, SignAccess.class)
                 .add()
                 .fallback("legacy-v1_13", LegacySignAccess::new)

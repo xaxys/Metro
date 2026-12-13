@@ -24,11 +24,14 @@ public final class ActiveTrip {
     private final UUID destStationId;
     private final Direction launchDirection;
     private final long spawnedAtMillis;
+    private final UUID spawnerId;
 
+    private BoardingDecision pendingBoardingDecision;
     private boolean started;
     private boolean arrived;
     private boolean ended;
     private boolean autoBoarding;
+    private boolean snapping;
     private UUID riderId;
     private UUID waitingPlatformId;
     private UUID arrivedPlatformId;
@@ -49,6 +52,30 @@ public final class ActiveTrip {
             UUID destStationId,
             Direction launchDirection,
             long spawnedAtMillis) {
+        this(
+                cart,
+                lineId,
+                originStationId,
+                originPlatformId,
+                originBound,
+                destStationId,
+                launchDirection,
+                spawnedAtMillis,
+                null,
+                null);
+    }
+
+    public ActiveTrip(
+            Minecart cart,
+            UUID lineId,
+            UUID originStationId,
+            UUID originPlatformId,
+            PlatformBound originBound,
+            UUID destStationId,
+            Direction launchDirection,
+            long spawnedAtMillis,
+            UUID spawnerId,
+            BoardingDecision pendingBoardingDecision) {
         this.cart = Objects.requireNonNull(cart, "cart");
         this.cartId = Objects.requireNonNull(cart.getUniqueId(), "cartId");
         this.lineId = Objects.requireNonNull(lineId, "lineId");
@@ -58,6 +85,8 @@ public final class ActiveTrip {
         this.destStationId = Objects.requireNonNull(destStationId, "destStationId");
         this.launchDirection = Objects.requireNonNull(launchDirection, "launchDirection");
         this.spawnedAtMillis = spawnedAtMillis;
+        this.spawnerId = spawnerId;
+        this.pendingBoardingDecision = pendingBoardingDecision;
         this.waitingPlatformId = originPlatformId;
         this.lastAnnouncedStationId = originStationId;
         this.lastStallCountedTick = -1L;
@@ -100,6 +129,24 @@ public final class ActiveTrip {
         return spawnedAtMillis;
     }
 
+    /** UUID of the player who spawned this waiting cart, or {@code null} if unspecified. */
+    public UUID spawnerId() {
+        return spawnerId;
+    }
+
+    /**
+     * Atomically detaches and returns the pending {@link BoardingDecision} if the trip has not
+     * started yet, so unstarted waiting carts can refund fares exactly once.
+     */
+    BoardingDecision takePendingBoardingIfUnstarted() {
+        if (started) {
+            return null;
+        }
+        BoardingDecision pending = this.pendingBoardingDecision;
+        this.pendingBoardingDecision = null;
+        return pending;
+    }
+
     public boolean isStarted() {
         return started;
     }
@@ -118,6 +165,14 @@ public final class ActiveTrip {
 
     public void setAutoBoarding(boolean autoBoarding) {
         this.autoBoarding = autoBoarding;
+    }
+
+    public boolean isSnapping() {
+        return snapping;
+    }
+
+    public void setSnapping(boolean snapping) {
+        this.snapping = snapping;
     }
 
     public UUID riderId() {
@@ -202,6 +257,7 @@ public final class ActiveTrip {
     /** Marks the trip as started with {@code riderId} and clears the waiting platform slot. */
     public void markStarted(UUID riderId, BlockPos initialBlockPos, Location initialLocation) {
         this.started = true;
+        this.pendingBoardingDecision = null;
         this.riderId = Objects.requireNonNull(riderId, "riderId");
         this.waitingPlatformId = null;
         this.currentDirection = launchDirection;

@@ -121,17 +121,19 @@ public final class GlassDoorScanner {
         }
 
         // If the sign was mounted on the side reveal facing into the doorway, check the perpendicular
-        // plane when the primary plane has only a single horizontal column.
+        // plane when the primary plane has only a single horizontal column. Ignore alternate.tooLarge
+        // when primary already found valid door blocks (e.g. a 1-column door touching a large wall).
         PlaneFill chosen = primary;
         if (primary.columnCount <= 1) {
             PlaneFill alternate = floodFillPlane(
                     world, worldId, seed.block, alternateAxis, blockCompat, matcher, maxDoorBlocks, forbidden);
-            if (alternate.tooLarge) {
+            if (!alternate.tooLarge) {
+                if (alternate.columnCount > primary.columnCount
+                        || (alternate.columnCount == primary.columnCount && alternate.blocks.size() > primary.blocks.size())) {
+                    chosen = alternate;
+                }
+            } else if (primary.blocks.isEmpty()) {
                 return ScanResult.tooLarge(maxDoorBlocks);
-            }
-            if (alternate.columnCount > primary.columnCount
-                    || (alternate.columnCount == primary.columnCount && alternate.blocks.size() > primary.blocks.size())) {
-                chosen = alternate;
             }
         }
 
@@ -226,11 +228,19 @@ public final class GlassDoorScanner {
             if (forbidden.contains(pos)) {
                 continue;
             }
-            if (matcher.matches(candidate.getType())) {
+            if (matcher.matches(candidate.getType()) && !hasAttachedSign(candidate, blockCompat)) {
                 return candidate;
             }
         }
         return null;
+    }
+
+    private static boolean hasAttachedSign(Block block, BlockCompat blockCompat) {
+        if (!blockCompat.getAttachedWallSigns(block).isEmpty()) {
+            return true;
+        }
+        Optional<Block> below = blockCompat.getRelativeIfLoaded(block, BlockFace.DOWN);
+        return below.isPresent() && blockCompat.isCeilingHangingSign(below.get());
     }
 
     private static PlaneFill floodFillPlane(
@@ -275,7 +285,8 @@ public final class GlassDoorScanner {
                 if (!nextBlockOpt.isPresent()) {
                     continue;
                 }
-                if (!matcher.matches(nextBlockOpt.get().getType())) {
+                Block nextBlock = nextBlockOpt.get();
+                if (!matcher.matches(nextBlock.getType()) || hasAttachedSign(nextBlock, blockCompat)) {
                     continue;
                 }
                 visited.add(nextPos);

@@ -1,6 +1,7 @@
 package com.github.xaxys.metro.compat.v1_20;
 
 import com.github.xaxys.metro.compat.SignAccess;
+import com.github.xaxys.metro.compat.reflect.Reflect;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Predicate;
@@ -84,9 +85,16 @@ public final class ModernSignAccess implements SignAccess {
     public Optional<Listener> registerSignOpenProtector(Plugin plugin, Predicate<Block> protectedSign) {
         Objects.requireNonNull(plugin, "plugin");
         Objects.requireNonNull(protectedSign, "protectedSign");
-        Listener listener = new SignOpenProtector(protectedSign);
-        plugin.getServer().getPluginManager().registerEvents(listener, plugin);
-        return Optional.of(listener);
+        if (!Reflect.hasClass(MODERN_OPEN_EVENT_CLASS)) {
+            return Optional.empty();
+        }
+        try {
+            Listener listener = new SignOpenProtector(protectedSign);
+            plugin.getServer().getPluginManager().registerEvents(listener, plugin);
+            return Optional.of(listener);
+        } catch (LinkageError absent) {
+            return Optional.empty();
+        }
     }
 
     public static final class SignOpenProtector implements Listener {

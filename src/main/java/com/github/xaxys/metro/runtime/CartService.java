@@ -290,14 +290,15 @@ public final class CartService implements TripCancelHook {
         }
     }
 
-    /** Cleans up any active trip for a disconnecting player. */
+    /** Cleans up any active trip or unboarded waiting cart for a disconnecting player. */
     public void handlePlayerQuit(UUID playerId) {
         if (playerId == null || tripsByCart.isEmpty()) {
             return;
         }
         List<ActiveTrip> snapshot = new ArrayList<ActiveTrip>(tripsByCart.values());
         for (ActiveTrip trip : snapshot) {
-            if (playerId.equals(trip.riderId())) {
+            if (playerId.equals(trip.riderId())
+                    || (!trip.isStarted() && playerId.equals(trip.spawnerId()))) {
                 abortTripAndRemoveCart(trip, false);
             }
         }
@@ -494,7 +495,9 @@ public final class CartService implements TripCancelHook {
         if (!cartName.isEmpty()) {
             cart.setCustomName(cartName);
         }
-        cart.setMaxSpeed(Math.min(CartConfig.DEFAULT_SPEED, line.speed()));
+        // Keep waiting cart stationary on powered rails until startTrip restores cruising maxSpeed.
+        cart.setMaxSpeed(0.0);
+        cart.setVelocity(new Vector(0, 0, 0));
 
         ActiveTrip trip = new ActiveTrip(
                 cart,
@@ -504,7 +507,9 @@ public final class CartService implements TripCancelHook {
                 livePlatform.bound(),
                 destination.id(),
                 launchDirection,
-                clockMillis.getAsLong());
+                clockMillis.getAsLong(),
+                player.getUniqueId(),
+                decision);
 
         tripsByCart.put(trip.cartId(), trip);
         waitingCartByPlatform.put(livePlatform.id(), trip.cartId());
@@ -615,6 +620,10 @@ public final class CartService implements TripCancelHook {
             event.setCancelled(true);
             return;
         }
+        // During arrival rail-snap, allow re-mounting the existing rider without re-starting the trip.
+        if (trip.isSnapping()) {
+            return;
+        }
         if (trip.isStarted() || trip.isEnded()) {
             event.setCancelled(true);
             return;
@@ -629,6 +638,14 @@ public final class CartService implements TripCancelHook {
 
         // During auto-board, spawnAtPlatform finishes startTrip once addPassenger returns true.
         if (trip.isAutoBoarding()) {
+            return;
+        }
+
+        // Prevent hijacking / free-fare bypass on a waiting cart spawned by another player.
+        UUID spawnerId = trip.spawnerId();
+        if (spawnerId != null && !spawnerId.equals(player.getUniqueId())) {
+            event.setCancelled(true);
+            messages.send(player, "runtime.cart.board-blocked");
             return;
         }
 
@@ -715,10 +732,12 @@ public final class CartService implements TripCancelHook {
         }
 
         if (!trip.isStarted()) {
+            cart.setMaxSpeed(0.0);
             cart.setVelocity(new Vector(0, 0, 0));
             return;
         }
         if (trip.isArrived()) {
+            cart.setMaxSpeed(0.0);
             cart.setVelocity(new Vector(0, 0, 0));
             return;
         }
@@ -753,7 +772,7 @@ public final class CartService implements TripCancelHook {
                 trip.setLastBlockPos(pos);
                 Location checkLoc = new Location(world, pos.x() + 0.5, pos.y(), pos.z() + 0.5);
                 if (!protectionGateway.canEnter(rider, checkLoc)) {
-                    handleBoundaryBlocked(cart, trip, rider);
+                    handleBoundaryBlocked(cart, trip, rider, from);
                     return;
                 }
             }
@@ -825,7 +844,8 @@ public final class CartService implements TripCancelHook {
 
         BlockPos railPos = new BlockPos(world.getUID(), railBlock.getX(), railBlock.getY(), railBlock.getZ());
 
-        // 4. Just-in-time router switching (1-2 blocks ahead ONLY, strictly line-scoped).
+        // 4. Just-in-time router switching (scaled to current speed, strictly line-scoped).
+        double effectiveSwitchSpeed = Math.max(speedMag, cart.getMaxSpeed());
         CartPhysics.switchUpcomingRouters(
                 world,
                 railPos,
@@ -833,6 +853,7 @@ public final class CartService implements TripCancelHook {
                 travelDirection,
                 line.id(),
                 destination.index(),
+                effectiveSwitchSpeed,
                 registry,
                 blockCompat,
                 adopter);
@@ -865,6 +886,20 @@ public final class CartService implements TripCancelHook {
         if (scaled != null) {
             cart.setMaxSpeed(targetSpeed);
             cart.setVelocity(scaled);
+            if (CartPhysics.computeLinearSwitchLookahead(targetSpeed)
+                    > CartPhysics.computeLinearSwitchLookahead(effectiveSwitchSpeed)) {
+                CartPhysics.switchUpcomingRouters(
+                        world,
+                        railPos,
+                        railShape,
+                        travelDirection,
+                        line.id(),
+                        destination.index(),
+                        targetSpeed,
+                        registry,
+                        blockCompat,
+                        adopter);
+            }
         } else {
             cart.setMaxSpeed(CartConfig.DEFAULT_SPEED);
         }
@@ -879,8 +914,9 @@ public final class CartService implements TripCancelHook {
             MetroPlatform platform,
             CartConfig cartConfig) {
         trip.markArrived(platform.id());
+        cart.setMaxSpeed(0.0);
         cart.setVelocity(new Vector(0, 0, 0));
-        cart.setMaxSpeed(Math.min(CartConfig.DEFAULT_SPEED, line.speed()));
+        boolean stillOccupied = snapCartToPlatformRail(cart, trip, platform);
 
         if (!destination.id().equals(trip.lastAnnouncedStationId())) {
             trip.setLastAnnouncedStationId(destination.id());
@@ -895,6 +931,12 @@ public final class CartService implements TripCancelHook {
         }
 
         notifyCartArrived(platform.id());
+
+        if (!stillOccupied && trip.markEnded()) {
+            removeTripState(trip);
+            notifyCartCleared(platform.id());
+            scheduleRemoveCart(cart);
+        }
     }
 
     private void handleIntermediateStation(
@@ -981,7 +1023,7 @@ public final class CartService implements TripCancelHook {
             return;
         }
         ActiveTrip trip = tripsByCart.get(cart.getUniqueId());
-        if (trip == null) {
+        if (trip == null || trip.isSnapping()) {
             return;
         }
         UUID clearedPlatformId = trip.arrivedPlatformId() != null
@@ -995,6 +1037,10 @@ public final class CartService implements TripCancelHook {
             notifyCartCleared(clearedPlatformId);
         }
 
+        scheduleRemoveCart(cart);
+    }
+
+    private void scheduleRemoveCart(final Minecart cart) {
         if (scheduler.isEnabled()) {
             scheduler.runLater(1L, new Runnable() {
                 @Override
@@ -1048,12 +1094,9 @@ public final class CartService implements TripCancelHook {
         if (trip == null) {
             return;
         }
-        boolean occupied = !cart.getPassengers().isEmpty() || trip.isStarted();
-        if (occupied || !(event.getEntity() instanceof Player)) {
-            event.setCancelled(true);
-            event.setCollisionCancelled(true);
-            event.setPickupCancelled(true);
-        }
+        event.setCancelled(true);
+        event.setCollisionCancelled(true);
+        event.setPickupCancelled(true);
     }
 
     // -------------------------------------------------------------------------
@@ -1130,16 +1173,102 @@ public final class CartService implements TripCancelHook {
         removeCartQuietly(cart);
     }
 
-    private void handleBoundaryBlocked(Minecart cart, ActiveTrip trip, Player rider) {
+    /**
+     * Snaps an overshot arrived cart cleanly onto {@code platform.railPos()} center.
+     *
+     * <p>On live Spigot/Paper ({@code CraftEntity#teleport}), teleporting an entity that still has
+     * passengers unconditionally returns {@code false}. When that happens, this method temporarily
+     * ejects passengers under {@link ActiveTrip#setSnapping(boolean)}, teleports the empty cart and
+     * each passenger to the rail center (preserving yaw/pitch), and re-mounts them.</p>
+     *
+     * @return {@code true} if the cart remains occupied (or no snap was needed), {@code false} if
+     *         re-mounting was rejected by another plugin leaving the arrived cart empty
+     */
+    private boolean snapCartToPlatformRail(Minecart cart, ActiveTrip trip, MetroPlatform platform) {
+        BlockPos railPos = platform.railPos();
+        World world = worldLookup.getWorld(railPos.worldId());
+        Location current = cart.getLocation();
+        if (world == null && current != null) {
+            world = current.getWorld();
+        }
+        if (world == null) {
+            return true;
+        }
+        float yaw = current != null ? current.getYaw() : 0.0f;
+        float pitch = current != null ? current.getPitch() : 0.0f;
+        Location railCenter = new Location(
+                world, railPos.x() + 0.5, railPos.y() + 0.0625, railPos.z() + 0.5, yaw, pitch);
+        boolean needsSnap = current == null
+                || current.getWorld() == null
+                || !world.equals(current.getWorld())
+                || current.getBlockX() != railPos.x()
+                || current.getBlockY() != railPos.y()
+                || current.getBlockZ() != railPos.z()
+                || current.distanceSquared(railCenter) > 0.04;
+        if (!needsSnap) {
+            return true;
+        }
+        if (cart.teleport(railCenter)) {
+            return true;
+        }
+        List<Entity> existingPassengers = cart.getPassengers();
+        if (existingPassengers == null || existingPassengers.isEmpty()) {
+            return true;
+        }
+        List<Entity> passengers = new ArrayList<Entity>(existingPassengers);
+        boolean anyRemounted = false;
+        trip.setSnapping(true);
+        try {
+            cart.eject();
+            List<Entity> remaining = cart.getPassengers();
+            if (remaining != null && !remaining.isEmpty()) {
+                for (Entity p : passengers) {
+                    cart.removePassenger(p);
+                }
+            }
+            cart.teleport(railCenter);
+            cart.setMaxSpeed(0.0);
+            cart.setVelocity(new Vector(0, 0, 0));
+            for (Entity passenger : passengers) {
+                if (passenger == null || passenger.isDead()) {
+                    continue;
+                }
+                Location passengerTarget = railCenter.clone();
+                Location passengerLoc = passenger.getLocation();
+                if (passengerLoc != null) {
+                    passengerTarget.setYaw(passengerLoc.getYaw());
+                    passengerTarget.setPitch(passengerLoc.getPitch());
+                }
+                passenger.teleport(passengerTarget);
+                if (cart.addPassenger(passenger)) {
+                    anyRemounted = true;
+                }
+            }
+        } finally {
+            trip.setSnapping(false);
+        }
+        return anyRemounted;
+    }
+
+    private void handleBoundaryBlocked(Minecart cart, ActiveTrip trip, Player rider, Location safeReturnLocation) {
         if (!trip.markEnded()) {
             return;
         }
+        cart.setMaxSpeed(0.0);
         cart.setVelocity(new Vector(0, 0, 0));
-        cart.setMaxSpeed(CartConfig.DEFAULT_SPEED);
         removeTripState(trip);
         messages.send(rider, "runtime.cart.region-blocked");
         cart.eject();
         removeCartQuietly(cart);
+        if (safeReturnLocation != null && safeReturnLocation.getWorld() != null) {
+            Location riderLoc = rider.getLocation();
+            Location target = safeReturnLocation.clone();
+            if (riderLoc != null) {
+                target.setYaw(riderLoc.getYaw());
+                target.setPitch(riderLoc.getPitch());
+            }
+            rider.teleport(target);
+        }
     }
 
     private void abortTripAndRemoveCart(ActiveTrip trip, boolean ejectPassengers) {
@@ -1171,6 +1300,14 @@ public final class CartService implements TripCancelHook {
             registry.asyncSnapshot().removeTrip(riderId);
         }
         syncActiveCartCount();
+        BoardingDecision pendingRefund = trip.takePendingBoardingIfUnstarted();
+        if (pendingRefund != null) {
+            try {
+                pendingRefund.refundOnce();
+            } catch (RuntimeException ex) {
+                messages.log(Level.WARNING, ex, "runtime.activity.callback-failed", "refundOnce");
+            }
+        }
     }
 
     private void syncActiveCartCount() {

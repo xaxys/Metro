@@ -5,6 +5,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -12,14 +13,18 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
+import org.bukkit.block.BlockState;
 import org.bukkit.block.data.BlockData;
+import org.bukkit.block.data.Directional;
 import org.bukkit.block.data.Powerable;
+import org.bukkit.block.data.type.Switch;
 import org.bukkit.command.CommandSender;
 
 import com.github.xaxys.metro.compat.BlockCompat;
@@ -71,11 +76,19 @@ public final class SignalService {
     private final MessageService messages;
     private final Supplier<UUID> idGenerator;
 
+    private volatile Predicate<BlockPos> extraPositionGuard = pos -> false;
+    private volatile Runnable onPositionsChanged = new Runnable() {
+        @Override
+        public void run() {
+        }
+    };
+
     private final Map<BlockPos, SignalRecord> signalsByPos = new LinkedHashMap<BlockPos, SignalRecord>();
     private final Map<UUID, List<SignalRecord>> signalsByPlatform = new HashMap<UUID, List<SignalRecord>>();
     private final Set<UUID> poweredSignals = new HashSet<UUID>();
     private final Map<UUID, SchedulerAdapter.ScheduledHandle> pendingOffBySignal =
             new HashMap<UUID, SchedulerAdapter.ScheduledHandle>();
+    private final Map<BlockPos, SignalRecord> pendingOrphanClears = new LinkedHashMap<BlockPos, SignalRecord>();
 
     SignalService(
             MetroRegistry registry,
@@ -104,20 +117,37 @@ public final class SignalService {
         this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator");
     }
 
+    void setExtraPositionGuard(Predicate<BlockPos> guard) {
+        this.extraPositionGuard = guard != null ? guard : pos -> false;
+    }
+
+    void setOnPositionsChanged(Runnable callback) {
+        this.onPositionsChanged = callback != null ? callback : new Runnable() {
+            @Override
+            public void run() {
+            }
+        };
+    }
+
+    public Collection<SignalRecord> allSignals() {
+        return Collections.unmodifiableCollection(signalsByPos.values());
+    }
+
     /** Replaces in-memory signal records from persisted metadata entries. */
     void loadRecords(Collection<SignalRecord> records) {
         cancelAllPendingOff();
         signalsByPos.clear();
         signalsByPlatform.clear();
         poweredSignals.clear();
-        if (records == null) {
-            return;
-        }
-        for (SignalRecord record : records) {
-            if (record != null) {
-                indexRecord(record);
+        pendingOrphanClears.clear();
+        if (records != null) {
+            for (SignalRecord record : records) {
+                if (record != null) {
+                    indexRecord(record);
+                }
             }
         }
+        onPositionsChanged.run();
     }
 
     public SignalRecord signalAt(BlockPos pos) {
@@ -157,7 +187,9 @@ public final class SignalService {
             return RegisterResult.failure(LocalizedMessage.of("service.sign.invalid-format"));
         }
         BlockPos signPos = new BlockPos(world.getUID(), signBlock.getX(), signBlock.getY(), signBlock.getZ());
-        if (signalsByPos.containsKey(signPos) || registry.isMetroSignPosition(signPos)) {
+        if (signalsByPos.containsKey(signPos)
+                || extraPositionGuard.test(signPos)
+                || registry.isMetroSignPosition(signPos)) {
             return RegisterResult.failure(LocalizedMessage.of("service.sign.duplicate-position"));
         }
 
@@ -179,7 +211,9 @@ public final class SignalService {
         }
 
         SignalRecord record = new SignalRecord(idGenerator.get(), platform.id(), signPos);
+        pendingOrphanClears.remove(signPos);
         indexRecord(record);
+        onPositionsChanged.run();
         persistence.submit(Collections.singletonList(StorageOp.putMeta(record.toMetaKey(), record.toMetaValue())));
 
         boolean initiallyPowered = cartService.hasWaitingCart(platform.id());
@@ -205,6 +239,7 @@ public final class SignalService {
         if (removed == null) {
             return false;
         }
+        onPositionsChanged.run();
         cancelPendingOff(removed.id());
         poweredSignals.remove(removed.id());
         applyLeverState(removed, false, allowChunkLoad);
@@ -310,12 +345,34 @@ public final class SignalService {
             unindexRecord(orphan.signPos());
             cancelPendingOff(orphan.id());
             poweredSignals.remove(orphan.id());
-            applyLeverState(orphan, false, allowChunkLoad);
+            boolean leverUpdated = applyLeverState(orphan, false, allowChunkLoad);
             deleteOps.add(StorageOp.deleteMeta(orphan.toMetaKey()));
-            signRenderer.clearSign(orphan.signPos(), null, allowChunkLoad);
+            SignRenderer.RenderStatus status = signRenderer.clearSign(orphan.signPos(), null, allowChunkLoad);
+            if (!leverUpdated || status == SignRenderer.RenderStatus.SKIPPED_UNLOADED) {
+                pendingOrphanClears.put(orphan.signPos(), orphan);
+            }
         }
+        onPositionsChanged.run();
         persistence.submit(deleteOps);
         return orphans.size();
+    }
+
+    /** Re-renders and synchronizes levers for all registered {@code [Metro:signal]} signs belonging to {@code lineId}. */
+    public void refreshSignalsForLine(UUID lineId, boolean allowChunkLoad) {
+        if (lineId == null || signalsByPos.isEmpty()) {
+            return;
+        }
+        for (SignalRecord record : new ArrayList<SignalRecord>(signalsByPos.values())) {
+            MetroPlatform platform = registry.platform(record.platformId());
+            if (platform == null) {
+                continue;
+            }
+            MetroStation station = registry.station(platform.stationId());
+            if (station != null && lineId.equals(station.lineId())) {
+                applyLeverState(record, poweredSignals.contains(record.id()), allowChunkLoad);
+                refreshSignalSign(record, allowChunkLoad);
+            }
+        }
     }
 
     /** Re-renders all signal signs and synchronizes adjacent lever power states. */
@@ -326,9 +383,32 @@ public final class SignalService {
         }
     }
 
-    /** Re-renders all signal signs and synchronizes lever power states in a newly loaded chunk. */
+    /** Re-renders all signal signs, synchronizes lever power states, and clears deferred orphans in a newly loaded chunk. */
     public void refreshSignsInChunk(UUID worldId, int chunkX, int chunkZ) {
-        if (worldId == null || signalsByPos.isEmpty()) {
+        if (worldId == null) {
+            return;
+        }
+        if (!pendingOrphanClears.isEmpty()) {
+            Iterator<Map.Entry<BlockPos, SignalRecord>> it = pendingOrphanClears.entrySet().iterator();
+            while (it.hasNext()) {
+                Map.Entry<BlockPos, SignalRecord> entry = it.next();
+                BlockPos pos = entry.getKey();
+                if (worldId.equals(pos.worldId()) && (pos.x() >> 4) == chunkX && (pos.z() >> 4) == chunkZ) {
+                    if (signalsByPos.containsKey(pos)
+                            || extraPositionGuard.test(pos)
+                            || registry.isMetroSignPosition(pos)) {
+                        it.remove();
+                        continue;
+                    }
+                    boolean leverUpdated = applyLeverState(entry.getValue(), false, false);
+                    SignRenderer.RenderStatus status = signRenderer.clearSign(pos, null, false);
+                    if (leverUpdated && status != SignRenderer.RenderStatus.SKIPPED_UNLOADED) {
+                        it.remove();
+                    }
+                }
+            }
+        }
+        if (signalsByPos.isEmpty()) {
             return;
         }
         for (SignalRecord record : new ArrayList<SignalRecord>(signalsByPos.values())) {
@@ -376,14 +456,14 @@ public final class SignalService {
         signWriter.writeSign(record.signPos(), lines, null, allowChunkLoad);
     }
 
-    private void applyLeverState(SignalRecord record, boolean powered, boolean allowChunkLoad) {
+    private boolean applyLeverState(SignalRecord record, boolean powered, boolean allowChunkLoad) {
         BlockPos pos = record.signPos();
         World world = worlds.getWorld(pos.worldId());
         if (world == null) {
-            return;
+            return false;
         }
         if (!allowChunkLoad && !blockCompat.isChunkLoadedAt(world, pos.x(), pos.z())) {
-            return;
+            return false;
         }
         Block signBlock = world.getBlockAt(pos.x(), pos.y(), pos.z());
         List<Block> levers = findAdjacentLevers(signBlock);
@@ -394,16 +474,75 @@ public final class SignalService {
                 if (powerable.isPowered() != powered) {
                     powerable.setPowered(powered);
                     leverBlock.setBlockData(powerable, true);
+                    notifyLeverSupportBlock(leverBlock, data);
                 }
             }
         }
+        return true;
+    }
+
+    /**
+     * Triggers a neighbor redstone/physics update on the solid block a lever is mounted onto,
+     * since Spigot's {@code leverBlock.setBlockData(powerable, true)} only notifies direct
+     * neighbors of the lever and misses redstone behind the wall.
+     */
+    private void notifyLeverSupportBlock(Block leverBlock, BlockData leverData) {
+        BlockFace supportFace = resolveLeverSupportFace(leverData);
+        if (supportFace == null) {
+            return;
+        }
+        Optional<Block> supportOpt = blockCompat.getRelativeIfLoaded(leverBlock, supportFace);
+        if (!supportOpt.isPresent()) {
+            return;
+        }
+        Block support = supportOpt.get();
+        if (support.getType() == Material.AIR) {
+            return;
+        }
+        BlockState state = support.getState();
+        if (state != null) {
+            state.update(true, true);
+        }
+        BlockData supportData = support.getBlockData();
+        if (supportData != null) {
+            support.setBlockData(supportData, true);
+        }
+    }
+
+    private static BlockFace resolveLeverSupportFace(BlockData data) {
+        if (data instanceof Switch) {
+            Switch sw = (Switch) data;
+            Switch.Face face = sw.getFace();
+            if (face == Switch.Face.FLOOR) {
+                return BlockFace.DOWN;
+            }
+            if (face == Switch.Face.CEILING) {
+                return BlockFace.UP;
+            }
+            if (face == Switch.Face.WALL) {
+                BlockFace facing = sw.getFacing();
+                return facing != null ? facing.getOppositeFace() : null;
+            }
+        }
+        if (data instanceof Directional) {
+            BlockFace facing = ((Directional) data).getFacing();
+            return facing != null ? facing.getOppositeFace() : null;
+        }
+        return null;
     }
 
     private List<Block> findAdjacentLevers(Block signBlock) {
+        return findAdjacentLevers(signBlock, blockCompat.isCeilingHangingSign(signBlock));
+    }
+
+    List<Block> findAdjacentLevers(Block signBlock, boolean ceilingHanging) {
         List<Block> levers = new ArrayList<Block>();
         Set<BlockPos> seen = new HashSet<BlockPos>();
         collectAdjacentLevers(signBlock, levers, seen);
         Optional<Block> supportOpt = blockCompat.getWallSignSupportBlock(signBlock);
+        if (!supportOpt.isPresent() && ceilingHanging) {
+            supportOpt = blockCompat.getRelativeIfLoaded(signBlock, BlockFace.UP);
+        }
         if (supportOpt.isPresent()) {
             collectAdjacentLevers(supportOpt.get(), levers, seen);
         }

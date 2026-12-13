@@ -199,6 +199,44 @@ class CartPhysicsTest {
     }
 
     @Test
+    void highSpeedLinearRouterSwitchingScalesLookaheadForSpeed3Point5AndHandlesSlopeDda() {
+        // Place straight track x=10..17; router at x=15 (distance 5) currently curved SOUTH_WEST
+        // should flip straight to EAST_WEST when cart travels at speed 3.5 (ceil(3.5)+1 = 5),
+        // while router at x=16 (distance 6) stays untouched!
+        putPoweredRail(10, 64, 0, Rail.Shape.EAST_WEST, true);
+        putPoweredRail(11, 64, 0, Rail.Shape.EAST_WEST, true);
+        putPoweredRail(12, 64, 0, Rail.Shape.EAST_WEST, true);
+        putPoweredRail(13, 64, 0, Rail.Shape.EAST_WEST, true);
+        putPoweredRail(14, 64, 0, Rail.Shape.EAST_WEST, true);
+        Block routerAt5 = putNormalRail(15, 64, 0, Rail.Shape.SOUTH_WEST);
+        Block routerAt6 = putNormalRail(16, 64, 0, Rail.Shape.SOUTH_WEST);
+
+        addRouter(lineA.id(), new BlockPos(WORLD_ID, 15, 64, 0), Direction.WEST, RouterRule.parse("2E"));
+        addRouter(lineA.id(), new BlockPos(WORLD_ID, 16, 64, 0), Direction.WEST, RouterRule.parse("2E"));
+
+        CartPhysics.switchUpcomingRouters(
+                world, new BlockPos(WORLD_ID, 10, 64, 0), Rail.Shape.EAST_WEST, Direction.EAST,
+                lineA.id(), st2.index(), 3.5, registry, blockCompat, null);
+
+        assertEquals(Rail.Shape.EAST_WEST, ((Rail) routerAt5.getBlockData()).getShape(),
+                "Router at distance 5 must switch ahead of a speed=3.5 cart");
+        assertEquals(Rail.Shape.SOUTH_WEST, ((Rail) routerAt6.getBlockData()).getShape(),
+                "Router beyond ceil(3.5)+1=5 must not switch early");
+
+        // Swept slope with vertical-only DDA step (1,64,0) -> (1,63,0) must still switch router at (1,63,0)
+        Block slopeRouterRail = putNormalRail(1, 63, 0, Rail.Shape.EAST_WEST);
+        addRouter(lineA.id(), new BlockPos(WORLD_ID, 1, 63, 0), Direction.WEST, RouterRule.parse("2SW"));
+        List<BlockPos> slopeSwept = Arrays.asList(
+                new BlockPos(WORLD_ID, 0, 64, 0),
+                new BlockPos(WORLD_ID, 1, 64, 0),
+                new BlockPos(WORLD_ID, 1, 63, 0),
+                new BlockPos(WORLD_ID, 2, 63, 0));
+        CartPhysics.switchSweptRouters(world, slopeSwept, lineA.id(), st2.index(), registry, blockCompat);
+        assertEquals(Rail.Shape.SOUTH_WEST, ((Rail) slopeRouterRail.getBlockData()).getShape(),
+                "Vertical-only DDA step on a slope must still switch matching router");
+    }
+
+    @Test
     void obliqueRailRouterSwitchingHasZeroNpesAcrossAllShapeCombinations() {
         Block cur = putNormalRail(20, 64, 20, Rail.Shape.NORTH_EAST);
         Block nearEast = putNormalRail(21, 64, 20, Rail.Shape.SOUTH_WEST);

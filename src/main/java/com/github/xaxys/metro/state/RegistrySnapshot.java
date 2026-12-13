@@ -1,6 +1,8 @@
 package com.github.xaxys.metro.state;
 
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -63,6 +65,7 @@ public final class RegistrySnapshot {
                 0,
                 Collections.<String, LineSnapshot>emptyMap(),
                 Collections.<UUID, Set<Long>>emptyMap(),
+                Collections.<UUID, Set<Long>>emptyMap(),
                 Collections.<UUID, Set<Long>>emptyMap());
 
         final int linesCount;
@@ -72,6 +75,7 @@ public final class RegistrySnapshot {
         final Map<String, LineSnapshot> linesByKey;
         final Map<UUID, Set<Long>> packedPositionsByWorld;
         final Map<UUID, Set<Long>> packedSignPositionsByWorld;
+        final Map<UUID, Set<Long>> packedSupportPositionsByWorld;
 
         Counters(
                 int linesCount,
@@ -80,7 +84,8 @@ public final class RegistrySnapshot {
                 int routersCount,
                 Map<String, LineSnapshot> linesByKey,
                 Map<UUID, Set<Long>> packedPositionsByWorld,
-                Map<UUID, Set<Long>> packedSignPositionsByWorld) {
+                Map<UUID, Set<Long>> packedSignPositionsByWorld,
+                Map<UUID, Set<Long>> packedSupportPositionsByWorld) {
             this.linesCount = linesCount;
             this.stationsCount = stationsCount;
             this.platformsCount = platformsCount;
@@ -88,18 +93,49 @@ public final class RegistrySnapshot {
             this.linesByKey = linesByKey;
             this.packedPositionsByWorld = packedPositionsByWorld;
             this.packedSignPositionsByWorld = packedSignPositionsByWorld;
+            this.packedSupportPositionsByWorld = packedSupportPositionsByWorld;
+        }
+    }
+
+    private static final class ExternalPositions {
+        static final ExternalPositions EMPTY = new ExternalPositions(
+                Collections.<UUID, Set<Long>>emptyMap(),
+                Collections.<UUID, Set<Long>>emptyMap());
+
+        final Map<UUID, Set<Long>> packedSignPositionsByWorld;
+        final Map<UUID, Set<Long>> packedSupportPositionsByWorld;
+
+        ExternalPositions(
+                Map<UUID, Set<Long>> packedSignPositionsByWorld,
+                Map<UUID, Set<Long>> packedSupportPositionsByWorld) {
+            this.packedSignPositionsByWorld = packedSignPositionsByWorld;
+            this.packedSupportPositionsByWorld = packedSupportPositionsByWorld;
         }
     }
 
     private final ConcurrentHashMap<UUID, TripSnapshot> tripsByPlayer = new ConcurrentHashMap<UUID, TripSnapshot>();
     private final AtomicInteger activeCartCount = new AtomicInteger(0);
     private volatile Counters counters = Counters.EMPTY;
+    private volatile ExternalPositions externalPositions = ExternalPositions.EMPTY;
 
     RegistrySnapshot() {
     }
 
     void publish(Counters newCounters) {
         this.counters = Objects.requireNonNull(newCounters, "newCounters");
+    }
+
+    /**
+     * Atomically publishes externally managed sign and support positions (such as Phase-2 PSD
+     * {@code [Metro:gate]} and {@code [Metro:signal]} signs and their wall/ceiling support blocks)
+     * so async WorldEdit/FAWE extents track and protect them in O(1).
+     */
+    public void publishExternalPositions(
+            Map<UUID, Set<Long>> signPositionsByWorld,
+            Map<UUID, Set<Long>> supportPositionsByWorld) {
+        this.externalPositions = new ExternalPositions(
+                freezePackedCopy(signPositionsByWorld),
+                freezePackedCopy(supportPositionsByWorld));
     }
 
     public TripSnapshot trip(UUID playerId) {
@@ -206,7 +242,7 @@ public final class RegistrySnapshot {
 
     /**
      * Thread-safe O(1) lookup of whether {@code (worldId, x, y, z)} is a tracked Metro position
-     * (platform sign, platform rail, or router sign).
+     * (platform sign, platform rail, router sign, PSD sign, or sign support block).
      */
     public boolean isTrackedPosition(UUID worldId, int x, int y, int z) {
         return isTrackedPackedPosition(worldId, BlockPos.pack(x, y, z));
@@ -219,13 +255,20 @@ public final class RegistrySnapshot {
         if (worldId == null) {
             return false;
         }
-        Set<Long> positions = counters.packedPositionsByWorld.get(worldId);
-        return positions != null && positions.contains(Long.valueOf(packedPos));
+        Long boxed = Long.valueOf(packedPos);
+        Counters c = counters;
+        if (containsPacked(c.packedPositionsByWorld, worldId, boxed)
+                || containsPacked(c.packedSupportPositionsByWorld, worldId, boxed)) {
+            return true;
+        }
+        ExternalPositions ext = externalPositions;
+        return containsPacked(ext.packedSignPositionsByWorld, worldId, boxed)
+                || containsPacked(ext.packedSupportPositionsByWorld, worldId, boxed);
     }
 
     /**
-     * Thread-safe O(1) lookup of whether {@code (worldId, x, y, z)} is a tracked Metro sign
-     * position (platform sign or router sign, excluding rail blocks).
+     * Thread-safe O(1) lookup of whether {@code (worldId, x, y, z)} is a tracked Metro or PSD sign
+     * position (excluding rail blocks and support blocks).
      */
     public boolean isTrackedSignPosition(UUID worldId, int x, int y, int z) {
         return isTrackedPackedSignPosition(worldId, BlockPos.pack(x, y, z));
@@ -238,7 +281,77 @@ public final class RegistrySnapshot {
         if (worldId == null) {
             return false;
         }
-        Set<Long> positions = counters.packedSignPositionsByWorld.get(worldId);
-        return positions != null && positions.contains(Long.valueOf(packedPos));
+        Long boxed = Long.valueOf(packedPos);
+        return containsPacked(counters.packedSignPositionsByWorld, worldId, boxed)
+                || containsPacked(externalPositions.packedSignPositionsByWorld, worldId, boxed);
+    }
+
+    /**
+     * Thread-safe O(1) lookup of whether {@code (worldId, x, y, z)} is a tracked wall/ceiling sign
+     * support block for a Metro or PSD sign.
+     */
+    public boolean isTrackedSupportPosition(UUID worldId, int x, int y, int z) {
+        return isTrackedPackedSupportPosition(worldId, BlockPos.pack(x, y, z));
+    }
+
+    /**
+     * Thread-safe O(1) support-block lookup using {@link BlockPos#pack(int, int, int)}.
+     */
+    public boolean isTrackedPackedSupportPosition(UUID worldId, long packedPos) {
+        if (worldId == null) {
+            return false;
+        }
+        Long boxed = Long.valueOf(packedPos);
+        return containsPacked(counters.packedSupportPositionsByWorld, worldId, boxed)
+                || containsPacked(externalPositions.packedSupportPositionsByWorld, worldId, boxed);
+    }
+
+    /**
+     * Thread-safe O(1) lookup of whether {@code (worldId, x, y, z)} should be blocked in WorldEdit
+     * protect mode (Metro signs, PSD signs, and wall/ceiling sign support blocks).
+     */
+    public boolean isTrackedProtectedPosition(UUID worldId, int x, int y, int z) {
+        return isTrackedPackedProtectedPosition(worldId, BlockPos.pack(x, y, z));
+    }
+
+    /**
+     * Thread-safe O(1) WorldEdit-protected lookup using {@link BlockPos#pack(int, int, int)}.
+     */
+    public boolean isTrackedPackedProtectedPosition(UUID worldId, long packedPos) {
+        if (worldId == null) {
+            return false;
+        }
+        Long boxed = Long.valueOf(packedPos);
+        Counters c = counters;
+        if (containsPacked(c.packedSignPositionsByWorld, worldId, boxed)
+                || containsPacked(c.packedSupportPositionsByWorld, worldId, boxed)) {
+            return true;
+        }
+        ExternalPositions ext = externalPositions;
+        return containsPacked(ext.packedSignPositionsByWorld, worldId, boxed)
+                || containsPacked(ext.packedSupportPositionsByWorld, worldId, boxed);
+    }
+
+    private static boolean containsPacked(Map<UUID, Set<Long>> byWorld, UUID worldId, Long packed) {
+        if (byWorld == null || byWorld.isEmpty()) {
+            return false;
+        }
+        Set<Long> positions = byWorld.get(worldId);
+        return positions != null && positions.contains(packed);
+    }
+
+    private static Map<UUID, Set<Long>> freezePackedCopy(Map<UUID, Set<Long>> source) {
+        if (source == null || source.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Map<UUID, Set<Long>> frozen = new HashMap<UUID, Set<Long>>(source.size());
+        for (Map.Entry<UUID, Set<Long>> entry : source.entrySet()) {
+            UUID worldId = entry.getKey();
+            Set<Long> vals = entry.getValue();
+            if (worldId != null && vals != null && !vals.isEmpty()) {
+                frozen.put(worldId, Collections.unmodifiableSet(new HashSet<Long>(vals)));
+            }
+        }
+        return frozen.isEmpty() ? Collections.<UUID, Set<Long>>emptyMap() : Collections.unmodifiableMap(frozen);
     }
 }

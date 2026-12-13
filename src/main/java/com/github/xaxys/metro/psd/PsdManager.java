@@ -1,13 +1,21 @@
 package com.github.xaxys.metro.psd;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import java.util.logging.Level;
+
+import org.bukkit.World;
+import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
 
 import com.github.xaxys.metro.compat.BlockCompat;
 import com.github.xaxys.metro.compat.CompatLayer;
@@ -38,11 +46,15 @@ import com.github.xaxys.metro.storage.StorageSnapshot;
  */
 public final class PsdManager implements PlatformActivityListener, TripCancelHook {
 
+    private final MetroRegistry registry;
+    private final BlockCompat blockCompat;
+    private final WorldLookup worlds;
     private final ScreenDoor screenDoor;
     private final GateService gateService;
     private final SignalService signalService;
     private final PsdListener listener;
     private final MessageService messages;
+    private final Map<BlockPos, BlockPos> cachedSupportBySignPos = new HashMap<BlockPos, BlockPos>();
 
     public PsdManager(
             MetroRegistry registry,
@@ -89,15 +101,15 @@ public final class PsdManager implements PlatformActivityListener, TripCancelHoo
             MessageService messages,
             LongSupplier clockMillis,
             Supplier<UUID> idGenerator) {
-        Objects.requireNonNull(registry, "registry");
+        this.registry = Objects.requireNonNull(registry, "registry");
         Objects.requireNonNull(metroService, "metroService");
         Objects.requireNonNull(cartService, "cartService");
         Objects.requireNonNull(persistence, "persistence");
         Objects.requireNonNull(signRenderer, "signRenderer");
         Objects.requireNonNull(signAccess, "signAccess");
-        Objects.requireNonNull(blockCompat, "blockCompat");
+        this.blockCompat = Objects.requireNonNull(blockCompat, "blockCompat");
         Objects.requireNonNull(soundCompat, "soundCompat");
-        Objects.requireNonNull(worlds, "worlds");
+        this.worlds = Objects.requireNonNull(worlds, "worlds");
         Objects.requireNonNull(blockDataParser, "blockDataParser");
         Objects.requireNonNull(scheduler, "scheduler");
         Objects.requireNonNull(configSupplier, "configSupplier");
@@ -153,6 +165,17 @@ public final class PsdManager implements PlatformActivityListener, TripCancelHoo
                 configSupplier,
                 messages,
                 idGenerator);
+
+        this.gateService.setExtraPositionGuard(pos -> this.signalService.signalAt(pos) != null);
+        this.signalService.setExtraPositionGuard(pos -> this.gateService.gateAt(pos) != null);
+        Runnable syncSnapshot = new Runnable() {
+            @Override
+            public void run() {
+                publishPsdSnapshot();
+            }
+        };
+        this.gateService.setOnPositionsChanged(syncSnapshot);
+        this.signalService.setOnPositionsChanged(syncSnapshot);
 
         this.listener = new PsdListener(
                 this,
@@ -258,6 +281,109 @@ public final class PsdManager implements PlatformActivityListener, TripCancelHoo
         screenDoor.restorePendingDoorsInChunk(worldId, chunkX, chunkZ);
         gateService.refreshSignsInChunk(worldId, chunkX, chunkZ);
         signalService.refreshSignsInChunk(worldId, chunkX, chunkZ);
+        publishPsdSnapshot();
+    }
+
+    /**
+     * Reconciles PSD signs touched by an external edit (such as WorldEdit/FAWE): any registered
+     * gate or signal in {@code touchedPositions} whose block in a loaded chunk is no longer a sign
+     * is unregistered (closing active doors / unpowering levers).
+     *
+     * @return number of destroyed PSD signs removed
+     */
+    public int reconcileDestroyedPositions(Set<BlockPos> touchedPositions) {
+        if (touchedPositions == null || touchedPositions.isEmpty()) {
+            return 0;
+        }
+        int removed = 0;
+        for (BlockPos pos : touchedPositions) {
+            if (pos == null) {
+                continue;
+            }
+            boolean isGate = gateService.gateAt(pos) != null;
+            boolean isSignal = !isGate && signalService.signalAt(pos) != null;
+            if (!isGate && !isSignal) {
+                continue;
+            }
+            World world = worlds.getWorld(pos.worldId());
+            if (world == null || !blockCompat.isChunkLoadedAt(world, pos.x(), pos.z())) {
+                continue;
+            }
+            Block block = world.getBlockAt(pos.x(), pos.y(), pos.z());
+            if (blockCompat.isSign(block)) {
+                continue;
+            }
+            if (isGate) {
+                if (gateService.removeGateAt(null, pos, false, false)) {
+                    removed++;
+                }
+            } else {
+                if (signalService.removeSignalAt(null, pos, false, false)) {
+                    removed++;
+                }
+            }
+        }
+        return removed;
+    }
+
+    /** Publishes current PSD sign and support-block positions into {@link MetroRegistry#asyncSnapshot()}. */
+    public void publishPsdSnapshot() {
+        Map<UUID, Set<Long>> signPositions = new HashMap<UUID, Set<Long>>();
+        Map<UUID, Set<Long>> supportPositions = new HashMap<UUID, Set<Long>>();
+        Set<BlockPos> liveSignPos = new HashSet<BlockPos>();
+
+        for (GateRecord gate : gateService.allGates()) {
+            recordPsdPosition(gate.signPos(), liveSignPos, signPositions, supportPositions);
+        }
+        for (SignalRecord signal : signalService.allSignals()) {
+            recordPsdPosition(signal.signPos(), liveSignPos, signPositions, supportPositions);
+        }
+        cachedSupportBySignPos.keySet().retainAll(liveSignPos);
+        registry.asyncSnapshot().publishExternalPositions(signPositions, supportPositions);
+    }
+
+    private void recordPsdPosition(
+            BlockPos signPos,
+            Set<BlockPos> liveSignPos,
+            Map<UUID, Set<Long>> signPositions,
+            Map<UUID, Set<Long>> supportPositions) {
+        if (signPos == null) {
+            return;
+        }
+        liveSignPos.add(signPos);
+        addPacked(signPositions, signPos);
+        BlockPos supportPos = resolveOrCachedSupportPos(signPos);
+        if (supportPos != null) {
+            addPacked(supportPositions, supportPos);
+        }
+    }
+
+    private BlockPos resolveOrCachedSupportPos(BlockPos signPos) {
+        World world = worlds.getWorld(signPos.worldId());
+        if (world != null && blockCompat.isChunkLoadedAt(world, signPos.x(), signPos.z())) {
+            Block signBlock = world.getBlockAt(signPos.x(), signPos.y(), signPos.z());
+            Optional<Block> supportOpt = blockCompat.getWallSignSupportBlock(signBlock);
+            if (!supportOpt.isPresent() && blockCompat.isCeilingHangingSign(signBlock)) {
+                supportOpt = blockCompat.getRelativeIfLoaded(signBlock, BlockFace.UP);
+            }
+            if (supportOpt.isPresent()) {
+                Block s = supportOpt.get();
+                BlockPos resolved = new BlockPos(signPos.worldId(), s.getX(), s.getY(), s.getZ());
+                cachedSupportBySignPos.put(signPos, resolved);
+                return resolved;
+            }
+        }
+        return cachedSupportBySignPos.get(signPos);
+    }
+
+    private static void addPacked(Map<UUID, Set<Long>> byWorld, BlockPos pos) {
+        UUID worldId = pos.worldId();
+        Set<Long> set = byWorld.get(worldId);
+        if (set == null) {
+            set = new HashSet<Long>();
+            byWorld.put(worldId, set);
+        }
+        set.add(Long.valueOf(pos.packed()));
     }
 
     /**
@@ -313,20 +439,35 @@ public final class PsdManager implements PlatformActivityListener, TripCancelHoo
 
     @Override
     public void cancelTripsForLine(UUID lineId) {
-        reconcileOrphans(false);
-        gateService.refreshAllSigns(false);
+        cancelTripsForLine(lineId, false);
+    }
+
+    @Override
+    public void cancelTripsForLine(UUID lineId, boolean allowChunkLoad) {
+        reconcileOrphans(allowChunkLoad);
+        gateService.refreshAllSigns(allowChunkLoad);
     }
 
     @Override
     public void cancelTripsForStation(UUID stationId) {
-        reconcileOrphans(false);
-        gateService.refreshAllSigns(false);
+        cancelTripsForStation(stationId, false);
+    }
+
+    @Override
+    public void cancelTripsForStation(UUID stationId, boolean allowChunkLoad) {
+        reconcileOrphans(allowChunkLoad);
+        gateService.refreshAllSigns(allowChunkLoad);
     }
 
     @Override
     public void cancelTripsForPlatform(UUID platformId) {
-        reconcileOrphans(false);
-        gateService.refreshAllSigns(false);
+        cancelTripsForPlatform(platformId, false);
+    }
+
+    @Override
+    public void cancelTripsForPlatform(UUID platformId, boolean allowChunkLoad) {
+        reconcileOrphans(allowChunkLoad);
+        gateService.refreshAllSigns(allowChunkLoad);
     }
 
     /**
@@ -344,15 +485,33 @@ public final class PsdManager implements PlatformActivityListener, TripCancelHoo
             }
 
             @Override
+            public void cancelTripsForLine(UUID lineId, boolean allowChunkLoad) {
+                a.cancelTripsForLine(lineId, allowChunkLoad);
+                b.cancelTripsForLine(lineId, allowChunkLoad);
+            }
+
+            @Override
             public void cancelTripsForStation(UUID stationId) {
                 a.cancelTripsForStation(stationId);
                 b.cancelTripsForStation(stationId);
             }
 
             @Override
+            public void cancelTripsForStation(UUID stationId, boolean allowChunkLoad) {
+                a.cancelTripsForStation(stationId, allowChunkLoad);
+                b.cancelTripsForStation(stationId, allowChunkLoad);
+            }
+
+            @Override
             public void cancelTripsForPlatform(UUID platformId) {
                 a.cancelTripsForPlatform(platformId);
                 b.cancelTripsForPlatform(platformId);
+            }
+
+            @Override
+            public void cancelTripsForPlatform(UUID platformId, boolean allowChunkLoad) {
+                a.cancelTripsForPlatform(platformId, allowChunkLoad);
+                b.cancelTripsForPlatform(platformId, allowChunkLoad);
             }
         };
     }

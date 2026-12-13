@@ -71,9 +71,10 @@ public final class BitcaskStore implements Closeable {
     private FileChannel lockChannel;
     private FileLock lock;
     private FileChannel channel;
-    private long size;
-    private long liveBytes;
-    private boolean closed;
+    private volatile long size;
+    private volatile long liveBytes;
+    private volatile int liveKeyCount;
+    private volatile boolean closed;
 
     private BitcaskStore(Path file, BitcaskOptions options) throws IOException {
         this.file = file;
@@ -232,17 +233,25 @@ public final class BitcaskStore implements Closeable {
      * fails before the move the current log stays authoritative and is reopened.
      */
     public synchronized void compact() throws IOException {
+        compactWithOps(DEFAULT_COMPACT_OPS);
+    }
+
+    synchronized void compactWithOps(CompactFileOps ops) throws IOException {
         ensureOpen();
         Path tmp = sibling(COMPACT_SUFFIX);
-        Files.deleteIfExists(tmp);
+        ops.deleteIfExists(tmp);
         writeCompactFile(tmp);
         closeQuietly(channel);
         channel = null;
         try {
-            moveReplace(tmp, file);
+            ops.moveReplace(tmp, file);
             syncDirectory(file);
         } catch (IOException e) {
-            Files.deleteIfExists(tmp);
+            try {
+                ops.deleteIfExists(tmp);
+            } catch (IOException deleteError) {
+                e.addSuppressed(deleteError);
+            }
             try {
                 channel = openChannel(file);
                 size = channel.size();
@@ -265,25 +274,31 @@ public final class BitcaskStore implements Closeable {
             releaseLock();
             throw reopenError;
         }
-        liveBytes = 0L;
+        long recomputedLive = 0L;
         for (Map.Entry<String, Entry> e : entries.entrySet()) {
-            liveBytes += e.getValue().frameSize;
+            recomputedLive += e.getValue().frameSize;
         }
+        liveBytes = recomputedLive;
     }
 
-    public synchronized long fileSize() {
+    public long fileSize() {
         return size;
     }
 
-    public synchronized long liveBytes() {
+    public long liveBytes() {
         return liveBytes;
+    }
+
+    /** Lock-free approximate live key count safe for main-thread diagnostics. */
+    public int liveKeyCount() {
+        return liveKeyCount;
     }
 
     public Path file() {
         return file;
     }
 
-    public synchronized boolean isClosed() {
+    public boolean isClosed() {
         return closed;
     }
 
@@ -466,7 +481,11 @@ public final class BitcaskStore implements Closeable {
                 out.force(true);
             }
         } catch (IOException e) {
-            Files.deleteIfExists(tmp);
+            try {
+                Files.deleteIfExists(tmp);
+            } catch (IOException deleteError) {
+                e.addSuppressed(deleteError);
+            }
             throw e;
         }
     }
@@ -569,16 +588,19 @@ public final class BitcaskStore implements Closeable {
 
     private void putEntry(String key, byte[] value, int frameSize) {
         Entry old = entries.put(key, new Entry(value, frameSize));
+        long nextLive = liveBytes;
         if (old != null) {
-            liveBytes -= old.frameSize;
+            nextLive -= old.frameSize;
         }
-        liveBytes += frameSize;
+        liveBytes = nextLive + frameSize;
+        liveKeyCount = entries.size();
     }
 
     private void removeEntry(String key) {
         Entry old = entries.remove(key);
         if (old != null) {
             liveBytes -= old.frameSize;
+            liveKeyCount = entries.size();
         }
     }
 
@@ -687,6 +709,24 @@ public final class BitcaskStore implements Closeable {
             Thread.currentThread().interrupt();
         }
     }
+
+    interface CompactFileOps {
+        void moveReplace(Path source, Path target) throws IOException;
+
+        void deleteIfExists(Path path) throws IOException;
+    }
+
+    private static final CompactFileOps DEFAULT_COMPACT_OPS = new CompactFileOps() {
+        @Override
+        public void moveReplace(Path source, Path target) throws IOException {
+            BitcaskStore.moveReplace(source, target);
+        }
+
+        @Override
+        public void deleteIfExists(Path path) throws IOException {
+            Files.deleteIfExists(path);
+        }
+    };
 
     private static final class Entry {
         final byte[] value;

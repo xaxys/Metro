@@ -195,7 +195,8 @@ public final class MetroRegistry {
                 s.routersById.size(),
                 Collections.unmodifiableMap(linesByKey),
                 s.packedPositionsByWorld,
-                s.packedSignPositionsByWorld));
+                s.packedSignPositionsByWorld,
+                s.packedSupportPositionsByWorld));
     }
 
     // -------------------------------------------------------------------------
@@ -1391,6 +1392,7 @@ public final class MetroRegistry {
                 Collections.<BlockPos, MetroRouter>emptyMap(),
                 Collections.<UUID, Map<Long, Set<BlockPos>>>emptyMap(),
                 Collections.<UUID, Set<Long>>emptyMap(),
+                Collections.<UUID, Set<Long>>emptyMap(),
                 Collections.<UUID, Set<Long>>emptyMap());
 
         final Map<UUID, MetroLine> linesById;
@@ -1409,6 +1411,7 @@ public final class MetroRegistry {
         final Map<UUID, Map<Long, Set<BlockPos>>> metroPositionsByChunk;
         final Map<UUID, Set<Long>> packedPositionsByWorld;
         final Map<UUID, Set<Long>> packedSignPositionsByWorld;
+        final Map<UUID, Set<Long>> packedSupportPositionsByWorld;
 
         State(
                 Map<UUID, MetroLine> linesById,
@@ -1426,7 +1429,8 @@ public final class MetroRegistry {
                 Map<BlockPos, MetroRouter> routerBySignPos,
                 Map<UUID, Map<Long, Set<BlockPos>>> metroPositionsByChunk,
                 Map<UUID, Set<Long>> packedPositionsByWorld,
-                Map<UUID, Set<Long>> packedSignPositionsByWorld) {
+                Map<UUID, Set<Long>> packedSignPositionsByWorld,
+                Map<UUID, Set<Long>> packedSupportPositionsByWorld) {
             this.linesById = linesById;
             this.lineByName = lineByName;
             this.orderedLines = orderedLines;
@@ -1443,6 +1447,7 @@ public final class MetroRegistry {
             this.metroPositionsByChunk = metroPositionsByChunk;
             this.packedPositionsByWorld = packedPositionsByWorld;
             this.packedSignPositionsByWorld = packedSignPositionsByWorld;
+            this.packedSupportPositionsByWorld = packedSupportPositionsByWorld;
         }
     }
 
@@ -1550,8 +1555,10 @@ public final class MetroRegistry {
             stationMap.put(platform.id(), platform);
             dirtyStationPlatforms.add(platform.stationId());
 
-            if (previous == null || !previous.signPos().equals(platform.signPos())) {
-                if (previous != null) {
+            if (previous == null
+                    || !previous.signPos().equals(platform.signPos())
+                    || previous.signFacing() != platform.signFacing()) {
+                if (previous != null && !previous.signPos().equals(platform.signPos())) {
                     platformBySignPos.remove(previous.signPos());
                     platformByRailPos.remove(previous.railPos());
                 }
@@ -1577,8 +1584,10 @@ public final class MetroRegistry {
             lineMap.put(router.id(), router);
             dirtyLineRouters.add(router.lineId());
 
-            if (previous == null || !previous.signPos().equals(router.signPos())) {
-                if (previous != null) {
+            if (previous == null
+                    || !previous.signPos().equals(router.signPos())
+                    || previous.facing() != router.facing()) {
+                if (previous != null && !previous.signPos().equals(router.signPos())) {
                     routerBySignPos.remove(previous.signPos());
                 }
                 spatialDirty = true;
@@ -1717,24 +1726,39 @@ public final class MetroRegistry {
             Map<UUID, Map<Long, Set<BlockPos>>> finalChunkIndex;
             Map<UUID, Set<Long>> finalPackedIndex;
             Map<UUID, Set<Long>> finalPackedSignIndex;
+            Map<UUID, Set<Long>> finalPackedSupportIndex;
             if (!spatialDirty && base != null) {
                 finalChunkIndex = base.metroPositionsByChunk;
                 finalPackedIndex = base.packedPositionsByWorld;
                 finalPackedSignIndex = base.packedSignPositionsByWorld;
+                finalPackedSupportIndex = base.packedSupportPositionsByWorld;
             } else {
                 Map<UUID, Map<Long, Set<BlockPos>>> mutableChunks = new HashMap<UUID, Map<Long, Set<BlockPos>>>();
                 Map<UUID, Set<Long>> mutablePacked = new HashMap<UUID, Set<Long>>();
                 Map<UUID, Set<Long>> mutablePackedSigns = new HashMap<UUID, Set<Long>>();
-                for (BlockPos pos : platformBySignPos.keySet()) {
+                Map<UUID, Set<Long>> mutablePackedSupports = new HashMap<UUID, Set<Long>>();
+                for (MetroPlatform platform : platformBySignPos.values()) {
+                    BlockPos pos = platform.signPos();
                     addSpatial(mutableChunks, mutablePacked, pos);
                     addPacked(mutablePackedSigns, pos);
+                    Direction facing = platform.signFacing();
+                    if (facing != null && facing.isCardinal()) {
+                        addPacked(mutablePackedSupports, pos.relative(facing.opposite()));
+                    } else {
+                        addPacked(mutablePackedSupports, pos.up(1));
+                    }
                 }
                 for (BlockPos pos : platformByRailPos.keySet()) {
                     addSpatial(mutableChunks, mutablePacked, pos);
                 }
-                for (BlockPos pos : routerBySignPos.keySet()) {
+                for (MetroRouter router : routerBySignPos.values()) {
+                    BlockPos pos = router.signPos();
                     addSpatial(mutableChunks, mutablePacked, pos);
                     addPacked(mutablePackedSigns, pos);
+                    Direction facing = router.facing();
+                    if (facing != null && facing.isCardinal()) {
+                        addPacked(mutablePackedSupports, pos.relative(facing.opposite()));
+                    }
                 }
                 Map<UUID, Map<Long, Set<BlockPos>>> frozenChunks = new HashMap<UUID, Map<Long, Set<BlockPos>>>();
                 for (Map.Entry<UUID, Map<Long, Set<BlockPos>>> worldEntry : mutableChunks.entrySet()) {
@@ -1747,6 +1771,7 @@ public final class MetroRegistry {
                 finalChunkIndex = Collections.unmodifiableMap(frozenChunks);
                 finalPackedIndex = freezePacked(mutablePacked);
                 finalPackedSignIndex = freezePacked(mutablePackedSigns);
+                finalPackedSupportIndex = freezePacked(mutablePackedSupports);
             }
 
             return new State(
@@ -1765,7 +1790,8 @@ public final class MetroRegistry {
                     Collections.unmodifiableMap(routerBySignPos),
                     finalChunkIndex,
                     finalPackedIndex,
-                    finalPackedSignIndex);
+                    finalPackedSignIndex,
+                    finalPackedSupportIndex);
         }
 
         private static Map<UUID, Set<Long>> freezePacked(Map<UUID, Set<Long>> mutable) {
