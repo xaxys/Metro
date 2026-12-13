@@ -2,7 +2,7 @@
 
 [English](README.md) | [中文](README_zh.md)
 
-一款简单、原版友好的 Minecraft Bukkit / Spigot / Paper 矿车地铁插件（支持 **Minecraft 1.13 至 26.x**）。
+一款简单、原版友好的 Minecraft Bukkit / Spigot / Paper 矿车地铁插件（支持 **Minecraft 1.11.2 至 26.x**）。
 
 Metro v2.0 坚持低学习成本与原版铁轨体验：在铁轨上方放置一块告示牌即可建站，右键选择目的地并发车，上车即走。它**不是**重型列车模拟器（不包含时刻表、调度中心、自动寻路或多节编组列车）。
 
@@ -24,14 +24,16 @@ Metro v2.0 坚持低学习成本与原版铁轨体验：在铁轨上方放置一
 
 ## 1. 简介与特性
 
-- **广泛的版本兼容（MC 1.13 - 26.x）**：面向 Spigot 1.13.2 API 编译为 **Java 8+ 字节码**（`options.release = 8`）；Minecraft 1.20+ 专属告示牌 API（`SignSide`、打蜡防编辑、悬挂告示牌、`PlayerSignOpenEvent`）独立隔离在 `v1_20` 适配器中，仅在运行时能力探测通过后按需加载。全面使用命名空间音效键与计分板标签（不依赖 `Sound` 枚举常量，不依赖 `PersistentDataContainer`）。
-- **轻量、零 Shade 打包**：插件 JAR 内不打入任何臃肿依赖（不含 MapDB、H2 或内置 `sqlite-jdbc`）。默认复用服务端自带的 SQLite JDBC 驱动，或使用纯 Java 实现的 Bitcask WAL 存储引擎。
+- **广泛的版本兼容（MC 1.11.2 - 26.x）**：单 JAR **Java 8+ 字节码**（`options.release = 8`）覆盖全版本；1.11.2 - 1.12.x 扁平化前方块元数据（`v1_12`）、1.20+ 告示牌 API（`v1_20`：`SignSide`、打蜡防编辑、悬挂告示牌、`PlayerSignOpenEvent`）、Spigot 1.21.6+ 原生 Dialog（`v1_21_6_spigot`）与 Paper 1.21.7+ 原生 Dialog（纯反射与缓存 `MethodHandle`）均在运行时能力探测通过后按需加载。全面使用按版本适配的命名空间音效键与计分板标签（不依赖 `Sound` 枚举常量，不依赖 `PersistentDataContainer`）。
+- **轻量、零 Shade 打包**：插件 JAR 内不打入任何臃肿依赖。默认复用服务端自带的 SQLite JDBC 驱动，或使用纯 Java 实现的 Bitcask WAL 存储引擎。
 - **双向与多站台车站**：同时支持经典单轨站点、复线上行（`+`）/ 下行（`-`）双站台、按站名自动挂载多站台、终点站自动「仅限下车」站台，以及**复线双向环线**。
 - **按线路隔离的智能路由器**：每个 `[Metro:router]` 告示牌支持 2 条规则、新增开放式末尾范围（如 `9-`）、临近道岔 1-2 格即时切换，并在插入或删除站点时自动平移站点序号。
 - **可靠的矿车物理与防破坏保护**：3D 扫掠体素检测（高速不漏站、不漏路由）、只读加速前瞻、空闲矿车超时清理、卡滞与区域边界看门狗，以及针对地铁告示牌、支撑方块和铁轨的防破坏 / 防爆炸 / 防活塞 / 防流体保护。
+- **交互式 `/metro` 管理面板**：玩家输入 `/metro` 或 `/metro admin` 即可打开交互式线路浏览与管理面板（`/metro help` 始终打印文本命令帮助）。支持在 MC 1.21.7+ Paper / 1.21.6+ Spigot 上自动使用原生 Dialog 表单与滑块，在 MC 1.11.2 - 1.21.5 或基岩版/Geyser 环境下无缝使用通用箱子 GUI，并逐项做权限校验与移除线路二次确认。
+- **线路归属防劫持、协管与全额收益票价**：防止他人随意篡改已有线路的归属保护、可选的建线/建站/建路由费用与数量配额、Residence `metro-admin` 领地委派及内置 `/metro trust` / `/metro untrust` 协管机制，以及可选的按线路独立定价与 100% 创建者车费全额收益（`/metro fare`，零抽成）。
 - **按玩家客户端语言动态本地化**：内置 `en_us` 与 `zh_cn`，自动识别每位玩家的 Minecraft 客户端语言，支持管理员自由扩展自定义语言文件（仅本地化提示消息与日志，世界告示牌与实体/物品 NBT 固定保持英文）。
 - **丰富的可选第三方联动**：线程安全的 PlaceholderAPI（共 17 个变量）、Residence、WorldGuard 7、GriefPrevention、Towny、Lands、PlotSquared、CoreProtect 与 WorldEdit / FastAsyncWorldEdit。
-- **可选 Phase 2 轻玩法扩展（默认关闭）**：按次或按站距的乘车计费（优先 Vault 经济，自动回退原版实物物品，发车失败自动全额退费）、站台侧 `[Metro:gate]` 大面积滑动玻璃屏蔽门（含防破坏与崩溃自愈），以及纯原版红石拉杆信号 `[Metro:signal]`。
+- **可选轻玩法扩展**：按次或按站距的乘车计费（优先 Vault 经济，自动回退原版实物物品，发车失败自动全额退费）、站台侧 `[Metro:gate]` 大面积滑动玻璃屏蔽门（含防破坏与崩溃自愈），以及纯原版红石拉杆信号 `[Metro:signal]`。
 
 ---
 
@@ -238,25 +240,48 @@ SE
 
 ## 4. 完整命令参考与 Tab 补全
 
-输入 `/metro` 或 `/metro help` 可查看按当前玩家语言显示的命令帮助。
+玩家输入 `/metro` 会打开交互式管理面板（在 `gui.enabled: true` 时）；控制台执行 `/metro`，或任何发送者输入 `/metro help`，都会打印本地化的文本命令帮助。
 
-### 4.1 命令列表
+### 4.1 交互式管理面板（`/metro`、`/metro admin`）
+
+- **`/metro`**：
+  - 能够管理至少一条线路的玩家或拥有 `metro.admin` 的管理员会打开**可管理线路**面板（拥有 `metro.info` 时可一键切换至**全部线路**）。
+  - 仅拥有 `metro.info` 的玩家会打开只读的**全部线路**浏览面板。
+  - 控制台（或配置 `gui.enabled: false` 时）直接打印文本帮助。
+- **`/metro admin`**：仅限玩家的快捷入口，直接打开管理面板（需可管理至少一条线路或拥有 `metro.admin`）。
+- **`/metro help`**：无论玩家还是控制台，始终打印文本命令帮助。
+- **渲染模式（`gui.mode`）**：
+  - `auto`（默认）：在 MC `1.21.7+` Paper 优先使用原生 Dialog（纯反射与缓存 `MethodHandle`），在 MC `1.21.6+` Spigot 使用原生 Dialog（`v1_21_6_spigot`），在 MC `1.11.2 - 1.21.5`、基岩版/Geyser 或任意链接失败时无缝回退至通用箱子 GUI。
+  - `chest`：在所有版本上强制使用通用箱子 GUI。
+  - `dialog`：优先尝试原生 Dialog，不可用时自动回退箱子 GUI。
+- **界面与安全保障**：
+  - **线路列表**：分页展示模式、速度、生效票价、站点/站台/路由器数及 `[自有]`/`[协管]` 标识，支持在「可管理」与「全部线路」之间切换。
+  - **线路详情**：按 `PermissionService` 逐项控制交互权限，包括模式切换（循环或原生单选）、速度调整（`-0.1`/`+0.1` 或原生数值滑块）、票价配置（`-1`/`+1`/`恢复默认` 或原生文本框 + 公共/私人切换）、刷新告示牌、分页站点详情、协管管理（点击移除 + 在线玩家快捷添加或原生文本框添加），以及移除线路 -> 二次确认界面。
+  - 每次点击与提交都会重新校验权限；原生 Dialog 附带每玩家随机加密会话 Nonce 防伪造包，箱子 GUI 全量拦截点击与拖拽事件杜绝刷物品。可通过 `/metro debug compat` 查看当前激活的 GUI 后端。
+
+### 4.2 命令列表
 
 | 命令 | 说明 | 所需权限 |
 |---|---|---|
-| `/metro list` | 列出所有地铁线路及模式、速度、站点/站台/路由器数量。 | `metro.info` |
+| `/metro` | 打开交互式管理面板（或只读浏览面板）；控制台或关闭 GUI 时输出帮助。 | 可管理 >= 1 条线路、`metro.admin` 或 `metro.info` |
+| `/metro admin` | 玩家快捷入口，直接打开管理面板。 | 可管理 >= 1 条线路或 `metro.admin` |
+| `/metro help` | 始终打印本地化命令帮助列表。 | 任意发送者 |
+| `/metro list [own]` | 列出全部线路（加 `own` 仅列出你可管理的线路），并标注 `[自有]`/`[协管]`、模式、速度与数量统计。 | `metro.info`（`own` 可仅凭线路管理权使用） |
 | `/metro info <线路> [verbose]` | 查看线路的站点、站台（`P1`、`P2` ...）及当前目的地。加 `verbose` 可查看各站台坐标与全部路由器（`R1`、`R2` ...）及规则。 | `metro.info`（加 `verbose` 另需 `metro.info.verbose`） |
-| `/metro mode <线路> [normal\|loop\|oneway]` | 查看线路当前模式，或修改模式并自动刷新受影响的站台牌。 | 查看：`metro.info` 或对应 `mode` 权限；修改：`metro.mode` / `metro.mode.<线路>` / `metro.own.mode` |
-| `/metro speed <线路> [速度]` | 查看线路当前速度，或修改巡航速度（范围 `0.1` .. `cart.max-speed`）。 | 查看：`metro.info` 或对应 `speed` 权限；修改：`metro.speed` / `metro.speed.<线路>` / `metro.own.speed` |
-| `/metro update [线路] [verbose]` | 非破坏性地校验并刷新告示牌。省略 `<线路>` 更新全部线路；`/metro update verbose` 更新全部线路并输出明细（除非存在名为 `verbose` 的线路）。 | 全部线路：`metro.update`；单条线路：`metro.update` / `metro.update.<线路>` / `metro.own.update` |
-| `/metro remove line <线路> [verbose]` | 移除整条线路及其全部站点、站台和路由器。 | `metro.remove` / `metro.remove.<线路>` / `metro.own.remove` |
-| `/metro remove station <线路> <站点> [站台] [verbose]` | 移除站点（及其全部站台），或附加 `<站台>`（`P<n>`）快捷移除单个站台。移除线路最后一个站点时会自动删除空线路及全部路由器。 | `metro.remove` / `metro.remove.<线路>` / `metro.own.remove` |
-| `/metro remove platform <线路> <站点> <站台> [verbose]` | 移除指定站台（`P<n>`）。若该站台是站点最后一个站台，命令会拒绝执行并提示改用 `remove station`。 | `metro.remove` / `metro.remove.<线路>` / `metro.own.remove` |
-| `/metro remove router <线路> <路由器> [verbose]` | 移除指定路由器（`R<n>`）。 | `metro.remove` / `metro.remove.<线路>` / `metro.own.remove` |
-| `/metro reload` | 重载 `config.yml` 和 `plugins/Metro/messages/*.yml`（不覆盖管理员文件）并重新同步第三方联动。 | `metro.reload` |
-| `/metro debug [on\|off\|compat\|storage]` | 查看或开关实时调试日志（`on`/`off`），查看服务端兼容适配器诊断（`compat`），或查看当前存储后端与实体统计（`storage`）。 | `metro.reload` |
+| `/metro mode <线路> [normal\|loop\|oneway]` | 查看线路当前模式，或修改模式并自动刷新受影响的站台牌。 | 查看：`metro.info` 或对应 `mode` 权限；修改：`metro.mode` / `metro.mode.<线路>` / `metro.edit.<线路>` / `metro.own.mode`（线路归属方） |
+| `/metro speed <线路> [速度]` | 查看线路当前速度，或修改巡航速度（范围 `0.1` .. `cart.max-speed`）。 | 查看：`metro.info` 或对应 `speed` 权限；修改：`metro.speed` / `metro.speed.<线路>` / `metro.edit.<线路>` / `metro.own.speed`（线路归属方） |
+| `/metro fare <线路> [票价\|default\|public\|private]` | 查看或设置线路自定义票价（普通非负小数，最多 4 位小数）、恢复 `default` 默认票价，或切换 `public`/`private` 收益归属。 | 查看：`metro.info` 或 `fare` 权限；改价：`metro.fare` / `metro.fare.<线路>` / `metro.edit.<线路>` / 归属方持 `metro.own.fare` 或开启 `fare.allow-owner-pricing`；切换公/私仅限创建者、Residence 委派管理员或全局/单线权限（不含协管）。 |
+| `/metro trust <线路> <玩家>` | 将在线玩家、曾登录过的离线玩家或 UUID 添加为该线路协管。 | `metro.trust` / `metro.trust.<线路>` / `metro.edit.<线路>` / 创建者或 Residence 委派管理员持 `metro.own.trust` |
+| `/metro untrust <线路> <玩家>` | 从该线路移除指定协管玩家。 | 同 `/metro trust` |
+| `/metro update [线路] [verbose]` | 非破坏性地校验并刷新告示牌。省略 `<线路>` 更新全部线路；`/metro update verbose` 更新全部线路并输出明细（除非存在名为 `verbose` 的线路）。 | 全部线路：`metro.update`；单条线路：`metro.update` / `metro.update.<线路>` / `metro.edit.<线路>` / `metro.own.update` |
+| `/metro remove line <线路> [verbose]` | 移除整条线路及其全部站点、站台和路由器。 | `metro.remove` / `metro.remove.<线路>` / `metro.edit.<线路>` / `metro.own.remove` |
+| `/metro remove station <线路> <站点> [站台] [verbose]` | 移除站点（及其全部站台），或附加 `<站台>`（`P<n>`）快捷移除单个站台。移除线路最后一个站点时会自动删除空线路及全部路由器。 | `metro.remove` / `metro.remove.<线路>` / `metro.edit.<线路>` / `metro.own.remove` |
+| `/metro remove platform <线路> <站点> <站台> [verbose]` | 移除指定站台（`P<n>`）。若该站台是站点最后一个站台，命令会拒绝执行并提示改用 `remove station`。 | `metro.remove` / `metro.remove.<线路>` / `metro.edit.<线路>` / `metro.own.remove` |
+| `/metro remove router <线路> <路由器> [verbose]` | 移除指定路由器（`R<n>`）。 | `metro.remove` / `metro.remove.<线路>` / `metro.edit.<线路>` / `metro.own.remove` |
+| `/metro reload` | 重载 `config.yml` 和 `plugins/Metro/messages/*.yml`（不覆盖管理员文件）、同步第三方联动并热切换 GUI 模式。 | `metro.reload` |
+| `/metro debug [on\|off\|compat\|storage]` | 查看或开关实时调试日志（`on`/`off`），查看服务端兼容适配器与当前 GUI 后端诊断（`compat`），或查看当前存储后端与实体统计（`storage`）。 | `metro.reload` |
 
-### 4.2 参数语法与智能 Tab 补全
+### 4.3 参数语法与智能 Tab 补全
 
 - **无 `--` 前缀，无 `force` 参数**：`verbose` 始终作为普通末尾单词使用（如 `/metro info Line1 verbose`，不接受 `--verbose`）。
 - **站点选择器（`<站点>`）**：
@@ -278,32 +303,42 @@ SE
 | `metro.info` | `true` | 使用 `/metro list`、`/metro info`，以及查看线路模式与速度。 |
 | `metro.info.verbose` | `op` | 在 `/metro info <线路> verbose` 中查看坐标与路由器详情。 |
 | `metro.create` | `op` | 创建 `[Metro]`、`[Metro:router]`、`[Metro:gate]` 与 `[Metro:signal]` 告示牌。 |
+| `metro.create.free` | `op` | 免除可选建线/建站/建路由费用并绕过线路与站点数量配额（`creation.*`）。 |
 | `metro.destroy` | `op` | 物理破坏地铁告示牌（以及绕过 `integration.worldedit.protect: true` 限制）。 |
+| `metro.line.edit.any` | `op` | 无视线路归属关系，允许物理编辑或破坏任意已有线路的告示牌。 |
+| `metro.edit.<线路名>` | `false` | 指定 `<线路名>` 的统一编辑与管理权限（动态节点，不区分大小写）。 |
 | `metro.remove` | `op` | 使用 `/metro remove` 移除任意线路、站点、站台或路由器。 |
 | `metro.speed` | `op` | 修改任意线路的速度。 |
 | `metro.mode` | `op` | 修改任意线路的模式。 |
+| `metro.fare` | `op` | 配置任意线路的自定义票价与公/私属性（不受 `fare.min-price`/`max-price` 限制）。 |
+| `metro.trust` | `op` | 通过 `/metro trust` / `/metro untrust` 管理任意线路的协管列表。 |
 | `metro.update` | `op` | 校验并刷新任意线路（或全部线路）。 |
 | `metro.speed.<线路名>` | `false` | 仅修改指定 `<线路名>` 的速度（动态节点，不区分大小写）。 |
 | `metro.mode.<线路名>` | `false` | 仅修改指定 `<线路名>` 的模式（动态节点，不区分大小写）。 |
+| `metro.fare.<线路名>` | `false` | 仅配置指定 `<线路名>` 的票价（显式排除保留名 `free`，杜绝与 `metro.fare.free` 冲突）。 |
+| `metro.trust.<线路名>` | `false` | 仅管理指定 `<线路名>` 的协管列表（动态节点，不区分大小写）。 |
 | `metro.update.<线路名>` | `false` | 仅校验并刷新指定 `<线路名>`（动态节点，不区分大小写）。 |
 | `metro.remove.<线路名>` | `false` | 仅移除指定 `<线路名>` 或其下属站点/站台/路由器（动态节点，不区分大小写）。 |
-| `metro.own.speed` | `false` | 修改自己所创建线路的速度（`creator_uuid == 玩家`）。 |
-| `metro.own.mode` | `false` | 修改自己所创建线路的模式。 |
-| `metro.own.update` | `false` | 校验并刷新自己所创建的线路。 |
-| `metro.own.remove` | `false` | 移除自己所创建线路及其站点、站台和路由器。 |
+| `metro.own.speed` | `false` | 修改自己创建、协管或获 Residence `metro-admin` 委派线路的速度。 |
+| `metro.own.mode` | `false` | 修改自己创建、协管或获 Residence 委派线路的模式。 |
+| `metro.own.fare` | `false` | 配置自己创建、协管或获 Residence 委派线路的票价（也可通过 `fare.allow-owner-pricing: true` 全局开放）。 |
+| `metro.own.trust` | `false` | 添加或移除自己创建或获 Residence 委派线路的协管玩家。 |
+| `metro.own.update` | `false` | 校验并刷新自己创建、协管或获 Residence 委派的线路。 |
+| `metro.own.remove` | `false` | 移除自己创建、协管或获 Residence 委派线路及其站点、站台和路由器。 |
 | `metro.fare.free` | `false` | 乘车免票（启用计费模块时生效）。 |
 | `metro.reload` | `op` | 使用 `/metro reload` 与 `/metro debug`。 |
 | `metro.admin` | `op` | 管理员父权限，自动包含以上全部权限节点。 |
 
-### 防冲突权限判定顺序
+### 防冲突权限判定顺序与线路归属防劫持
 
-对于按线路生效的操作（`speed`、`mode`、`update`、`remove`），Metro 严格按以下顺序判定权限：
+- **物理编辑防劫持**：向**已有线路**新增站点、站台、路由器、闸机牌或信号牌（或破坏其告示牌），除 `metro.create`/`metro.destroy` 外，还必须具备该线路的编辑权：`metro.admin`、`metro.line.edit.any`、`metro.edit.<线路名>`、线路创建者、`/metro trust` 协管，或在 0 号站所在领地拥有 Residence `metro-admin` 委派。
+- **按线路生效的管理操作（`speed`、`mode`、`update`、`remove`、`fare`、`trust`）**：
 
 ```text
-metro.admin  或  metro.<操作>  或  metro.<操作>.<线路名>  或  (metro.own.<操作> 且 玩家为该线路创建者)
+metro.admin  或  metro.<操作>  或  metro.<操作>.<线路名>  或  metro.edit.<线路名>  或  (线路归属方 且 metro.own.<操作>)
 ```
 
-由于线路名禁止包含 `.`、`*` 和空格，`metro.<操作>.<线路名>` 始终是 3 段节点，绝不会注入通配符，也不会与 `metro.create`、`metro.destroy`、`metro.own.*` 或 `metro.info.verbose` 产生冲突（即便某条线路命名为 `create`、`destroy`、`own` 或 `verbose`）。
+由于线路名禁止包含 `.`、`*` 和空格，`metro.<操作>.<线路名>` 始终是 3 段节点（且 `metro.fare.<线路名>` 显式排除 `free`，避免与免票节点 `metro.fare.free` 冲突）。此外，协管玩家不能执行 `trust`/`untrust` 提权，也不能切换线路的 `public`/`private` 收益归属。
 
 ---
 
@@ -323,25 +358,24 @@ Metro v2.0 以**实体 / 行级粒度**执行原子持久化（不再每次改�
 
 - 配置：`storage.backend: bitcask`，数据文件位于 `plugins/Metro/metro.wal`。
 - 100% 纯 Java 实现，不依赖任何外部驱动或原生库，适用于任意架构与系统。
-- 追加写事务日志格式（8 字节 `MWAL` 文件头，记录帧含 `magic`、`type` [`PUT`/`DEL`/`TX_BEGIN`/`TX_COMMIT`]、`CRC32`、键与值），每次事务提交后执行 `FileChannel.force(true)` 刷盘，并通过独占文件锁 `metro.wal.lock` 防止多实例误写。
+- 追加写事务日志格式（8 字节 `MWAL` 文件头，记录帧含 `magic`、`type` [`PUT`/`DEL`/`TX_BEGIN`/`TX_COMMIT`]、`CRC32`、键与值），结合 **组提交（Group-Commit）** 批量合并与 **64 KB 缓冲 I/O**，每批提交后执行 `FileChannel.force(true)` 刷盘，并通过独占文件锁 `metro.wal.lock` 防止多实例误写。
 - 崩溃恢复时会重放已提交事务并截断未提交或半截尾部（遇到魔数或 CRC 损坏时会先保存 `.corrupt-*` 备份以便排查）。
 - 当文件达到 `compact-min-bytes`（默认 `262144` 字节 / 256 KB）且失效记录比例达到 `compact-dead-ratio`（默认 `0.5`）时，自动将存活数据压缩至 `metro.wal.compact` 并原子替换。
 - 键前缀空间：`L:<uuid>`、`S:<uuid>`、`P:<uuid>`、`R:<uuid>`、`D:<worldUuid>:<x>:<y>:<z>`、`M:<name>`。
 
-### 6.3 编解码器与 Bubbler 集成（`src/main/bubbler/metro.bb`）
+### 6.3 编解码器与 Bubbler 固定头 TLV 演进（`src/main/bubbler/metro.bb`）
 
 Bitcask 中每条记录的值均带有 2 字节前缀头：`codecId(1) | schemaVersion(1)`。解码器按 `codecId` 自动分派，因此同一个 WAL 文件可无缝混读或切换编解码器。
 
 - `storage.bitcask.codec: builtin`（默认，`codecId = 1`）：基于 Java `DataOutputStream` / `DataInputStream` 的带版本号大端二进制编解码器（`BuiltinBinaryCodec`）。
 - `storage.bitcask.codec: bubbler`（`codecId = 2`）：基于 [xaxys/bubbler](https://github.com/xaxys/bubbler) v3.2.0+ 从 `src/main/bubbler/metro.bb` 生成的高性能紧凑结构体编解码器（`BubblerRecordCodec`）。
+- **前后向兼容 TLV 帧结构**：Schema v2+ 的 Bubbler 记录采用 **12 字节 `BbRecordHeader`**（`schemaVersion`、`flags`、`baseSize`、`extCount`、`extBytes`）包裹定长基础结构体，后接 **6 字节 `BbExtHeader`** TLV 扩展段（`tag`、`length`、负载）。未来新增的未知扩展标签可按长度安全跳过，同时完整兼容旧版 schema v1 记录读取。
 
 修改 `src/main/bubbler/metro.bb` 后，可使用 Bubbler v3.2.0+ 重新生成 Java 源码：
 
 ```bash
 bubbler -t java -memcpy -o src/main/java src/main/bubbler/metro.bb
 ```
-
-由于 Bubbler 结构体不支持就地模式演进，Metro 始终在 Bubbler 数据前保留 `schemaVersion` 字节以确保后续版本可平滑升级。
 
 ### 6.4 跨存储后端自动导入
 
@@ -400,6 +434,8 @@ v1.4.4 的 `[Metro:router]` 仅存在于世界告示牌中，**并未保存在 `
 | `debug` | `false` | 调试日志开关（也可通过 `/metro debug on\|off` 实时切换）。 |
 | `locale.default` | `en_us` | 控制台日志及玩家默认回退语言（世界告示牌与 NBT 固定保持英文）。 |
 | `locale.use-client-locale` | `true` | 是否按每位玩家的 Minecraft 客户端语言发送提示消息。 |
+| `gui.enabled` | `true` | 是否为玩家开启交互式 `/metro` 与 `/metro admin` 管理面板。 |
+| `gui.mode` | `auto` | 面板渲染模式：`auto`（Paper Dialog 1.21.7+ / Spigot Dialog 1.21.6+ / 箱子 GUI）、`chest` 或 `dialog`。 |
 | `storage.backend` | `sqlite` | 存储引擎：`sqlite`（默认，复用服务端 SQLite WAL）或 `bitcask`（纯 Java WAL）。 |
 | `storage.sqlite.file` | `metro.db` | SQLite 数据库文件名（位于 `plugins/Metro/` 下）。 |
 | `storage.sqlite.synchronous` | `NORMAL` | SQLite 同步级别：`NORMAL`（高效且 WAL 安全）或 `FULL`。 |
@@ -429,8 +465,18 @@ v1.4.4 的 `[Metro:router]` 仅存在于世界告示牌中，**并未保存在 `
 | `fare.default-price` | `0.0` | 全局默认票价（`0.0` 表示免费）。 |
 | `fare.line-prices` | `{}` | 按线路覆盖票价（例如 `Line1: 5.0`、`Shuttle: 0.0`）。 |
 | `fare.use-vault` | `true` | 优先通过 Vault 经济扣费；不可用或关闭时自动回退为实物物品支付。 |
+| `fare.revenue-mode` | `server` | Vault 车费收益去向：`server`（默认归服务器）或 `creator`（私人线路 100% 全额支付给创建者，零抽成）。 |
+| `fare.allow-owner-pricing` | `false` | 是否允许线路创建者与协管在无 `metro.fare` 时通过 `/metro fare` 或面板自助定价。 |
+| `fare.min-price` | `0.0` | 非管理员自定义线路票价的最低下限。 |
+| `fare.max-price` | `0.0` | 非管理员自定义线路票价的最高上限（`0.0` 表示不限制）。 |
 | `fare.item.material` | `EMERALD` | 实物回退模式下扣除的原版 Bukkit 物品材质名。 |
 | `fare.item.amount` | `1` | 每单位票价对应的物品数量（`1..2304`）。 |
+| `creation.enabled` | `false` | 是否启用可选建线/建站/建路由费用与数量配额（`creation.*`）。 |
+| `creation.use-vault` | `true` | 优先使用 Vault 经济收取建造费用；不可用时回退 `creation.item.*`。 |
+| `creation.cost.line` / `station` / `router` | `0.0` | 新建线路、新增站点或放置路由器时的 Vault 费用（`0.0` 为免费）。 |
+| `creation.item.material` / `*-amount` | `EMERALD` / `0` | 建造费用实物回退的物品材质及数量（`0` 为免费）。 |
+| `creation.limits.max-lines-per-player` | `0` | 非管理员单人最多可拥有的线路数（`0` 为不限）。 |
+| `creation.limits.max-stations-per-line` | `0` | 非管理员单条线路最多可创建的站点数（`0` 为不限）。 |
 | `psd.enabled` | `false` | 是否启用 `[Metro:gate]` 屏蔽门与 `[Metro:signal]` 信号牌（见第 10.2-10.3 节）。 |
 | `psd.gate-search-radius` | `8` | `[Metro:gate]` 自动或指定绑定站台的最大距离（格，`1..32`）。 |
 | `psd.signal-search-radius` | `8` | `[Metro:signal]` 绑定站台的最大距离（格，`1..32`）。 |
@@ -477,7 +523,8 @@ v1.4.4 的 `[Metro:router]` 仅存在于世界告示牌中，**并未保存在 `
 Metro 会在 `CREATE`（创建地铁告示牌）、`DESTROY`（破坏地铁告示牌及支撑方块）、`USE`（选站与发车）和 `ENTER_REGION`（行车跨区检查，及开启 `integration.protection.check-destination-move: true` 时的发车前目的地权限预检）时检查区域保护。
 
 - **Residence**（同时支持 v4 与 v5/v6，基于缓存 `MethodHandle` 自动适配）：
-  - 自动注册自定义权限标志 `metro-use` 与 `metro-build`（标志名可在 `integration.residence.flags` 中自定义）。
+  - 自动注册自定义权限标志 `metro-use`、`metro-build` 与 `metro-admin`（标志名可在 `integration.residence.flags` 中自定义）。
+  - 开启 `integration.residence.delegate-line-management: true`（默认）时，线路 0 号站所在领地的主人及拥有 `metro-admin`（或 Residence `admin`）标志的玩家可直接协同编辑和管理该线路，无需逐个 `/metro trust`。
   - 当自定义标志未显式设置且 `fallback-native: true` 时，自动回退检查 Residence 原生 `use`、`destroy`、`build` 标志。
   - 完整支持领地所有权、**世界级（荒野）全局标志**，以及 `resadmin` 管理员绕过（`resadmin-bypass: true`）。
   - **`move: false` 矿车看门狗**：Metro 永不取消 `VehicleExitEvent`；若矿车遇到禁止进入（`move: false`）的领地或被 Residence 弹出，跨区检查与卡滞看门狗会立即停止加速、提示玩家一次、结束行程并安全清理矿车。
@@ -520,7 +567,9 @@ Metro 会在 `CREATE`（创建地铁告示牌）、`DESTROY`（破坏地铁告�
 - **计费模式**：
   - `fare.mode: fixed`：按次收取线路一口价。
   - `fare.mode: per-station`：按 `单价 * 经过站数` 计费；在 `LOOP` 环线模式下，站数严格按对应站台方向（`+` / `BOTH` 顺向，`-` 逆向）的实际绕行站距计算。
-- **全局与分线票价**：通过 `fare.default-price` 设置全局票价，并在 `fare.line-prices` 下按线路名单独覆盖（将某条线路设为 `0.0` 即免费）。
+- **全局与分线票价**：通过 `fare.default-price` 设置全局票价、在 `fare.line-prices` 配置静态覆盖，或通过 `/metro fare <线路> <票价|default>`（及 `/metro` 面板）实时设置按线路独立票价。
+- **创建者全额车费收益（零抽成）**：设置 `fare.revenue-mode: creator` 后，私人线路的 Vault 车费将 **100%** 支付给线路创建者（创建者本人乘坐自有线路免票）；被标记为 `public`（`/metro fare <线路> public`）或控制台创建的线路车费归服务器所有。配合 `fare.allow-owner-pricing: true` 与 `fare.min-price` / `fare.max-price` 可安全开放线路自主定价。
+- **可选建造费用与配额（`creation.*`）**：设置 `creation.enabled: true` 可为新建线路、新增站点与放置路由器配置 Vault 货币或原版物品费用，并限制单人线路数（`max-lines-per-player`）与单线站点数（`max-stations-per-line`）。放置失败时自动全额退费；持有 `metro.create.free` 或 `metro.admin` 自动免除。
 - **扣费优先级（Vault 优先 -> 实物自动回退）**：
   1. 当 `fare.use-vault: true` 且服务端启用了 **Vault** 与经济插件时，校验余额并通过 Vault 扣除货币。
   2. 若未安装 Vault、关闭 Vault 或经济提供者异常，自动回退为扣除玩家背包中的纯原版 `fare.item.material` 物品（默认 `EMERALD`），数量为 `ceil(总票价 * fare.item.amount)`，支持跨格多组扣除；带自定义命名、附魔或 Meta 的物品绝不会被误扣。
@@ -600,6 +649,6 @@ build/libs/Metro-2.0.0.jar
 
 `build` 任务会自动执行：
 
-- `compileJava`（针对 Spigot 1.13.2 API，输出 `--release 8` 字节码）与 `compileV1_20Java`（针对 Spigot 1.20.1 API，输出 `--release 8` 字节码）。
-- `test`（完整 JUnit 5 测试套件，包含 `SourceScanTest` 与 `MessageCatalogIntegrityTest`）。
+- `compileJava`（针对 Spigot 1.13.2 API，`--release 8`）、`compileV1_12Java`（针对 Spigot 1.12.2 API，`--release 8`）、`compileV1_20Java`（针对 Spigot 1.20.1 API，`--release 8`）与 `compileV1_21_6_spigotJava`（针对 Spigot 1.21.6 API，`--release 8`）。
+- `test`（完整 JUnit 5 测试套件，包含 `SourceScanTest`、`MessageCatalogIntegrityTest` 与 `Pre113BytecodeLinkageTest`）与 `testV1_12`（面向 Spigot 1.12.2 API 的扁平化前运行时链接测试）。
 - `verifyJar`（校验 JAR 中全部 `.class` 均为 Java 8 字节码 `major <= 52` 且不包含任何 Shade 进来的第三方类）。

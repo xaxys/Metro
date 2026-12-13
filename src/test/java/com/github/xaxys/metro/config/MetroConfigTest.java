@@ -40,6 +40,8 @@ class MetroConfigTest {
         assertFalse(cfg.debug());
         assertEquals("en_us", cfg.locale().defaultLocale());
         assertTrue(cfg.locale().useClientLocale());
+        assertTrue(cfg.gui().enabled());
+        assertEquals(GuiConfig.Mode.AUTO, cfg.gui().mode());
         assertEquals(StorageConfig.Backend.SQLITE, cfg.storage().backend());
         assertEquals("metro.db", cfg.storage().sqliteFile());
         assertEquals(StorageConfig.SqliteSyncMode.NORMAL, cfg.storage().sqliteSynchronous());
@@ -127,6 +129,9 @@ class MetroConfigTest {
                 "debug: maybe\n"
                         + "locale:\n"
                         + "  default: 'bad!!locale'\n"
+                        + "gui:\n"
+                        + "  enabled: not-bool\n"
+                        + "  mode: hologram\n"
                         + "storage:\n"
                         + "  backend: mapdb\n"
                         + "  sqlite:\n"
@@ -159,6 +164,8 @@ class MetroConfigTest {
 
         assertFalse(cfg.debug());
         assertEquals("en_us", cfg.locale().defaultLocale());
+        assertTrue(cfg.gui().enabled());
+        assertEquals(GuiConfig.Mode.AUTO, cfg.gui().mode());
         assertEquals(StorageConfig.Backend.SQLITE, cfg.storage().backend());
         assertEquals(5000, cfg.storage().sqliteBusyTimeoutMs());
         assertEquals(0.5, cfg.storage().bitcaskCompactDeadRatio(), 1e-9);
@@ -173,11 +180,28 @@ class MetroConfigTest {
         assertEquals(0.0, cfg.fare().priceForLine("BadLine"), 1e-9);
         assertEquals(24, cfg.psd().maxDoorBlocks());
 
-        // Exactly 13 invalid entries -> 13 warnings via MessageService.
-        assertEquals(13, logged.size(), "Expected exactly one warning per invalid config value: " + logged);
+        // Exactly 15 invalid entries -> 15 warnings via MessageService.
+        assertEquals(15, logged.size(), "Expected exactly one warning per invalid config value: " + logged);
         for (String line : logged) {
             assertTrue(line.startsWith("WARNING:Invalid config value at "), "Unexpected warning: " + line);
         }
+    }
+
+    @Test
+    void parsesValidGuiModesAndDisabledFlagWithoutWarnings() throws Exception {
+        YamlConfiguration chestYaml = new YamlConfiguration();
+        chestYaml.loadFromString("gui:\n  enabled: false\n  mode: chest\n");
+        MetroConfig.LoadResult chestRes = MetroConfig.fromSection(chestYaml);
+        assertEquals(Collections.emptyList(), chestRes.warnings());
+        assertFalse(chestRes.config().gui().enabled());
+        assertEquals(GuiConfig.Mode.CHEST, chestRes.config().gui().mode());
+
+        YamlConfiguration dialogYaml = new YamlConfiguration();
+        dialogYaml.loadFromString("gui:\n  enabled: true\n  mode: DIALOG\n");
+        MetroConfig.LoadResult dialogRes = MetroConfig.fromSection(dialogYaml);
+        assertEquals(Collections.emptyList(), dialogRes.warnings());
+        assertTrue(dialogRes.config().gui().enabled());
+        assertEquals(GuiConfig.Mode.DIALOG, dialogRes.config().gui().mode());
     }
 
     @Test

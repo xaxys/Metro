@@ -40,6 +40,7 @@ public final class MetroConfig {
     private final FareConfig fare;
     private final PsdConfig psd;
     private final CreationConfig creation;
+    private final GuiConfig gui;
 
     public MetroConfig(
             boolean debug,
@@ -63,7 +64,8 @@ public final class MetroConfig {
                 integration,
                 fare,
                 psd,
-                CreationConfig.defaults());
+                CreationConfig.defaults(),
+                GuiConfig.defaults());
     }
 
     public MetroConfig(
@@ -78,6 +80,34 @@ public final class MetroConfig {
             FareConfig fare,
             PsdConfig psd,
             CreationConfig creation) {
+        this(
+                debug,
+                locale,
+                storage,
+                cart,
+                sign,
+                disabledWorlds,
+                migration,
+                integration,
+                fare,
+                psd,
+                creation,
+                GuiConfig.defaults());
+    }
+
+    public MetroConfig(
+            boolean debug,
+            LocaleConfig locale,
+            StorageConfig storage,
+            CartConfig cart,
+            SignConfig sign,
+            Set<String> disabledWorlds,
+            MigrationConfig migration,
+            IntegrationConfig integration,
+            FareConfig fare,
+            PsdConfig psd,
+            CreationConfig creation,
+            GuiConfig gui) {
         this.debug = debug;
         this.locale = Objects.requireNonNull(locale, "locale");
         this.storage = Objects.requireNonNull(storage, "storage");
@@ -102,6 +132,7 @@ public final class MetroConfig {
         this.fare = Objects.requireNonNull(fare, "fare");
         this.psd = Objects.requireNonNull(psd, "psd");
         this.creation = Objects.requireNonNull(creation, "creation");
+        this.gui = Objects.requireNonNull(gui, "gui");
     }
 
     public static MetroConfig defaults() {
@@ -116,7 +147,8 @@ public final class MetroConfig {
                 IntegrationConfig.defaults(),
                 FareConfig.defaults(),
                 PsdConfig.defaults(),
-                CreationConfig.defaults());
+                CreationConfig.defaults(),
+                GuiConfig.defaults());
     }
 
     /**
@@ -195,6 +227,10 @@ public final class MetroConfig {
 
     public CreationConfig creation() {
         return creation;
+    }
+
+    public GuiConfig gui() {
+        return gui;
     }
 
     /** Result of loading {@code config.yml}: the immutable snapshot and any validation warnings. */

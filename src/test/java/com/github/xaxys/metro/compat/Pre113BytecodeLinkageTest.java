@@ -31,7 +31,8 @@ class Pre113BytecodeLinkageTest {
     private static final Set<String> ISOLATED_MODERN_ADAPTERS = Collections.unmodifiableSet(
             new HashSet<String>(Arrays.asList(
                     "com/github/xaxys/metro/compat/ModernBlockAccess",
-                    "com/github/xaxys/metro/compat/PlayerLocaleChangeListener")));
+                    "com/github/xaxys/metro/compat/PlayerLocaleChangeListener",
+                    "com/github/xaxys/metro/ui/v1_21_6_spigot/SpigotDialogBackend")));
 
     private static final Set<String> REQUIRED_CORE_CLASSES = Collections.unmodifiableSet(
             new HashSet<String>(Arrays.asList(
@@ -48,12 +49,19 @@ class Pre113BytecodeLinkageTest {
                     "com/github/xaxys/metro/listener/WorldListener",
                     "com/github/xaxys/metro/i18n/LocaleResolver",
                     "com/github/xaxys/metro/fare/FareService",
+                    "com/github/xaxys/metro/config/GuiConfig",
                     "com/github/xaxys/metro/config/PsdConfig",
                     "com/github/xaxys/metro/psd/DoorMaterialMatcher",
                     "com/github/xaxys/metro/psd/SignalService",
                     "com/github/xaxys/metro/psd/ScreenDoor",
                     "com/github/xaxys/metro/psd/PsdManager",
                     "com/github/xaxys/metro/service/SignRenderer",
+                    "com/github/xaxys/metro/ui/MetroGuiBackend",
+                    "com/github/xaxys/metro/ui/MetroPanelController",
+                    "com/github/xaxys/metro/ui/chest/ChestGuiBackend",
+                    "com/github/xaxys/metro/ui/chest/MetroInventoryHolder",
+                    "com/github/xaxys/metro/ui/dialog/DialogSessionStore",
+                    "com/github/xaxys/metro/ui/dialog/PaperDialogBackend",
                     "com/github/xaxys/metro/integration/coreprotect/CoreProtectHook",
                     "com/github/xaxys/metro/integration/protection/GriefPreventionHook",
                     "com/github/xaxys/metro/integration/protection/TownyHook")));
@@ -65,7 +73,12 @@ class Pre113BytecodeLinkageTest {
                     "GLASS_PANE",
                     "TINTED_GLASS",
                     "OAK_SIGN",
-                    "OAK_WALL_SIGN")));
+                    "OAK_WALL_SIGN",
+                    "LIME_WOOL",
+                    "ORANGE_WOOL",
+                    "RED_WOOL",
+                    "GRAY_STAINED_GLASS_PANE",
+                    "PLAYER_HEAD")));
 
     @Test
     void coreClassesContainZeroDirect1_13Or1_12OnlyBytecodeReferences() throws IOException {
@@ -193,6 +206,14 @@ class Pre113BytecodeLinkageTest {
                             || cls.contains("Lorg/bukkit/event/player/PlayerLocaleChangeEvent;")) {
                         violations.add(ownerClass + " links forbidden class " + cls);
                     }
+                    if (cls.startsWith("net/md_5/bungee/api/dialog/")
+                            || cls.contains("Lnet/md_5/bungee/api/dialog/")
+                            || cls.startsWith("io/papermc/paper/dialog/")
+                            || cls.contains("Lio/papermc/paper/dialog/")
+                            || cls.equals("org/bukkit/event/player/PlayerCustomClickEvent")
+                            || cls.equals("io/papermc/paper/event/player/PlayerCustomClickEvent")) {
+                        violations.add(ownerClass + " links forbidden dialog class " + cls);
+                    }
                 }
             } else if (tag == 12) { // CONSTANT_NameAndType (method/field descriptors)
                 String desc = utf8[refB[i]];
@@ -202,6 +223,12 @@ class Pre113BytecodeLinkageTest {
                     }
                     if (desc.contains("Lorg/bukkit/event/player/PlayerLocaleChangeEvent;")) {
                         violations.add(ownerClass + " has forbidden descriptor " + desc);
+                    }
+                    if (desc.contains("Lnet/md_5/bungee/api/dialog/")
+                            || desc.contains("Lio/papermc/paper/dialog/")
+                            || desc.contains("Lorg/bukkit/event/player/PlayerCustomClickEvent;")
+                            || desc.contains("Lio/papermc/paper/event/player/PlayerCustomClickEvent;")) {
+                        violations.add(ownerClass + " has forbidden dialog descriptor " + desc);
                     }
                 }
             } else if (tag == 9) { // CONSTANT_Fieldref

@@ -40,6 +40,7 @@ class MessageCatalogIntegrityTest {
             "integration.",
             "fare.",
             "psd.",
+            "ui.",
             "log.");
 
     private static final List<String> FORBIDDEN_WORLD_NBT_KEYS = Arrays.asList(

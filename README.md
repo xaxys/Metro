@@ -2,7 +2,7 @@
 
 [English](README.md) | [中文](README_zh.md)
 
-A simple, vanilla-friendly minecart metro plugin for Bukkit, Spigot, and Paper servers (Minecraft **1.13 through 26.x**).
+A simple, vanilla-friendly minecart metro plugin for Bukkit, Spigot, and Paper servers (Minecraft **1.11.2 through 26.x**).
 
 Metro v2.0 is designed around low learning cost and vanilla rail gameplay: place a sign above a rail to create a station, right-click to pick a destination and spawn a minecart, and ride. It is **not** a heavy train simulator (no timetables, dispatching, pathfinding, or multi-car trains).
 
@@ -24,14 +24,16 @@ Metro v2.0 is designed around low learning cost and vanilla rail gameplay: place
 
 ## 1. Overview and Highlights
 
-- **Wide version support (MC 1.13 - 26.x)**: Compiles to **Java 8+ bytecode** (`options.release = 8`) against Spigot 1.13.2 API, with Minecraft 1.20+ sign APIs (`SignSide`, waxing, hanging signs, `PlayerSignOpenEvent`) isolated in an adapter loaded only after a runtime capability probe. Uses namespaced sound keys and scoreboard tags (no `Sound` enum coupling, no `PersistentDataContainer`).
-- **Tiny, zero-shaded JAR**: Nothing is shaded into the plugin JAR (no MapDB, H2, or bundled `sqlite-jdbc`). Uses the server-bundled SQLite JDBC driver or the built-in pure-Java Bitcask WAL.
+- **Wide version support (MC 1.11.2 - 26.x)**: Ships as a single **Java 8+ bytecode** JAR (`options.release = 8`), with pre-flattening block metadata (`v1_12`), Minecraft 1.20+ sign APIs (`v1_20`: `SignSide`, waxing, hanging signs, `PlayerSignOpenEvent`), Spigot 1.21.6+ native Dialogs (`v1_21_6_spigot`), and Paper 1.21.7+ native Dialogs (pure reflection / cached `MethodHandle`s) isolated behind runtime capability probes. Uses version-adapted sound keys and scoreboard tags (no `Sound` enum coupling, no `PersistentDataContainer`).
+- **Tiny, zero-shaded JAR**: Nothing is shaded into the plugin JAR. Uses the server-bundled SQLite JDBC driver or the built-in pure-Java Bitcask WAL.
 - **Bidirectional and multi-platform stations**: Supports classic single-track stations, dual-track upbound (`+`) / downbound (`-`) platforms, automatic platform attachment by station name, automatic arrival-only terminus platforms, and dual-track bidirectional loop lines.
 - **Line-scoped smart routers**: Up to 2 rules per `[Metro:router]` sign, open-ended trailing ranges (`9-`), just-in-time switching (1-2 blocks ahead), and automatic index shifting when stations are inserted or removed.
 - **Reliable cart physics and protection**: 3D swept-block traversal (no station or router skipping at high speed), read-only acceleration lookahead, idle cart timeout, stall/region watchdog, and block/explosion/piston/fluid protection for Metro signs and rails.
+- **Interactive `/metro` management panel**: Players open an interactive line browser and management panel via `/metro` or `/metro admin` (and `/metro help` always prints text help). Automatically selects Paper native Dialogs (1.21.7+), Spigot native Dialogs (1.21.6+), or the universal Chest GUI (1.11.2 - 26.x, including Bedrock/Geyser) with per-control permission gating and 2-step removal confirmation.
+- **Franchise ownership, managers, and creator fare revenue**: Anti-hijack line ownership guard, optional line/station/router creation costs and quotas, Residence `metro-admin` delegation plus built-in `/metro trust` / `/metro untrust` collaborators, and optional 100% creator-revenue per-line fares (`/metro fare`, no tax).
 - **Per-player localization**: Ships with `en_us` and `zh_cn`, detects each player's Minecraft client locale automatically, and lets server admins add custom language files (localizes prompt, notification, and log messages only; in-world signs and entity/item NBT stay fixed in English).
 - **Optional third-party integrations**: Thread-safe PlaceholderAPI (17 placeholders), Residence, WorldGuard 7, GriefPrevention, Towny, Lands, PlotSquared, CoreProtect, and WorldEdit / FastAsyncWorldEdit.
-- **Optional Phase-2 gameplay extensions (disabled by default)**: Configurable boarding fares (Vault economy with automatic physical item fallback and spawn-failure refunds), platform-side `[Metro:gate]` sliding glass screen doors with crash-safe block recovery, and pure-redstone `[Metro:signal]` lever outputs.
+- **Optional gameplay extensions**: Configurable boarding fares (Vault economy with automatic physical item fallback and spawn-failure refunds), platform-side `[Metro:gate]` sliding glass screen doors with crash-safe block recovery, and pure-redstone `[Metro:signal]` lever outputs.
 
 ---
 
@@ -238,25 +240,48 @@ SE
 
 ## 4. Command Reference and Tab Completion
 
-Running `/metro` or `/metro help` displays the localized command overview.
+Running `/metro` as a player opens the interactive management panel (when `gui.enabled: true`), while console or `/metro help` always prints the localized text command overview.
 
-### 4.1 Commands
+### 4.1 Management Panel GUI (`/metro`, `/metro admin`)
+
+- **`/metro`**:
+  - Players who can manage at least one line or hold `metro.admin` open the **Manageable Lines** panel (with a toggle to switch to **All Lines** when `metro.info` is held).
+  - Players with `metro.info` only open a read-only **All Lines** browser.
+  - Console (or players when `gui.enabled: false`) receives text command help.
+- **`/metro admin`**: Player-only shortcut opening the management panel directly (requires managing >= 1 line or `metro.admin`).
+- **`/metro help`**: Always prints the text command list for both players and console.
+- **Rendering backends (`gui.mode`)**:
+  - `auto` (default): Uses Paper native Dialogs on MC `1.21.7+` (pure reflection / cached `MethodHandle`s), Spigot native Dialogs on MC `1.21.6+` (`v1_21_6_spigot`), and falls back seamlessly to the universal Chest GUI on MC `1.11.2 - 1.21.5`, Bedrock/Geyser, or any linkage failure.
+  - `chest`: Forces the universal Chest GUI on every server version.
+  - `dialog`: Prefers native Dialogs with automatic Chest GUI fallback when unavailable.
+- **Screens & controls**:
+  - **Line Browser**: Paginated line cards with mode, speed, effective fare, station/platform/router counts, `[Own]` / `[Mgr]` tags, and `Manageable` / `All` filter toggle.
+  - **Line Detail**: Per-control permission-gated controls for Mode (cycle or `SingleOption`), Speed (`-0.1`/`+0.1` or `NumberRange` slider), Fare (`-1`/`+1`/`Reset Default` or `Text` input + `Public`/`Private` toggle), Refresh Signs, paginated Stations view, Managers view (click-to-remove + online quick-add / `Text` input), and Remove Line -> 2-step `ConfirmRemove` confirmation screen.
+  - Every click and dialog submission re-validates permissions through `PermissionService` and cryptographically random per-player session nonces (in native Dialogs) or anti-dupe click/drag cancellation (in Chest GUI). Inspect the active backend via `/metro debug compat`.
+
+### 4.2 Commands
 
 | Command | Description | Required Permission |
 |---|---|---|
-| `/metro list` | List all lines with mode, speed, station, platform, and router counts. | `metro.info` |
+| `/metro` | Open the interactive management panel (or read-only line browser); prints help on console or when `gui.enabled: false`. | Manage >= 1 line, `metro.admin`, or `metro.info` |
+| `/metro admin` | Player-only shortcut to open the management panel directly. | Manage >= 1 line or `metro.admin` |
+| `/metro help` | Always print the localized command help list. | Any sender |
+| `/metro list [own]` | List all lines (or only lines you own/manage with `own`) with `[Own]`/`[Mgr]` markers, mode, speed, and counts. | `metro.info` (or managing >= 1 line for `own`) |
 | `/metro info <line> [verbose]` | Show all stations and platforms (`P1`, `P2`, ...) of `<line>` with their active destinations. Add `verbose` to show world coordinates and all routers (`R1`, `R2`, ...) with their rules. | `metro.info` (+ `metro.info.verbose` for `verbose`) |
-| `/metro mode <line> [normal\|loop\|oneway]` | View current mode, or change mode and refresh affected platform signs. | View: `metro.info` or line `mode` perm. Change: `metro.mode` / `metro.mode.<line>` / `metro.own.mode` |
-| `/metro speed <line> [value]` | View current speed, or set cruising speed (`0.1` .. `cart.max-speed`). | View: `metro.info` or line `speed` perm. Change: `metro.speed` / `metro.speed.<line>` / `metro.own.speed` |
-| `/metro update [line] [verbose]` | Reconcile and refresh signs non-destructively. Omit `<line>` to update all lines; `/metro update verbose` updates all lines with per-sign details (unless a line is literally named `verbose`). | All lines: `metro.update`. Single line: `metro.update` / `metro.update.<line>` / `metro.own.update` |
-| `/metro remove line <line> [verbose]` | Remove an entire line, clearing its stations, platforms, and routers. | `metro.remove` / `metro.remove.<line>` / `metro.own.remove` |
-| `/metro remove station <line> <station> [platform] [verbose]` | Remove a station (and all its platforms), or remove one specific `<platform>` (`P<n>`). Deleting the last station on a line also deletes the empty line and its routers. | `metro.remove` / `metro.remove.<line>` / `metro.own.remove` |
-| `/metro remove platform <line> <station> <platform> [verbose]` | Remove a specific platform (`P<n>`) from `<station>`. Refused if it is the station's last platform (use `remove station` instead). | `metro.remove` / `metro.remove.<line>` / `metro.own.remove` |
-| `/metro remove router <line> <router> [verbose]` | Remove a specific router (`R<n>`) from `<line>`. | `metro.remove` / `metro.remove.<line>` / `metro.own.remove` |
-| `/metro reload` | Reload `config.yml` and `plugins/Metro/messages/*.yml` without overwriting admin files, and refresh integrations. | `metro.reload` |
-| `/metro debug [on\|off\|compat\|storage]` | Show/toggle live debug logging (`on`/`off`), inspect server compatibility adapters (`compat`), or inspect storage backend and entity counts (`storage`). | `metro.reload` |
+| `/metro mode <line> [normal\|loop\|oneway]` | View current mode, or change mode and refresh affected platform signs. | View: `metro.info` or line `mode` perm. Change: `metro.mode` / `metro.mode.<line>` / `metro.edit.<line>` / `metro.own.mode` (stakeholder) |
+| `/metro speed <line> [value]` | View current speed, or set cruising speed (`0.1` .. `cart.max-speed`). | View: `metro.info` or line `speed` perm. Change: `metro.speed` / `metro.speed.<line>` / `metro.edit.<line>` / `metro.own.speed` (stakeholder) |
+| `/metro fare <line> [price\|default\|public\|private]` | View or set a per-line fare override (plain decimal up to 4 decimal places), reset to `default`, or toggle `public`/`private` revenue mode. | View: `metro.info` or line `fare` perm. Price: `metro.fare` / `metro.fare.<line>` / `metro.edit.<line>` / stakeholder with `metro.own.fare` or `fare.allow-owner-pricing`. Public/private: creator/Residence-admin/global/per-line only (not trusted managers). |
+| `/metro trust <line> <player>` | Add an online player, known offline player, or UUID as a trusted manager of `<line>`. | `metro.trust` / `metro.trust.<line>` / `metro.edit.<line>` / creator or Residence-delegated admin with `metro.own.trust` |
+| `/metro untrust <line> <player>` | Remove a trusted manager from `<line>`. | Same as `/metro trust` |
+| `/metro update [line] [verbose]` | Reconcile and refresh signs non-destructively. Omit `<line>` to update all lines; `/metro update verbose` updates all lines with per-sign details (unless a line is literally named `verbose`). | All lines: `metro.update`. Single line: `metro.update` / `metro.update.<line>` / `metro.edit.<line>` / `metro.own.update` |
+| `/metro remove line <line> [verbose]` | Remove an entire line, clearing its stations, platforms, and routers. | `metro.remove` / `metro.remove.<line>` / `metro.edit.<line>` / `metro.own.remove` |
+| `/metro remove station <line> <station> [platform] [verbose]` | Remove a station (and all its platforms), or remove one specific `<platform>` (`P<n>`). Deleting the last station on a line also deletes the empty line and its routers. | `metro.remove` / `metro.remove.<line>` / `metro.edit.<line>` / `metro.own.remove` |
+| `/metro remove platform <line> <station> <platform> [verbose]` | Remove a specific platform (`P<n>`) from `<station>`. Refused if it is the station's last platform (use `remove station` instead). | `metro.remove` / `metro.remove.<line>` / `metro.edit.<line>` / `metro.own.remove` |
+| `/metro remove router <line> <router> [verbose]` | Remove a specific router (`R<n>`) from `<line>`. | `metro.remove` / `metro.remove.<line>` / `metro.edit.<line>` / `metro.own.remove` |
+| `/metro reload` | Reload `config.yml` and `plugins/Metro/messages/*.yml` without overwriting admin files, refresh integrations, and update GUI mode live. | `metro.reload` |
+| `/metro debug [on\|off\|compat\|storage]` | Show/toggle live debug logging (`on`/`off`), inspect server compatibility adapters and active GUI backend (`compat`), or inspect storage backend and entity counts (`storage`). | `metro.reload` |
 
-### 4.2 Argument Rules and Tab Completion
+### 4.3 Argument Rules and Tab Completion
 
 - **Plain `verbose` word, no `--` flags, no `force`**: Always write `verbose` as a plain trailing word (for example `/metro update Line1 verbose`). Flag forms such as `--verbose` and `force` are not used.
 - **Station selectors (`<station>`)**:
@@ -278,32 +303,42 @@ Running `/metro` or `/metro help` displays the localized command overview.
 | `metro.info` | `true` | Use `/metro list`, `/metro info`, and view line mode/speed. |
 | `metro.info.verbose` | `op` | View coordinates and routers via `/metro info <line> verbose`. |
 | `metro.create` | `op` | Create `[Metro]`, `[Metro:router]`, `[Metro:gate]`, and `[Metro:signal]` signs. |
+| `metro.create.free` | `op` | Waive optional creation fees and bypass line/station creation quotas (`creation.*`). |
 | `metro.destroy` | `op` | Physically break Metro signs (and bypass `integration.worldedit.protect: true`). |
+| `metro.line.edit.any` | `op` | Physically edit or destroy signs on any existing Metro line regardless of creator/manager ownership. |
+| `metro.edit.<lineName>` | `false` | Unified per-line edit and management node for `<lineName>` (dynamic node, case-insensitive). |
 | `metro.remove` | `op` | Remove any line, station, platform, or router via `/metro remove`. |
 | `metro.speed` | `op` | Change the speed of any line. |
 | `metro.mode` | `op` | Change the mode of any line. |
+| `metro.fare` | `op` | Configure per-line fares and `public`/`private` status of any line (bypasses `fare.min-price`/`max-price`). |
+| `metro.trust` | `op` | Add or remove trusted managers on any line via `/metro trust` / `/metro untrust`. |
 | `metro.update` | `op` | Update and reconcile any line (or all lines). |
 | `metro.speed.<lineName>` | `false` | Change the speed of `<lineName>` only (dynamic node, case-insensitive). |
 | `metro.mode.<lineName>` | `false` | Change the mode of `<lineName>` only (dynamic node, case-insensitive). |
+| `metro.fare.<lineName>` | `false` | Configure fares on `<lineName>` only (excludes reserved line name `free` to prevent collision with `metro.fare.free`). |
+| `metro.trust.<lineName>` | `false` | Manage trusted collaborators on `<lineName>` only (dynamic node, case-insensitive). |
 | `metro.update.<lineName>` | `false` | Update and reconcile `<lineName>` only (dynamic node, case-insensitive). |
 | `metro.remove.<lineName>` | `false` | Remove `<lineName>` or its stations/platforms/routers (dynamic node, case-insensitive). |
-| `metro.own.speed` | `false` | Change the speed of lines you created (`creator_uuid == player`). |
-| `metro.own.mode` | `false` | Change the mode of lines you created. |
-| `metro.own.update` | `false` | Update and reconcile lines you created. |
-| `metro.own.remove` | `false` | Remove lines, stations, platforms, and routers on lines you created. |
+| `metro.own.speed` | `false` | Change the speed of lines you created, manage, or hold Residence `metro-admin` delegation for. |
+| `metro.own.mode` | `false` | Change the mode of lines you created, manage, or hold Residence delegation for. |
+| `metro.own.fare` | `false` | Configure per-line fares on lines you created, manage, or hold Residence delegation for (also enabled globally by `fare.allow-owner-pricing: true`). |
+| `metro.own.trust` | `false` | Add or remove trusted managers on lines you created or hold Residence delegation for. |
+| `metro.own.update` | `false` | Update and reconcile lines you created, manage, or hold Residence delegation for. |
+| `metro.own.remove` | `false` | Remove lines, stations, platforms, and routers on lines you created, manage, or hold Residence delegation for. |
 | `metro.fare.free` | `false` | Ride without paying boarding fares (when enabled). |
 | `metro.reload` | `op` | Use `/metro reload` and `/metro debug`. |
 | `metro.admin` | `op` | Parent permission granting every node above. |
 
-### Collision-Safe Line Permission Evaluation
+### Collision-Safe Line Permission Evaluation and Anti-Hijack Ownership Guard
 
-For line-scoped actions (`speed`, `mode`, `update`, `remove`), Metro evaluates permissions in this exact order:
+- **Physical line editing (anti-hijack guard)**: Adding stations, platforms, routers, gates, or signals to an **existing** line (or breaking its signs) requires both `metro.create`/`metro.destroy` AND line-edit authority: `metro.admin`, `metro.line.edit.any`, `metro.edit.<lineName>`, line creator (`creator_uuid`), trusted line manager (`/metro trust`), or Residence `metro-admin` delegation at the line's station-0 anchor.
+- **Line-scoped actions (`speed`, `mode`, `update`, `remove`, `fare`, `trust`)**:
 
 ```text
-metro.admin  OR  metro.<action>  OR  metro.<action>.<lineName>  OR  (metro.own.<action> AND player is line creator)
+metro.admin  OR  metro.<action>  OR  metro.<action>.<lineName>  OR  metro.edit.<lineName>  OR  (stakeholder AND metro.own.<action>)
 ```
 
-Because line names cannot contain `.`, `*`, or spaces, `metro.<action>.<lineName>` is always a 3-segment node under the action namespace and can never inject wildcards or collide with nodes like `metro.create`, `metro.destroy`, `metro.own.*`, or `metro.info.verbose` (even if a line is named `create`, `destroy`, `own`, or `verbose`).
+Because line names cannot contain `.`, `*`, or spaces, `metro.<action>.<lineName>` is always a 3-segment node under the action namespace (and `metro.fare.<lineName>` explicitly excludes `free` so `metro.fare.free` can never grant management over a line named `free`). Trusted managers are also excluded from `trust`/`untrust` and `public`/`private` revenue toggling.
 
 ---
 
@@ -323,25 +358,24 @@ Metro v2.0 persists mutations at **entity/row granularity** (never full-database
 
 - Config: `storage.backend: bitcask`, file `plugins/Metro/metro.wal`.
 - 100% pure Java with zero native or external driver dependencies.
-- Append-only transactional log (`MWAL` header; framed records with `magic`, `type` [`PUT`/`DEL`/`TX_BEGIN`/`TX_COMMIT`], `CRC32`, key, and value), calling `FileChannel.force(true)` on every committed batch and holding an exclusive `metro.wal.lock` file lock.
+- Append-only transactional log (`MWAL` header; framed records with `magic`, `type` [`PUT`/`DEL`/`TX_BEGIN`/`TX_COMMIT`], `CRC32`, key, and value) with **group-commit** batching and **64 KB buffered I/O**, calling `FileChannel.force(true)` on every committed group and holding an exclusive `metro.wal.lock` file lock.
 - Crash-safe recovery replays committed batches and truncates torn or uncommitted tails (saving a forensic `.corrupt-*` copy if bad magic or CRC is encountered).
 - Automatically compacts live records into `metro.wal.compact` and swaps atomically once file size reaches `compact-min-bytes` (default `262144` bytes / 256 KB) and obsolete bytes reach `compact-dead-ratio` (default `0.5`).
 - Key namespaces: `L:<uuid>`, `S:<uuid>`, `P:<uuid>`, `R:<uuid>`, `D:<worldUuid>:<x>:<y>:<z>`, `M:<name>`.
 
-### 6.3 Record Codecs and Bubbler (`src/main/bubbler/metro.bb`)
+### 6.3 Record Codecs and Bubbler Fixed-Header TLV Evolution (`src/main/bubbler/metro.bb`)
 
 Every Bitcask record value is prefixed with a 2-byte header: `codecId(1) | schemaVersion(1)`. Because decoding dispatches by `codecId`, a WAL file can safely mix or switch between codecs without migration.
 
 - `storage.bitcask.codec: builtin` (default, `codecId = 1`): Versioned big-endian binary codec using Java `DataOutputStream` / `DataInputStream` (`BuiltinBinaryCodec`).
 - `storage.bitcask.codec: bubbler` (`codecId = 2`): Compact binary struct codec (`BubblerRecordCodec`) backed by Java classes generated from `src/main/bubbler/metro.bb` using [xaxys/bubbler](https://github.com/xaxys/bubbler) v3.2.0+.
+- **Forward- and backward-compatible TLV framing**: Schema v2+ Bubbler records wrap the fixed base struct in a **12-byte `BbRecordHeader`** (`schemaVersion`, `flags`, `baseSize`, `extCount`, `extBytes`) followed by **`BbExtHeader` (6-byte)** TLV extensions (`tag`, `length`, payload). Unknown extension tags are skipped cleanly by length, while legacy schema v1 Bubbler records continue to decode seamlessly.
 
 To regenerate the Bubbler Java sources after editing `src/main/bubbler/metro.bb` (requires Bubbler v3.2.0+):
 
 ```bash
 bubbler -t java -memcpy -o src/main/java src/main/bubbler/metro.bb
 ```
-
-Because Bubbler structs do not provide in-place schema evolution, Metro always keeps the leading `schemaVersion` byte before the Bubbler struct payload.
 
 ### 6.4 Automatic Cross-Backend Import
 
@@ -400,6 +434,8 @@ Invalid values in `config.yml` automatically fall back to their defaults with a 
 | `debug` | `false` | Verbose debug logging (also toggleable live via `/metro debug on\|off`). |
 | `locale.default` | `en_us` | Default locale for console logs and player fallback (in-world signs and NBT stay fixed in English). |
 | `locale.use-client-locale` | `true` | Send messages in each player's Minecraft client locale. |
+| `gui.enabled` | `true` | Enable the interactive `/metro` and `/metro admin` panel for players. |
+| `gui.mode` | `auto` | Panel rendering mode: `auto` (Paper Dialog 1.21.7+ / Spigot Dialog 1.21.6+ / Chest GUI), `chest`, or `dialog`. |
 | `storage.backend` | `sqlite` | `sqlite` (WAL via server-bundled driver) or `bitcask` (pure-Java WAL). |
 | `storage.sqlite.file` | `metro.db` | SQLite database file name inside `plugins/Metro/`. |
 | `storage.sqlite.synchronous` | `NORMAL` | SQLite `PRAGMA synchronous`: `NORMAL` (fast, WAL-safe) or `FULL`. |
@@ -429,8 +465,18 @@ Invalid values in `config.yml` automatically fall back to their defaults with a 
 | `fare.default-price` | `0.0` | Default fare amount (`0.0` = free). |
 | `fare.line-prices` | `{}` | Optional per-line price overrides (e.g. `Line1: 5.0`, `Shuttle: 0.0`). |
 | `fare.use-vault` | `true` | Charge via Vault economy when available; falls back to items otherwise. |
+| `fare.revenue-mode` | `server` | Vault fare revenue destination: `server` (default) or `creator` (100% full-revenue payout to private-line creator, no tax). |
+| `fare.allow-owner-pricing` | `false` | Allow line creators and trusted managers to set per-line fares via `/metro fare` or the panel without `metro.fare`. |
+| `fare.min-price` | `0.0` | Minimum allowed per-line fare for non-admin pricing. |
+| `fare.max-price` | `0.0` | Maximum allowed per-line fare for non-admin pricing (`0.0` = unlimited). |
 | `fare.item.material` | `EMERALD` | Vanilla Bukkit material used when Vault is disabled or unavailable. |
 | `fare.item.amount` | `1` | Items charged per unit fare (`1..2304`). |
+| `creation.enabled` | `false` | Enable optional creation costs and player/line quotas (`creation.*`). |
+| `creation.use-vault` | `true` | Charge creation fees via Vault economy; falls back to `creation.item.*` otherwise. |
+| `creation.cost.line` / `station` / `router` | `0.0` | Vault fees charged when creating a new line, adding a station, or placing a router. |
+| `creation.item.material` / `*-amount` | `EMERALD` / `0` | Item fallback material and quantities for creation fees (`0` = free). |
+| `creation.limits.max-lines-per-player` | `0` | Max lines a non-admin player may own (`0` = unlimited). |
+| `creation.limits.max-stations-per-line` | `0` | Max stations per line for non-admin builders (`0` = unlimited). |
 | `psd.enabled` | `false` | Enable `[Metro:gate]` screen doors and `[Metro:signal]` levers (see Sections 10.2-10.3). |
 | `psd.gate-search-radius` | `8` | Max radius in blocks to bind a `[Metro:gate]` sign to a platform (`1..32`). |
 | `psd.signal-search-radius` | `8` | Max radius in blocks to bind a `[Metro:signal]` sign to a platform (`1..32`). |
@@ -477,7 +523,8 @@ All integrations are optional (`softdepend`), dynamically loaded only when the t
 Metro checks region protection on `CREATE` (placing Metro signs), `DESTROY` (breaking Metro signs or their support blocks), `USE` (selecting destination / spawning carts), and `ENTER_REGION` (block-transition entry checks, plus optional pre-departure check when `integration.protection.check-destination-move: true`).
 
 - **Residence** (v4 and v5/v6, version-mapped via cached `MethodHandle`s):
-  - Registers custom flags `metro-use` and `metro-build` (configurable via `integration.residence.flags.use` and `integration.residence.flags.build`).
+  - Registers custom flags `metro-use`, `metro-build`, and `metro-admin` (configurable via `integration.residence.flags`).
+  - When `integration.residence.delegate-line-management: true` (default), Residence owners and players holding `metro-admin` (or Residence `admin`) at a line's station-0 anchor can collaboratively edit and manage that line without needing manual `/metro trust`.
   - When a custom flag is unset and `fallback-native: true`, falls back to Residence's native `use`, `destroy`, and `build` flags.
   - Supports claimed residences, residence ownership, **world-level (wilderness) flags**, and `resadmin` bypass (`resadmin-bypass: true`).
   - **`move: false` cart watchdog**: Metro never cancels `VehicleExitEvent`. If a rider enters or is ejected by a `move: false` Residence boundary, Metro's entry check and stall watchdog immediately stop boosting, notify the player once, end the trip, eject, and clean up the cart.
@@ -520,7 +567,9 @@ Set `fare.enabled: true` in `config.yml` to charge riders when spawning a Metro 
 - **Pricing modes**:
   - `fare.mode: fixed`: Charges the line's price once per ride.
   - `fare.mode: per-station`: Charges `price * stops` travelled. On `LOOP` lines, `stops` follows the directed wrap-around hop count of the platform bound (`+` / `BOTH` forward, `-` backward).
-- **Global and per-line pricing**: Set `fare.default-price` globally and override individual lines under `fare.line-prices` (setting a line to `0.0` makes that line free).
+- **Global and per-line pricing**: Set `fare.default-price` globally, configure static overrides under `fare.line-prices`, or set live per-line overrides with `/metro fare <line> <price|default>` (or the `/metro` panel).
+- **Full-revenue creator payout (no tax)**: Set `fare.revenue-mode: creator` to pay **100%** of Vault boarding fares on private lines directly to the line creator (line creators ride their own lines for free). Lines marked `public` (`/metro fare <line> public`) or console-created lines send revenue to the server. Enable `fare.allow-owner-pricing: true` with `fare.min-price` / `fare.max-price` to let line owners set their own fares safely.
+- **Optional creation costs and quotas (`creation.*`)**: Set `creation.enabled: true` to charge Vault money or vanilla items when creating new lines, adding stations, or placing routers, and cap lines per player (`max-lines-per-player`) or stations per line (`max-stations-per-line`). Creation fees refund automatically if placement fails; players with `metro.create.free` or `metro.admin` are exempt.
 - **Payment priority (Vault -> physical item fallback)**:
   1. If `fare.use-vault: true` and **Vault** is enabled with an active economy provider, Metro checks balance and withdraws currency via Vault.
   2. If Vault is absent, disabled, or unavailable, Metro automatically falls back to exact vanilla stacks of `fare.item.material` (default `EMERALD`), charging `ceil(totalPrice * fare.item.amount)` items across multiple inventory slots. Renamed, enchanted, or custom-meta items are never consumed.
@@ -600,6 +649,6 @@ build/libs/Metro-2.0.0.jar
 
 The `build` lifecycle automatically runs:
 
-- `compileJava` (against Spigot 1.13.2 API, `--release 8`) and `compileV1_20Java` (against Spigot 1.20.1 API, `--release 8`).
-- `test` (full JUnit 5 test suite, including `SourceScanTest` and `MessageCatalogIntegrityTest`).
+- `compileJava` (against Spigot 1.13.2 API, `--release 8`), `compileV1_12Java` (against Spigot 1.12.2 API, `--release 8`), `compileV1_20Java` (against Spigot 1.20.1 API, `--release 8`), and `compileV1_21_6_spigotJava` (against Spigot 1.21.6 API, `--release 8`).
+- `test` (full JUnit 5 test suite, including `SourceScanTest`, `MessageCatalogIntegrityTest`, and `Pre113BytecodeLinkageTest`) and `testV1_12` (pre-1.13 runtime linkage tests against Spigot 1.12.2 API).
 - `verifyJar` (verifies Java 8 bytecode `major <= 52` and confirms zero shaded foreign classes in the JAR).

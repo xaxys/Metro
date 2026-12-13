@@ -7,6 +7,7 @@ import java.util.Objects;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.TabExecutor;
+import org.bukkit.entity.Player;
 
 import com.github.xaxys.metro.i18n.MessageService;
 
@@ -45,13 +46,17 @@ public final class MetroCommand implements TabExecutor {
         }
         List<String> args = parsed.tokens();
         if (args.isEmpty()) {
-            sendHelp(sender);
+            handleRoot(sender);
             return true;
         }
 
         String sub = args.get(0).toLowerCase(Locale.ROOT);
         if ("help".equals(sub)) {
             sendHelp(sender);
+            return true;
+        }
+        if ("admin".equals(sub)) {
+            handleAdminPanel(sender, args);
             return true;
         }
         if ("list".equals(sub)) {
@@ -106,6 +111,47 @@ public final class MetroCommand implements TabExecutor {
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         return completions.complete(sender, args);
+    }
+
+    private void handleRoot(CommandSender sender) {
+        CommandContext.PanelOpener opener = ctx.panelOpener();
+        if (!(sender instanceof Player) || !ctx.config().gui().enabled() || opener == null) {
+            sendHelp(sender);
+            return;
+        }
+        Player player = (Player) sender;
+        PermissionService perms = ctx.permissions();
+        if (perms.isAdmin(player) || perms.canManageAnyLine(player, ctx.registry().lines())) {
+            opener.openLineBrowser(player, true);
+        } else if (perms.canInfo(player)) {
+            opener.openLineBrowser(player, false);
+        } else {
+            ctx.messages().send(sender, "common.no-permission");
+        }
+    }
+
+    private void handleAdminPanel(CommandSender sender, List<String> args) {
+        MessageService messages = ctx.messages();
+        if (!(sender instanceof Player)) {
+            messages.send(sender, "common.player-only");
+            return;
+        }
+        Player player = (Player) sender;
+        PermissionService perms = ctx.permissions();
+        if (!perms.isAdmin(player) && !perms.canManageAnyLine(player, ctx.registry().lines())) {
+            messages.send(sender, "common.no-permission");
+            return;
+        }
+        if (args.size() != 1) {
+            messages.send(sender, "command.usage.admin");
+            return;
+        }
+        CommandContext.PanelOpener opener = ctx.panelOpener();
+        if (!ctx.config().gui().enabled() || opener == null) {
+            messages.send(sender, "ui.disabled");
+            return;
+        }
+        opener.openLineBrowser(player, true);
     }
 
     private void sendHelp(CommandSender sender) {

@@ -8,6 +8,7 @@ version = '2.0.0'
 def spigotPreFlatteningVersion = '1.12.2-R0.1-SNAPSHOT'
 def spigotLegacyVersion = '1.13.2-R0.1-SNAPSHOT'
 def spigotModernVersion = '1.20.1-R0.1-SNAPSHOT'
+def spigotDialogVersion = '1.21.6-R0.1-SNAPSHOT'
 
 repositories {
     mavenLocal {
@@ -60,6 +61,14 @@ sourceSets {
         compileClasspath += sourceSets.main.output
     }
 
+    // 1.21.6+ Spigot Dialog APIs (net.md_5.bungee.api.dialog.*, PlayerCustomClickEvent).
+    // Compiled against Spigot 1.21.6 API into Java 8 bytecode, packaged into the main jar,
+    // loaded only after a runtime capability probe.
+    v1_21_6_spigot {
+        java.srcDir 'src/v1_21_6_spigot/java'
+        compileClasspath += sourceSets.main.output
+    }
+
     // Unit tests executed against the genuine 1.12.2 Spigot API classpath (no BlockData,
     // no Material.RAIL) to verify LegacyBlockAccess and pre-1.13 linkage at JVM runtime.
     v1_12Test {
@@ -92,6 +101,7 @@ dependencies {
 
     v1_12CompileOnly("org.spigotmc:spigot-api:${spigotPreFlatteningVersion}") { exclude group: 'junit', module: 'junit' }
     v1_20CompileOnly "org.spigotmc:spigot-api:${spigotModernVersion}"
+    v1_21_6_spigotCompileOnly("org.spigotmc:spigot-api:${spigotDialogVersion}") { exclude group: 'junit', module: 'junit' }
 
     testImplementation("org.spigotmc:spigot-api:${spigotLegacyVersion}") { exclude group: 'junit', module: 'junit' }
     testImplementation platform('org.junit:junit-bom:5.10.3')
@@ -138,6 +148,7 @@ jar {
     archiveBaseName.set('Metro')
     from sourceSets.v1_12.output
     from sourceSets.v1_20.output
+    from sourceSets.v1_21_6_spigot.output
     from('LICENSE') {
         into 'META-INF'
     }
@@ -169,7 +180,7 @@ def verifyJar = tasks.register('verifyJar') {
     description = 'Fails if the jar contains classes newer than Java 8 or anything outside com/github/xaxys/metro, resources and META-INF.'
     dependsOn tasks.named('jar')
     def jarFile = tasks.named('jar').flatMap { it.archiveFile }
-    def resourceDirs = sourceSets.main.resources.srcDirs + sourceSets.v1_12.resources.srcDirs + sourceSets.v1_20.resources.srcDirs
+    def resourceDirs = sourceSets.main.resources.srcDirs + sourceSets.v1_12.resources.srcDirs + sourceSets.v1_20.resources.srcDirs + sourceSets.v1_21_6_spigot.resources.srcDirs
     inputs.file(jarFile)
     inputs.files(resourceDirs).withPropertyName('resources').optional()
     doLast {

@@ -10,7 +10,7 @@ softdepend: [PlaceholderAPI, WorldEdit, FastAsyncWorldEdit, WorldGuard, CoreProt
 commands:
   metro:
     description: Metro plugin command.
-    usage: /metro <list|info|mode|speed|fare|trust|untrust|update|remove|reload|debug>
+    usage: /metro [admin|help|list|info|mode|speed|fare|trust|untrust|update|remove|reload|debug]
 
 permissions:
   metro.use:

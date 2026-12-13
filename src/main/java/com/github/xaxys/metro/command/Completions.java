@@ -9,6 +9,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 import org.bukkit.command.CommandSender;
+import org.bukkit.entity.Player;
 
 import com.github.xaxys.metro.model.MetroLine;
 import com.github.xaxys.metro.model.MetroPlatform;
@@ -56,7 +57,7 @@ public final class Completions {
         }
 
         String sub = completed.get(0).toLowerCase(Locale.ROOT);
-        if ("reload".equals(sub)) {
+        if ("help".equals(sub) || "admin".equals(sub) || "reload".equals(sub)) {
             return Collections.emptyList();
         }
         if ("list".equals(sub)) {
@@ -103,6 +104,12 @@ public final class Completions {
         PermissionService perms = ctx.permissions();
         List<MetroLine> lines = ctx.registry().lines();
         List<String> out = new ArrayList<String>();
+        out.add("help");
+        if (sender instanceof Player
+                && ctx.config().gui().enabled()
+                && (perms.isAdmin(sender) || perms.canManageAnyLine(sender, lines))) {
+            out.add("admin");
+        }
         if (perms.canInfo(sender)) {
             out.add("list");
             out.add("info");

@@ -452,9 +452,11 @@ class MetroCommandAndCompletionsTest {
 
         // Root subcommands filtered by permissions
         List<String> guestRoot = command.onTabComplete(guest.player, bukkitCmd, "metro", new String[] {""});
-        assertEquals(Arrays.asList("list", "info", "mode", "speed", "fare"), guestRoot);
+        assertEquals(Arrays.asList("help", "list", "info", "mode", "speed", "fare"), guestRoot);
 
         List<String> ownerRoot = command.onTabComplete(owner.player, bukkitCmd, "metro", new String[] {""});
+        assertTrue(ownerRoot.contains("help"));
+        assertTrue(ownerRoot.contains("admin"));
         assertTrue(ownerRoot.contains("remove"));
         assertFalse(ownerRoot.contains("reload"));
         assertFalse(ownerRoot.contains("update"));

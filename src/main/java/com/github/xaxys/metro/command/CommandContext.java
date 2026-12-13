@@ -36,6 +36,14 @@ public final class CommandContext {
         void reload(CommandSender actor);
     }
 
+    /**
+     * Callback invoked by {@code /metro} and {@code /metro admin} to open the interactive GUI panel.
+     */
+    @FunctionalInterface
+    public interface PanelOpener {
+        void openLineBrowser(Player player, boolean manageableOnly);
+    }
+
     /** Immutable resolved player identity (UUID + display name). */
     public static final class ResolvedPlayer {
         private final UUID uuid;
@@ -185,6 +193,7 @@ public final class CommandContext {
     private final Consumer<UUID> postLineRefreshAction;
     private final Consumer<UUID> postLineFareRefreshAction;
     private final PlayerLookup players;
+    private final PanelOpener panelOpener;
 
     public CommandContext(
             MetroRegistry registry,
@@ -214,7 +223,8 @@ public final class CommandContext {
                 debugStateSetter,
                 null,
                 null,
-                PlayerLookup.EMPTY);
+                PlayerLookup.EMPTY,
+                null);
     }
 
     public CommandContext(
@@ -246,7 +256,8 @@ public final class CommandContext {
                 debugStateSetter,
                 postLineRefreshAction,
                 null,
-                PlayerLookup.EMPTY);
+                PlayerLookup.EMPTY,
+                null);
     }
 
     public CommandContext(
@@ -265,6 +276,42 @@ public final class CommandContext {
             Consumer<UUID> postLineRefreshAction,
             Consumer<UUID> postLineFareRefreshAction,
             PlayerLookup players) {
+        this(
+                registry,
+                metroService,
+                messages,
+                permissions,
+                worlds,
+                configSupplier,
+                compatReportSupplier,
+                storageBackendSupplier,
+                storageDiagnosticsSupplier,
+                reloadAction,
+                debugStateSupplier,
+                debugStateSetter,
+                postLineRefreshAction,
+                postLineFareRefreshAction,
+                players,
+                null);
+    }
+
+    public CommandContext(
+            MetroRegistry registry,
+            MetroService metroService,
+            MessageService messages,
+            PermissionService permissions,
+            WorldLookup worlds,
+            Supplier<MetroConfig> configSupplier,
+            Supplier<CompatReport> compatReportSupplier,
+            Supplier<String> storageBackendSupplier,
+            Supplier<Map<String, String>> storageDiagnosticsSupplier,
+            ReloadAction reloadAction,
+            BooleanSupplier debugStateSupplier,
+            Consumer<Boolean> debugStateSetter,
+            Consumer<UUID> postLineRefreshAction,
+            Consumer<UUID> postLineFareRefreshAction,
+            PlayerLookup players,
+            PanelOpener panelOpener) {
         this.registry = Objects.requireNonNull(registry, "registry");
         this.metroService = Objects.requireNonNull(metroService, "metroService");
         this.messages = Objects.requireNonNull(messages, "messages");
@@ -281,6 +328,7 @@ public final class CommandContext {
         this.postLineRefreshAction = postLineRefreshAction;
         this.postLineFareRefreshAction = postLineFareRefreshAction;
         this.players = players != null ? players : PlayerLookup.EMPTY;
+        this.panelOpener = panelOpener;
     }
 
     public MetroRegistry registry() {
@@ -305,6 +353,10 @@ public final class CommandContext {
 
     public PlayerLookup players() {
         return players;
+    }
+
+    public PanelOpener panelOpener() {
+        return panelOpener;
     }
 
     public MetroConfig config() {

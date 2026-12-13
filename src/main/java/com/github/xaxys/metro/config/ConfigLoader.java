@@ -77,8 +77,9 @@ public final class ConfigLoader {
         FareConfig fare = reader.readFare();
         PsdConfig psd = reader.readPsd();
         CreationConfig creation = reader.readCreation();
+        GuiConfig gui = reader.readGui();
         MetroConfig config = new MetroConfig(
-                debug, locale, storage, cart, sign, disabledWorlds, migration, integration, fare, psd, creation);
+                debug, locale, storage, cart, sign, disabledWorlds, migration, integration, fare, psd, creation, gui);
         return new MetroConfig.LoadResult(config, warnings);
     }
 
@@ -307,6 +308,12 @@ public final class ConfigLoader {
         List<String> doorMaterials = readUpperStringList("psd.door-materials", PsdConfig.DEFAULT_DOOR_MATERIALS);
         return new PsdConfig(
                 enabled, gateRadius, signalRadius, maxBlocks, stepTicks, closeDelay, openTimeout, doorMaterials);
+    }
+
+    private GuiConfig readGui() {
+        boolean enabled = readBoolean("gui.enabled", GuiConfig.DEFAULT_ENABLED);
+        GuiConfig.Mode mode = readEnum("gui.mode", GuiConfig.Mode.class, GuiConfig.DEFAULT_MODE);
+        return new GuiConfig(enabled, mode);
     }
 
     // ---- typed readers with validation ---------------------------------------------------------

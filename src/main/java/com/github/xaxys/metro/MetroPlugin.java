@@ -32,6 +32,7 @@ import com.github.xaxys.metro.compat.reflect.BukkitSelectionContext;
 import com.github.xaxys.metro.compat.reflect.SelectionContext;
 import com.github.xaxys.metro.compat.reflect.SemanticVersion;
 import com.github.xaxys.metro.compat.reflect.ServerEnvironment;
+import com.github.xaxys.metro.compat.reflect.VersionedDispatcher;
 import com.github.xaxys.metro.config.IntegrationConfig;
 import com.github.xaxys.metro.config.MetroConfig;
 import com.github.xaxys.metro.fare.CreationCostService;
@@ -72,6 +73,8 @@ import com.github.xaxys.metro.storage.StorageException;
 import com.github.xaxys.metro.storage.StorageFactory;
 import com.github.xaxys.metro.storage.StorageLogger;
 import com.github.xaxys.metro.storage.StorageSnapshot;
+import com.github.xaxys.metro.ui.MetroPanelController;
+import com.github.xaxys.metro.ui.chest.ChestGuiBackend;
 
 /**
  * Main Bukkit/Spigot plugin entry point for Metro v2.0.
@@ -102,6 +105,7 @@ public final class MetroPlugin extends JavaPlugin {
     private FareService fareService;
     private CreationCostService creationCostService;
     private PsdManager psdManager;
+    private MetroPanelController panelController;
 
     @Override
     public void onLoad() {
@@ -282,8 +286,33 @@ public final class MetroPlugin extends JavaPlugin {
             }
         });
 
+        CommandContext.PlayerLookup playerLookup = CommandContext.PlayerLookup.fromServer(getServer());
+        Consumer<UUID> postLineRefresh = createPostLineRefreshAction();
+        Consumer<UUID> postLineFareRefresh = createPostLineFareRefreshAction();
+        ChestGuiBackend chestGuiBackend = new ChestGuiBackend(this.messages, getServer());
+        this.panelController = new MetroPanelController(
+                this.registry,
+                this.metroService,
+                this.permissionService,
+                this.messages,
+                configSupplier,
+                playerLookup,
+                selectionContext,
+                chestGuiBackend,
+                postLineRefresh,
+                postLineFareRefresh);
+        this.panelController.initialize(this);
+        addReloadListener(new Consumer<MetroConfig>() {
+            @Override
+            public void accept(MetroConfig nextConfig) {
+                if (panelController != null) {
+                    panelController.onReload(nextConfig);
+                }
+            }
+        });
+
         registerListeners(configSupplier, scheduler);
-        registerCommands(worldLookup, configSupplier);
+        registerCommands(worldLookup, configSupplier, playerLookup, postLineRefresh, postLineFareRefresh);
 
         this.cartService.cleanupOrphanCartsOnStartup(getServer());
         this.cartService.start();
@@ -300,6 +329,10 @@ public final class MetroPlugin extends JavaPlugin {
     @Override
     public void onDisable() {
         this.reloadListeners.clear();
+        if (this.panelController != null) {
+            this.panelController.shutdown();
+            this.panelController = null;
+        }
         if (this.integrations != null) {
             this.integrations.onDisable();
             this.integrations = null;
@@ -432,7 +465,8 @@ public final class MetroPlugin extends JavaPlugin {
                     current.integration(),
                     current.fare(),
                     current.psd(),
-                    current.creation());
+                    current.creation(),
+                    current.gui());
         }
     }
 
@@ -482,6 +516,10 @@ public final class MetroPlugin extends JavaPlugin {
 
     public PsdManager psdManager() {
         return psdManager;
+    }
+
+    public MetroPanelController panelController() {
+        return panelController;
     }
 
     private Consumer<Set<BlockPos>> createWorldEditReconcileCallback() {
@@ -584,7 +622,59 @@ public final class MetroPlugin extends JavaPlugin {
         });
     }
 
-    private void registerCommands(WorldLookup worldLookup, Supplier<MetroConfig> configSupplier) {
+    private Consumer<UUID> createPostLineRefreshAction() {
+        return new Consumer<UUID>() {
+            @Override
+            public void accept(UUID lineId) {
+                if (psdManager == null) {
+                    return;
+                }
+                if (lineId != null) {
+                    psdManager.gateService().refreshGatesForLine(lineId, true);
+                    psdManager.signalService().refreshSignalsForLine(lineId, true);
+                } else {
+                    psdManager.refreshAllSigns(true);
+                }
+            }
+        };
+    }
+
+    private Consumer<UUID> createPostLineFareRefreshAction() {
+        return new Consumer<UUID>() {
+            @Override
+            public void accept(UUID lineId) {
+                if (psdManager != null && lineId != null) {
+                    psdManager.gateService().refreshGatesForLine(lineId, false);
+                }
+            }
+        };
+    }
+
+    private CompatReport buildCompatReport() {
+        CompatReport base = (panelController != null && panelController.dispatcher() != null)
+                ? compatLayer.report(Collections.<VersionedDispatcher<?>>singletonList(panelController.dispatcher()))
+                : compatLayer.report();
+        CompatReport.Builder out = CompatReport.builder();
+        for (Map.Entry<String, String> entry : base.entries().entrySet()) {
+            out.put(entry.getKey(), entry.getValue());
+        }
+        MetroConfig activeConfig = this.config;
+        if (activeConfig != null) {
+            out.put("gui.enabled", activeConfig.gui().enabled());
+            out.put("gui.mode", activeConfig.gui().mode().name().toLowerCase(Locale.ROOT));
+        }
+        if (panelController != null) {
+            out.put("gui.backend", panelController.activeBackendId());
+        }
+        return out.build();
+    }
+
+    private void registerCommands(
+            WorldLookup worldLookup,
+            Supplier<MetroConfig> configSupplier,
+            CommandContext.PlayerLookup playerLookup,
+            Consumer<UUID> postLineRefresh,
+            Consumer<UUID> postLineFareRefresh) {
         PluginCommand metroCmd = getCommand("metro");
         if (metroCmd == null) {
             this.messages.log(Level.WARNING, "log.plugin.command-missing");
@@ -600,7 +690,7 @@ public final class MetroPlugin extends JavaPlugin {
                 new Supplier<CompatReport>() {
                     @Override
                     public CompatReport get() {
-                        return compatLayer.report();
+                        return buildCompatReport();
                     }
                 },
                 new Supplier<String>() {
@@ -635,29 +725,10 @@ public final class MetroPlugin extends JavaPlugin {
                         setDebugEnabled(Boolean.TRUE.equals(enabled));
                     }
                 },
-                new Consumer<UUID>() {
-                    @Override
-                    public void accept(UUID lineId) {
-                        if (psdManager == null) {
-                            return;
-                        }
-                        if (lineId != null) {
-                            psdManager.gateService().refreshGatesForLine(lineId, true);
-                            psdManager.signalService().refreshSignalsForLine(lineId, true);
-                        } else {
-                            psdManager.refreshAllSigns(true);
-                        }
-                    }
-                },
-                new Consumer<UUID>() {
-                    @Override
-                    public void accept(UUID lineId) {
-                        if (psdManager != null && lineId != null) {
-                            psdManager.gateService().refreshGatesForLine(lineId, false);
-                        }
-                    }
-                },
-                CommandContext.PlayerLookup.fromServer(getServer()));
+                postLineRefresh,
+                postLineFareRefresh,
+                playerLookup,
+                this.panelController);
         MetroCommand executor = new MetroCommand(context);
         metroCmd.setExecutor(executor);
         metroCmd.setTabCompleter(executor);

@@ -18,6 +18,16 @@ locale:
   use-client-locale: true
 
 # ------------------------------------------------------------------------------
+# Management panel GUI (/metro, /metro admin)
+# ------------------------------------------------------------------------------
+gui:
+  # Open the interactive /metro panel for players (console always prints text help).
+  enabled: true
+  # Rendering mode: auto (Paper Dialog 1.21.7+ / Spigot Dialog 1.21.6+ / Chest GUI fallback),
+  # chest (force universal Chest GUI), or dialog (prefer native Dialog with Chest GUI fallback).
+  mode: auto
+
+# ------------------------------------------------------------------------------
 # Storage
 # If the selected backend is empty and the other backend has data, Metro imports
 # it automatically once on startup.
