@@ -19,6 +19,8 @@ import com.github.xaxys.metro.storage.codec.bubbler.BbPlatform;
 import com.github.xaxys.metro.storage.codec.bubbler.BbRouter;
 import com.github.xaxys.metro.storage.codec.bubbler.BbStation;
 
+import java.util.Collections;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -26,13 +28,18 @@ import java.util.UUID;
  * {@link RecordCodec} implementation backed by classes generated with Bubbler v3.2.0 from
  * {@code src/main/bubbler/metro.bb}.
  *
- * <p>Bubbler does not support in-place schema evolution, so every encoded value is strictly
- * prefixed with {@code codecId(1) = 2 | schemaVersion(1) = 1} before the Bubbler struct bytes.
+ * <p>Writes use {@code codecId = 2, schemaVersion = 2} with {@link BubblerTlvFrame} fixed-header
+ * TLV extension framing so new optional fields can be appended as {@link TlvExtension} chunks
+ * without breaking older readers or altering the v1 base struct layout. Reads accept both
+ * {@code schemaVersion = 2} (TLV framed) and legacy {@code schemaVersion = 1} (unframed raw
+ * {@code Bb*} struct) records.
  */
 public final class BubblerRecordCodec implements RecordCodec {
 
     public static final byte CODEC_ID = 2;
     public static final String CODEC_NAME = "bubbler";
+    public static final byte SCHEMA_VERSION_V1 = 1;
+    public static final byte SCHEMA_VERSION_TLV = 2;
 
     @Override
     public byte codecId() {
@@ -45,7 +52,17 @@ public final class BubblerRecordCodec implements RecordCodec {
     }
 
     @Override
+    public byte schemaVersion() {
+        return SCHEMA_VERSION_TLV;
+    }
+
+    @Override
     public byte[] encodeLine(MetroLine line) throws StorageException {
+        return encodeLine(line, Collections.<TlvExtension>emptyList());
+    }
+
+    /** Encodes a {@link MetroLine} as a schemaVersion 2 TLV frame with optional extension chunks. */
+    public byte[] encodeLine(MetroLine line, List<TlvExtension> extensions) throws StorageException {
         Objects.requireNonNull(line, "line");
         CodecMappings.requireNoNul(line.name());
         BbLine bb = new BbLine();
@@ -60,15 +77,13 @@ public final class BubblerRecordCodec implements RecordCodec {
             bb.setCreatorMsb(creator.getMostSignificantBits());
             bb.setCreatorLsb(creator.getLeastSignificantBits());
         }
-        return wrapWithHeader(bb.encodeSize(), bb::encode);
+        return BubblerTlvFrame.encode(BubblerTlvFrame.ENTITY_LINE, bb.encodeSize(), bb::encode, extensions);
     }
 
     @Override
     public MetroLine decodeLine(byte[] encoded) throws StorageException {
-        CodecMappings.validateHeader(encoded, CODEC_ID, CURRENT_SCHEMA_VERSION);
         BbLine bb = new BbLine();
-        int read = bb.decode(encoded, HEADER_SIZE);
-        verifyExactRead(encoded, read);
+        decodeBaseWithOptionalFrame(encoded, BubblerTlvFrame.ENTITY_LINE, bb::decodeSize, bb::decode);
         try {
             UUID id = new UUID(bb.getIdMsb(), bb.getIdLsb());
             LineMode mode = CodecMappings.decodeLineMode(bb.getMode());
@@ -81,6 +96,11 @@ public final class BubblerRecordCodec implements RecordCodec {
 
     @Override
     public byte[] encodeStation(MetroStation station) throws StorageException {
+        return encodeStation(station, Collections.<TlvExtension>emptyList());
+    }
+
+    /** Encodes a {@link MetroStation} as a schemaVersion 2 TLV frame with optional extension chunks. */
+    public byte[] encodeStation(MetroStation station, List<TlvExtension> extensions) throws StorageException {
         Objects.requireNonNull(station, "station");
         CodecMappings.requireNoNul(station.name());
         BbStation bb = new BbStation();
@@ -90,15 +110,13 @@ public final class BubblerRecordCodec implements RecordCodec {
         bb.setLineIdLsb(station.lineId().getLeastSignificantBits());
         bb.setStationIndex(station.index());
         bb.setName(station.name());
-        return wrapWithHeader(bb.encodeSize(), bb::encode);
+        return BubblerTlvFrame.encode(BubblerTlvFrame.ENTITY_STATION, bb.encodeSize(), bb::encode, extensions);
     }
 
     @Override
     public MetroStation decodeStation(byte[] encoded) throws StorageException {
-        CodecMappings.validateHeader(encoded, CODEC_ID, CURRENT_SCHEMA_VERSION);
         BbStation bb = new BbStation();
-        int read = bb.decode(encoded, HEADER_SIZE);
-        verifyExactRead(encoded, read);
+        decodeBaseWithOptionalFrame(encoded, BubblerTlvFrame.ENTITY_STATION, bb::decodeSize, bb::decode);
         try {
             UUID id = new UUID(bb.getIdMsb(), bb.getIdLsb());
             UUID lineId = new UUID(bb.getLineIdMsb(), bb.getLineIdLsb());
@@ -110,6 +128,11 @@ public final class BubblerRecordCodec implements RecordCodec {
 
     @Override
     public byte[] encodePlatform(MetroPlatform platform) throws StorageException {
+        return encodePlatform(platform, Collections.<TlvExtension>emptyList());
+    }
+
+    /** Encodes a {@link MetroPlatform} as a schemaVersion 2 TLV frame with optional extension chunks. */
+    public byte[] encodePlatform(MetroPlatform platform, List<TlvExtension> extensions) throws StorageException {
         Objects.requireNonNull(platform, "platform");
         BbPlatform bb = new BbPlatform();
         bb.setIdMsb(platform.id().getMostSignificantBits());
@@ -132,15 +155,13 @@ public final class BubblerRecordCodec implements RecordCodec {
             bb.setSelectedDestMsb(dest.getMostSignificantBits());
             bb.setSelectedDestLsb(dest.getLeastSignificantBits());
         }
-        return wrapWithHeader(bb.encodeSize(), bb::encode);
+        return BubblerTlvFrame.encode(BubblerTlvFrame.ENTITY_PLATFORM, bb.encodeSize(), bb::encode, extensions);
     }
 
     @Override
     public MetroPlatform decodePlatform(byte[] encoded) throws StorageException {
-        CodecMappings.validateHeader(encoded, CODEC_ID, CURRENT_SCHEMA_VERSION);
         BbPlatform bb = new BbPlatform();
-        int read = bb.decode(encoded, HEADER_SIZE);
-        verifyExactRead(encoded, read);
+        decodeBaseWithOptionalFrame(encoded, BubblerTlvFrame.ENTITY_PLATFORM, bb::decodeSize, bb::decode);
         try {
             UUID id = new UUID(bb.getIdMsb(), bb.getIdLsb());
             UUID stationId = new UUID(bb.getStationIdMsb(), bb.getStationIdLsb());
@@ -164,6 +185,11 @@ public final class BubblerRecordCodec implements RecordCodec {
 
     @Override
     public byte[] encodeRouter(MetroRouter router) throws StorageException {
+        return encodeRouter(router, Collections.<TlvExtension>emptyList());
+    }
+
+    /** Encodes a {@link MetroRouter} as a schemaVersion 2 TLV frame with optional extension chunks. */
+    public byte[] encodeRouter(MetroRouter router, List<TlvExtension> extensions) throws StorageException {
         Objects.requireNonNull(router, "router");
         String rule1 = router.rule(0).toSyntaxString();
         String rule2 = router.rule(1).toSyntaxString();
@@ -184,15 +210,13 @@ public final class BubblerRecordCodec implements RecordCodec {
         bb.setFacing(router.facing().shortName());
         bb.setRule1(rule1);
         bb.setRule2(rule2);
-        return wrapWithHeader(bb.encodeSize(), bb::encode);
+        return BubblerTlvFrame.encode(BubblerTlvFrame.ENTITY_ROUTER, bb.encodeSize(), bb::encode, extensions);
     }
 
     @Override
     public MetroRouter decodeRouter(byte[] encoded) throws StorageException {
-        CodecMappings.validateHeader(encoded, CODEC_ID, CURRENT_SCHEMA_VERSION);
         BbRouter bb = new BbRouter();
-        int read = bb.decode(encoded, HEADER_SIZE);
-        verifyExactRead(encoded, read);
+        decodeBaseWithOptionalFrame(encoded, BubblerTlvFrame.ENTITY_ROUTER, bb::decodeSize, bb::decode);
         try {
             UUID id = new UUID(bb.getIdMsb(), bb.getIdLsb());
             UUID lineId = new UUID(bb.getLineIdMsb(), bb.getLineIdLsb());
@@ -212,6 +236,11 @@ public final class BubblerRecordCodec implements RecordCodec {
 
     @Override
     public byte[] encodeOpenDoor(OpenDoorRecord door) throws StorageException {
+        return encodeOpenDoor(door, Collections.<TlvExtension>emptyList());
+    }
+
+    /** Encodes an {@link OpenDoorRecord} as a schemaVersion 2 TLV frame with optional extension chunks. */
+    public byte[] encodeOpenDoor(OpenDoorRecord door, List<TlvExtension> extensions) throws StorageException {
         Objects.requireNonNull(door, "door");
         CodecMappings.requireNoNul(door.blockData());
         BbOpenDoor bb = new BbOpenDoor();
@@ -223,15 +252,13 @@ public final class BubblerRecordCodec implements RecordCodec {
         bb.setPosZ(pos.z());
         bb.setBlockData(door.blockData());
         bb.setOpenedAt(door.openedAt());
-        return wrapWithHeader(bb.encodeSize(), bb::encode);
+        return BubblerTlvFrame.encode(BubblerTlvFrame.ENTITY_OPEN_DOOR, bb.encodeSize(), bb::encode, extensions);
     }
 
     @Override
     public OpenDoorRecord decodeOpenDoor(byte[] encoded) throws StorageException {
-        CodecMappings.validateHeader(encoded, CODEC_ID, CURRENT_SCHEMA_VERSION);
         BbOpenDoor bb = new BbOpenDoor();
-        int read = bb.decode(encoded, HEADER_SIZE);
-        verifyExactRead(encoded, read);
+        decodeBaseWithOptionalFrame(encoded, BubblerTlvFrame.ENTITY_OPEN_DOOR, bb::decodeSize, bb::decode);
         try {
             BlockPos pos = new BlockPos(
                     new UUID(bb.getWorldIdMsb(), bb.getWorldIdLsb()),
@@ -246,40 +273,49 @@ public final class BubblerRecordCodec implements RecordCodec {
 
     @Override
     public byte[] encodeMeta(String value) throws StorageException {
+        return encodeMeta(value, Collections.<TlvExtension>emptyList());
+    }
+
+    /** Encodes a metadata string as a schemaVersion 2 TLV frame with optional extension chunks. */
+    public byte[] encodeMeta(String value, List<TlvExtension> extensions) throws StorageException {
         Objects.requireNonNull(value, "value");
         CodecMappings.requireNoNul(value);
         BbMeta bb = new BbMeta();
         bb.setMetaValue(value);
-        return wrapWithHeader(bb.encodeSize(), bb::encode);
+        return BubblerTlvFrame.encode(BubblerTlvFrame.ENTITY_META, bb.encodeSize(), bb::encode, extensions);
     }
 
     @Override
     public String decodeMeta(byte[] encoded) throws StorageException {
-        CodecMappings.validateHeader(encoded, CODEC_ID, CURRENT_SCHEMA_VERSION);
         BbMeta bb = new BbMeta();
-        int read = bb.decode(encoded, HEADER_SIZE);
-        verifyExactRead(encoded, read);
+        decodeBaseWithOptionalFrame(encoded, BubblerTlvFrame.ENTITY_META, bb::decodeSize, bb::decode);
         return bb.getMetaValue();
     }
 
-    private static byte[] wrapWithHeader(int payloadSize, PayloadWriter writer) {
-        byte[] out = new byte[HEADER_SIZE + payloadSize];
-        out[0] = CODEC_ID;
-        out[1] = CURRENT_SCHEMA_VERSION;
-        writer.write(out, HEADER_SIZE);
-        return out;
-    }
-
-    private static void verifyExactRead(byte[] encoded, int bytesRead) throws StorageException {
-        if (bytesRead < 0) {
-            throw new StorageException("storage.error.codec-decode");
+    /**
+     * Decodes a Bubbler entity base struct across both {@link #SCHEMA_VERSION_V1} (unframed legacy)
+     * and {@link #SCHEMA_VERSION_TLV} (TLV framed) encodings.
+     *
+     * @return the decoded {@link BubblerTlvFrame} for schemaVersion 2 records, or {@code null} for
+     *         legacy schemaVersion 1 records (which contain no TLV extensions)
+     */
+    static BubblerTlvFrame decodeBaseWithOptionalFrame(
+            byte[] encoded,
+            byte expectedEntityType,
+            BubblerTlvFrame.SizeDecoder sizeDecoder,
+            BubblerTlvFrame.BodyDecoder bodyDecoder) throws StorageException {
+        byte schemaVersion = CodecMappings.validateHeader(encoded, CODEC_ID, SCHEMA_VERSION_TLV);
+        if (schemaVersion == SCHEMA_VERSION_V1) {
+            BubblerTlvFrame.decodeExactSlice(
+                    encoded,
+                    HEADER_SIZE,
+                    encoded.length - HEADER_SIZE,
+                    sizeDecoder,
+                    bodyDecoder);
+            return null;
         }
-        if (HEADER_SIZE + bytesRead != encoded.length) {
-            throw new StorageException("storage.error.codec-trailing");
-        }
-    }
-
-    private interface PayloadWriter {
-        int write(byte[] buffer, int offset);
+        BubblerTlvFrame frame = BubblerTlvFrame.decodeValidatedV2(encoded, expectedEntityType);
+        frame.decodeBase(sizeDecoder, bodyDecoder);
+        return frame;
     }
 }

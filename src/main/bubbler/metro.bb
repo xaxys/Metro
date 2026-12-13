@@ -1,10 +1,29 @@
-// Metro v2.0 Bubbler record schema (schema version 1).
+// Metro v2.0 Bubbler record schema.
+//   schemaVersion 1 (legacy read-only): raw Bb* entity struct.
+//   schemaVersion 2 (TLV framed): BbRecordHeader | base Bb* body | ext_count * (BbExtHeader | payload).
 // Regenerate Java sources with Bubbler v3.2.0+:
 //   bubbler -t java -memcpy -o src/main/java src/main/bubbler/metro.bb
 
 package metro;
 
 option java_package = "com.github.xaxys.metro.storage.codec.bubbler";
+
+// Fixed-size 12-byte (96-bit) framing header preceding every schemaVersion 2 Bubbler record.
+struct BbRecordHeader {
+    uint8 magic;
+    uint8 entity_type;
+    uint8 base_version;
+    uint8 flags;
+    uint32 base_len;
+    uint16 ext_count;
+    uint16 reserved;
+};
+
+// Fixed-size 6-byte (48-bit) TLV extension chunk header followed by ext_len payload bytes.
+struct BbExtHeader {
+    uint16 ext_id;
+    uint32 ext_len;
+};
 
 struct BbLine {
     int64 id_msb;

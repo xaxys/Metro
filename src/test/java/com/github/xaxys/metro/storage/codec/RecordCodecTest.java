@@ -175,6 +175,6 @@ class RecordCodecTest {
 
     private static void assertHeader(byte[] encoded, RecordCodec codec) {
         assertEquals(codec.codecId(), encoded[0]);
-        assertEquals(RecordCodec.CURRENT_SCHEMA_VERSION, encoded[1]);
+        assertEquals(codec.schemaVersion(), encoded[1]);
     }
 }
