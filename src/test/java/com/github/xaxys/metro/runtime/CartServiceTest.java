@@ -89,6 +89,7 @@ import com.github.xaxys.metro.model.MetroPlatform;
 import com.github.xaxys.metro.model.MetroRouter;
 import com.github.xaxys.metro.model.MetroStation;
 import com.github.xaxys.metro.model.PlatformBound;
+import com.github.xaxys.metro.model.RailShape;
 import com.github.xaxys.metro.model.RouterRule;
 import com.github.xaxys.metro.service.AuditGateway;
 import com.github.xaxys.metro.service.ProtectionGateway;
@@ -856,7 +857,7 @@ class CartServiceTest {
                 cart.mock, new Location(world, 1.8, 64.0, 0.5), new Location(world, 2.2, 64.0, 0.5)));
         double expectedAt2 = CartPhysics.computeTargetSpeed(
                 CartPhysics.computeReadOnlyLookahead(
-                        world, new BlockPos(WORLD_ID, 2, 64, 0), Rail.Shape.EAST_WEST, Direction.EAST,
+                        world, new BlockPos(WORLD_ID, 2, 64, 0), RailShape.EAST_WEST, Direction.EAST,
                         line.id(), stC.id(), stC.index(), 15, registry, BlockCompat.createDefault()),
                 line.speed(), Direction.EAST, configRef.get().cart());
         assertEquals(expectedAt2, cart.maxSpeed, 1e-9);
@@ -883,7 +884,7 @@ class CartServiceTest {
             incrementalLookupsTotal += blockLookupCount.get();
 
             int referenceLookahead = CartPhysics.computeReadOnlyLookahead(
-                    world, new BlockPos(WORLD_ID, x, 64, 0), Rail.Shape.EAST_WEST, Direction.EAST,
+                    world, new BlockPos(WORLD_ID, x, 64, 0), RailShape.EAST_WEST, Direction.EAST,
                     line.id(), stC.id(), stC.index(), 15, registry, BlockCompat.createDefault());
             double expectedSpeed = CartPhysics.computeTargetSpeed(
                     referenceLookahead, line.speed(), Direction.EAST, configRef.get().cart());

@@ -24,6 +24,7 @@ import java.util.UUID;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
+import com.github.xaxys.metro.compat.PlayerLocaleChangeListener;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.bukkit.event.player.PlayerLocaleChangeEvent;
@@ -54,10 +55,11 @@ class MessageServiceTest {
         assertEquals("en_us", resolver.localeOf(player));
 
         // PlayerLocaleChangeEvent overrides getLocale() because clients send settings after join.
+        PlayerLocaleChangeListener localeListener = new PlayerLocaleChangeListener(resolver::remember);
         PlayerLocaleChangeEvent changeEvent = mock(PlayerLocaleChangeEvent.class);
         when(changeEvent.getPlayer()).thenReturn(player);
         when(changeEvent.getLocale()).thenReturn("zh_CN");
-        resolver.onLocaleChange(changeEvent);
+        localeListener.onPlayerLocaleChange(changeEvent);
         assertEquals("zh_cn", resolver.localeOf(player));
 
         // Quit clears the cache so subsequent lookup falls back to getLocale().
@@ -303,10 +305,11 @@ class MessageServiceTest {
         assertTrue(enMsg.contains("Central") && enMsg.contains("Line1"));
         assertTrue(enMsg.indexOf("Central") < enMsg.indexOf("Line1"));
 
+        PlayerLocaleChangeListener localeListener = new PlayerLocaleChangeListener(resolver::remember);
         PlayerLocaleChangeEvent change = mock(PlayerLocaleChangeEvent.class);
         when(change.getPlayer()).thenReturn(player);
         when(change.getLocale()).thenReturn("zh_CN");
-        resolver.onLocaleChange(change);
+        localeListener.onPlayerLocaleChange(change);
 
         String zhMsg = service.format(player, "common.station-not-found", "Central", "Line1");
         assertTrue(zhMsg.contains("Central") && zhMsg.contains("Line1"));

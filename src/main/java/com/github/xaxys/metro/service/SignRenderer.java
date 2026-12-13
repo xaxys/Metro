@@ -15,8 +15,6 @@ import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.BlockState;
 import org.bukkit.block.Sign;
-import org.bukkit.block.data.BlockData;
-import org.bukkit.block.data.Rotatable;
 
 import com.github.xaxys.metro.compat.BlockCompat;
 import com.github.xaxys.metro.compat.SignAccess;
@@ -111,9 +109,9 @@ public final class SignRenderer {
             Direction dir = Direction.fromBlockFace(directional.get());
             return (dir != null && !dir.isSloped()) ? dir : null;
         }
-        BlockData data = block.getBlockData();
-        if (data instanceof Rotatable) {
-            Direction dir = Direction.fromBlockFace(((Rotatable) data).getRotation());
+        Optional<BlockFace> rotatable = blockCompat.getRotatableFacing(block);
+        if (rotatable.isPresent()) {
+            Direction dir = Direction.fromBlockFace(rotatable.get());
             return (dir != null && !dir.isSloped()) ? dir : null;
         }
         return null;

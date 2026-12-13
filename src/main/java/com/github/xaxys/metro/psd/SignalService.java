@@ -16,15 +16,9 @@ import java.util.UUID;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
-import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
-import org.bukkit.block.BlockState;
-import org.bukkit.block.data.BlockData;
-import org.bukkit.block.data.Directional;
-import org.bukkit.block.data.Powerable;
-import org.bukkit.block.data.type.Switch;
 import org.bukkit.command.CommandSender;
 
 import com.github.xaxys.metro.compat.BlockCompat;
@@ -48,8 +42,8 @@ import com.github.xaxys.metro.storage.PersistenceExecutor;
 import com.github.xaxys.metro.storage.StorageOp;
 
 /**
- * Manages pure-redstone {@code [Metro:signal]} signs that toggle adjacent vanilla {@link Material#LEVER}
- * blocks via Bukkit's native {@link Powerable} API when a cart is waiting at or stopped at the
+ * Manages pure-redstone {@code [Metro:signal]} signs that toggle adjacent vanilla lever blocks via
+ * {@link BlockCompat#setLeverPowered(Block, boolean)} when a cart is waiting at or stopped at the
  * bound platform (spec 8).
  */
 public final class SignalService {
@@ -468,67 +462,9 @@ public final class SignalService {
         Block signBlock = world.getBlockAt(pos.x(), pos.y(), pos.z());
         List<Block> levers = findAdjacentLevers(signBlock);
         for (Block leverBlock : levers) {
-            BlockData data = leverBlock.getBlockData();
-            if (data instanceof Powerable) {
-                Powerable powerable = (Powerable) data;
-                if (powerable.isPowered() != powered) {
-                    powerable.setPowered(powered);
-                    leverBlock.setBlockData(powerable, true);
-                    notifyLeverSupportBlock(leverBlock, data);
-                }
-            }
+            blockCompat.setLeverPowered(leverBlock, powered);
         }
         return true;
-    }
-
-    /**
-     * Triggers a neighbor redstone/physics update on the solid block a lever is mounted onto,
-     * since Spigot's {@code leverBlock.setBlockData(powerable, true)} only notifies direct
-     * neighbors of the lever and misses redstone behind the wall.
-     */
-    private void notifyLeverSupportBlock(Block leverBlock, BlockData leverData) {
-        BlockFace supportFace = resolveLeverSupportFace(leverData);
-        if (supportFace == null) {
-            return;
-        }
-        Optional<Block> supportOpt = blockCompat.getRelativeIfLoaded(leverBlock, supportFace);
-        if (!supportOpt.isPresent()) {
-            return;
-        }
-        Block support = supportOpt.get();
-        if (support.getType() == Material.AIR) {
-            return;
-        }
-        BlockState state = support.getState();
-        if (state != null) {
-            state.update(true, true);
-        }
-        BlockData supportData = support.getBlockData();
-        if (supportData != null) {
-            support.setBlockData(supportData, true);
-        }
-    }
-
-    private static BlockFace resolveLeverSupportFace(BlockData data) {
-        if (data instanceof Switch) {
-            Switch sw = (Switch) data;
-            Switch.Face face = sw.getFace();
-            if (face == Switch.Face.FLOOR) {
-                return BlockFace.DOWN;
-            }
-            if (face == Switch.Face.CEILING) {
-                return BlockFace.UP;
-            }
-            if (face == Switch.Face.WALL) {
-                BlockFace facing = sw.getFacing();
-                return facing != null ? facing.getOppositeFace() : null;
-            }
-        }
-        if (data instanceof Directional) {
-            BlockFace facing = ((Directional) data).getFacing();
-            return facing != null ? facing.getOppositeFace() : null;
-        }
-        return null;
     }
 
     private List<Block> findAdjacentLevers(Block signBlock) {
@@ -557,7 +493,7 @@ public final class SignalService {
                 continue;
             }
             Block candidate = neighborOpt.get();
-            if (candidate.getType() != Material.LEVER) {
+            if (!blockCompat.isLever(candidate)) {
                 continue;
             }
             BlockPos pos = new BlockPos(worldId, candidate.getX(), candidate.getY(), candidate.getZ());

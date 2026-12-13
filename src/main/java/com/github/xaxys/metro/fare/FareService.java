@@ -21,6 +21,7 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.plugin.PluginManager;
 
+import com.github.xaxys.metro.compat.BlockCompat;
 import com.github.xaxys.metro.config.FareConfig;
 import com.github.xaxys.metro.config.MetroConfig;
 import com.github.xaxys.metro.i18n.LocalizedMessage;
@@ -443,8 +444,8 @@ public final class FareService implements BoardingGatekeeper {
         if (trimmed.isEmpty() || trimmed.toUpperCase(Locale.ROOT).startsWith("LEGACY_")) {
             return null;
         }
-        Material material = Material.matchMaterial(trimmed);
-        if (material == null || material == Material.AIR || !material.isItem()) {
+        Material material = BlockCompat.resolveMaterial(trimmed);
+        if (material == null || !BlockCompat.isItemMaterial(material)) {
             return null;
         }
         return material;

@@ -10,7 +10,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.UUID;
 
 import org.bukkit.block.BlockFace;
-import org.bukkit.block.data.Rail;
 import org.bukkit.util.Vector;
 import org.junit.jupiter.api.Test;
 
@@ -154,22 +153,30 @@ class BlockPosAndDirectionTest {
         assertNull(Direction.fromBlockFace(BlockFace.SELF));
         assertNull(Direction.fromBlockFace(null));
 
-        assertEquals(Rail.Shape.NORTH_SOUTH, Direction.NORTH.toRailShape());
-        assertEquals(Rail.Shape.NORTH_SOUTH, Direction.SOUTH.toRailShape());
-        assertEquals(Rail.Shape.EAST_WEST, Direction.EAST.toRailShape());
-        assertEquals(Rail.Shape.EAST_WEST, Direction.WEST.toRailShape());
-        assertEquals(Rail.Shape.ASCENDING_EAST, Direction.ASCENDING_EAST.toRailShape());
-        assertEquals(Rail.Shape.ASCENDING_WEST, Direction.DESCENDING_EAST.toRailShape());
-        assertEquals(Rail.Shape.ASCENDING_EAST, Direction.DESCENDING_WEST.toRailShape());
-        assertEquals(Rail.Shape.ASCENDING_SOUTH, Direction.DESCENDING_NORTH.toRailShape());
-        assertEquals(Rail.Shape.ASCENDING_NORTH, Direction.DESCENDING_SOUTH.toRailShape());
-        assertEquals(Rail.Shape.NORTH_EAST, Direction.NORTH_EAST.toRailShape());
+        assertEquals(RailShape.NORTH_SOUTH, Direction.NORTH.toRailShape());
+        assertEquals(RailShape.NORTH_SOUTH, Direction.SOUTH.toRailShape());
+        assertEquals(RailShape.EAST_WEST, Direction.EAST.toRailShape());
+        assertEquals(RailShape.EAST_WEST, Direction.WEST.toRailShape());
+        assertEquals(RailShape.ASCENDING_EAST, Direction.ASCENDING_EAST.toRailShape());
+        assertEquals(RailShape.ASCENDING_WEST, Direction.DESCENDING_EAST.toRailShape());
+        assertEquals(RailShape.ASCENDING_EAST, Direction.DESCENDING_WEST.toRailShape());
+        assertEquals(RailShape.ASCENDING_SOUTH, Direction.DESCENDING_NORTH.toRailShape());
+        assertEquals(RailShape.ASCENDING_NORTH, Direction.DESCENDING_SOUTH.toRailShape());
+        assertEquals(RailShape.NORTH_EAST, Direction.NORTH_EAST.toRailShape());
 
-        assertEquals(Direction.SOUTH, Direction.fromRailShape(Rail.Shape.NORTH_SOUTH));
-        assertEquals(Direction.EAST, Direction.fromRailShape(Rail.Shape.EAST_WEST));
-        assertEquals(Direction.ASCENDING_NORTH, Direction.fromRailShape(Rail.Shape.ASCENDING_NORTH));
-        assertEquals(Direction.SOUTH_WEST, Direction.fromRailShape(Rail.Shape.SOUTH_WEST));
+        assertEquals(Direction.SOUTH, Direction.fromRailShape(RailShape.NORTH_SOUTH));
+        assertEquals(Direction.EAST, Direction.fromRailShape(RailShape.EAST_WEST));
+        assertEquals(Direction.ASCENDING_NORTH, Direction.fromRailShape(RailShape.ASCENDING_NORTH));
+        assertEquals(Direction.SOUTH_WEST, Direction.fromRailShape(RailShape.SOUTH_WEST));
         assertNull(Direction.fromRailShape(null));
+
+        for (RailShape shape : RailShape.values()) {
+            assertEquals(shape, RailShape.fromLegacyData(shape.legacyData()));
+            assertEquals(shape, RailShape.fromName(shape.name()));
+        }
+        assertNull(RailShape.fromLegacyData(-1));
+        assertNull(RailShape.fromLegacyData(10));
+        assertNull(RailShape.fromName("UNKNOWN"));
 
         assertTrue(Direction.NORTH.isCardinal());
         assertTrue(Direction.NORTH_EAST.isDiagonal());

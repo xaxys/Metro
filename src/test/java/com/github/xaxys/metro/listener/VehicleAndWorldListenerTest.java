@@ -31,6 +31,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import com.github.xaxys.metro.compat.PlayerLocaleChangeListener;
 import com.github.xaxys.metro.model.BlockPos;
 import com.github.xaxys.metro.model.Direction;
 import com.github.xaxys.metro.model.PlatformBound;
@@ -99,8 +100,9 @@ class VehicleAndWorldListenerTest {
                 player, new BlockPos(harness.worldId, 10, 65, 0), Direction.NORTH,
                 "Yellow", 1, Direction.EAST, PlatformBound.BOTH, "Two");
 
-        // Locale change cached
-        worldListener.onPlayerLocaleChange(new PlayerLocaleChangeEvent(player, "zh_CN"));
+        // Locale change cached via isolated PlayerLocaleChangeListener
+        PlayerLocaleChangeListener localeListener = new PlayerLocaleChangeListener(harness.localeResolver::remember);
+        localeListener.onPlayerLocaleChange(new PlayerLocaleChangeEvent(player, "zh_CN"));
         assertEquals("zh_cn", harness.localeResolver.localeOf(player));
 
         // Spawn and enter via VehicleListener

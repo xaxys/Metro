@@ -25,7 +25,11 @@ public final class PsdConfig {
             "*_STAINED_GLASS",
             "*_STAINED_GLASS_PANE",
             "TINTED_GLASS",
-            "IRON_BARS"));
+            "IRON_BARS",
+            "THIN_GLASS",
+            "STAINED_GLASS",
+            "STAINED_GLASS_PANE",
+            "IRON_FENCE"));
 
     private final boolean enabled;
     private final int gateSearchRadius;

@@ -1,7 +1,9 @@
 package com.github.xaxys.metro.i18n;
 
+import com.github.xaxys.metro.compat.LocaleCompat;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
@@ -11,23 +13,32 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
-import org.bukkit.event.player.PlayerLocaleChangeEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 
 /**
- * Determines the client locale of a command sender.
+ * Determines the client locale of a command sender across MC 1.11.2 through 26.x.
  *
- * <p>Players use {@link Player#getLocale()} (normalized to lower-case {@code xx_yy}); the value
- * reported by {@link PlayerLocaleChangeEvent} is cached because the client usually sends its
- * settings after the join event. Non-players (console, command blocks) have no client locale.
- * The cache is concurrent so asynchronous readers (PlaceholderAPI) may call {@link #localeOf}.</p>
+ * <p>Players use {@link LocaleCompat#getLocale(Player)} (normalized to lower-case {@code xx_yy});
+ * on MC 1.12+, updates reported by the isolated {@code PlayerLocaleChangeListener} are cached via
+ * {@link #remember(UUID, String)} because the client usually sends its settings after the join
+ * event. Non-players (console, command blocks) have no client locale. The cache is concurrent so
+ * asynchronous readers (PlaceholderAPI) may call {@link #localeOf}.</p>
  */
 public final class LocaleResolver implements Listener {
 
     private static final Pattern VALID = Pattern.compile("[a-z]{2,3}(_[a-z0-9]{2,8})?");
 
+    private final LocaleCompat localeCompat;
     private final Map<UUID, String> cache = new ConcurrentHashMap<UUID, String>();
     private volatile boolean useClientLocale = true;
+
+    public LocaleResolver() {
+        this(LocaleCompat.createDefault());
+    }
+
+    public LocaleResolver(LocaleCompat localeCompat) {
+        this.localeCompat = Objects.requireNonNull(localeCompat, "localeCompat");
+    }
 
     /**
      * Normalizes a locale string ({@code "zh_CN"}, {@code "en-US"}, {@code " de "}) to lower-case
@@ -71,7 +82,7 @@ public final class LocaleResolver implements Listener {
         if (cached != null) {
             return cached;
         }
-        return normalize(player.getLocale());
+        return normalize(localeCompat.getLocale(player));
     }
 
     /** Records a locale reported for a player (null or malformed clears the entry). */
@@ -95,12 +106,9 @@ public final class LocaleResolver implements Listener {
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
-    public void onLocaleChange(PlayerLocaleChangeEvent event) {
-        remember(event.getPlayer().getUniqueId(), event.getLocale());
-    }
-
-    @EventHandler(priority = EventPriority.MONITOR)
     public void onQuit(PlayerQuitEvent event) {
-        forget(event.getPlayer().getUniqueId());
+        if (event != null && event.getPlayer() != null) {
+            forget(event.getPlayer().getUniqueId());
+        }
     }
 }

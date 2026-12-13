@@ -8,9 +8,6 @@ import java.util.function.BiFunction;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
-import org.bukkit.block.data.BlockData;
-import org.bukkit.block.data.Rail;
-import org.bukkit.block.data.type.RedstoneRail;
 import org.bukkit.util.Vector;
 
 import com.github.xaxys.metro.compat.BlockCompat;
@@ -23,6 +20,7 @@ import com.github.xaxys.metro.model.MetroPlatform;
 import com.github.xaxys.metro.model.MetroRouter;
 import com.github.xaxys.metro.model.MetroStation;
 import com.github.xaxys.metro.model.PlatformBound;
+import com.github.xaxys.metro.model.RailShape;
 import com.github.xaxys.metro.state.MetroRegistry;
 
 /**
@@ -50,9 +48,9 @@ public final class CartPhysics {
     /**
      * Resolves the cart's travel direction from its velocity and current rail shape.
      * Uses horizontal velocity components so vertical bounce on rails never yields null, and
-     * distinguishes ascending vs descending travel from {@link Rail.Shape}.
+     * distinguishes ascending vs descending travel from {@link RailShape}.
      */
-    public static Direction resolveTravelDirection(Vector velocity, Rail.Shape railShape) {
+    public static Direction resolveTravelDirection(Vector velocity, RailShape railShape) {
         if (velocity == null || railShape == null) {
             return null;
         }
@@ -185,7 +183,7 @@ public final class CartPhysics {
     public static void switchUpcomingRouters(
             World world,
             BlockPos railPos,
-            Rail.Shape railShape,
+            RailShape railShape,
             Direction travelDirection,
             UUID lineId,
             int destIndex,
@@ -202,7 +200,7 @@ public final class CartPhysics {
     public static void switchUpcomingRouters(
             World world,
             BlockPos railPos,
-            Rail.Shape railShape,
+            RailShape railShape,
             Direction travelDirection,
             UUID lineId,
             int destIndex,
@@ -222,7 +220,7 @@ public final class CartPhysics {
     public static void switchUpcomingRouters(
             World world,
             BlockPos railPos,
-            Rail.Shape railShape,
+            RailShape railShape,
             Direction travelDirection,
             UUID lineId,
             int destIndex,
@@ -246,7 +244,7 @@ public final class CartPhysics {
             int railX,
             int railY,
             int railZ,
-            Rail.Shape railShape,
+            RailShape railShape,
             Direction travelDirection,
             UUID lineId,
             int destIndex,
@@ -289,7 +287,7 @@ public final class CartPhysics {
             int railX,
             int railY,
             int railZ,
-            Rail.Shape railShape,
+            RailShape railShape,
             Direction travelDirection,
             UUID lineId,
             int destIndex,
@@ -332,13 +330,9 @@ public final class CartPhysics {
             if (step == maxSteps) {
                 return;
             }
-            Rail.Shape effectiveShape;
-            if (switched != null) {
-                effectiveShape = switched.toRailShape();
-            } else {
-                BlockData nextData = nextRail.getBlockData();
-                effectiveShape = nextData instanceof Rail ? ((Rail) nextData).getShape() : null;
-            }
+            RailShape effectiveShape = switched != null
+                    ? switched.toRailShape()
+                    : blockCompat.getRailShape(nextRail).orElse(null);
 
             // Stop scanning further if this rail redirects or changes slope.
             if (effectiveShape != railShape) {
@@ -353,7 +347,7 @@ public final class CartPhysics {
             int railX,
             int railY,
             int railZ,
-            Rail.Shape railShape,
+            RailShape railShape,
             Direction travelDirection,
             UUID lineId,
             int destIndex,
@@ -402,11 +396,11 @@ public final class CartPhysics {
         }
 
         // Safe fallback when cart velocity still has a diagonal component on a straight rail.
-        if (railShape == Rail.Shape.EAST_WEST) {
+        if (railShape == RailShape.EAST_WEST) {
             switchLinearRouters(
                     world, worldId, railX, railY, railZ, railShape, velX, lineId, destIndex, maxSteps,
                     registry, blockCompat, legacyRouterAdopter);
-        } else if (railShape == Rail.Shape.NORTH_SOUTH) {
+        } else if (railShape == RailShape.NORTH_SOUTH) {
             switchLinearRouters(
                     world, worldId, railX, railY, railZ, railShape, velZ, lineId, destIndex, maxSteps,
                     registry, blockCompat, legacyRouterAdopter);
@@ -441,7 +435,7 @@ public final class CartPhysics {
             return null;
         }
         Block railBlock = world.getBlockAt(railX, railY, railZ);
-        if (railBlock.getType() != Material.RAIL) {
+        if (!blockCompat.isRegularRail(railBlock)) {
             return null;
         }
         blockCompat.setRailShape(railBlock, matched.toRailShape(), false);
@@ -489,7 +483,7 @@ public final class CartPhysics {
     public static int computeReadOnlyLookahead(
             World world,
             BlockPos railPos,
-            Rail.Shape currentShape,
+            RailShape currentShape,
             Direction travelDirection,
             UUID lineId,
             UUID destStationId,
@@ -513,7 +507,7 @@ public final class CartPhysics {
             int railX,
             int railY,
             int railZ,
-            Rail.Shape currentShape,
+            RailShape currentShape,
             Direction travelDirection,
             UUID lineId,
             UUID destStationId,
@@ -569,7 +563,7 @@ public final class CartPhysics {
             int railX,
             int railY,
             int railZ,
-            Rail.Shape currentShape,
+            RailShape currentShape,
             Direction travelDirection,
             UUID lineId,
             UUID destStationId,
@@ -652,7 +646,7 @@ public final class CartPhysics {
             int cx,
             int cy,
             int cz,
-            Rail.Shape currentShape,
+            RailShape currentShape,
             Direction travelDirection,
             Direction incomingFacing,
             UUID lineId,
@@ -672,23 +666,22 @@ public final class CartPhysics {
         }
         Block block = world.getBlockAt(cx, cy, cz);
         Material type = block.getType();
-        if (type != Material.POWERED_RAIL && type != Material.RAIL) {
+        boolean poweredRail = blockCompat.isPoweredRail(type);
+        boolean regularRail = !poweredRail && blockCompat.isRegularRail(type);
+        if (!poweredRail && !regularRail) {
             return false;
         }
-        BlockData data = block.getBlockData();
-        if (type == Material.POWERED_RAIL) {
-            if (!(data instanceof RedstoneRail) || !((RedstoneRail) data).isPowered()) {
-                // Never accelerate into an unpowered brake rail.
-                return false;
-            }
-        }
-        if (!(data instanceof Rail)) {
+        if (poweredRail && !blockCompat.isPoweredRailLit(block)) {
+            // Never accelerate into an unpowered brake rail.
             return false;
         }
-        Rail.Shape effectiveShape = ((Rail) data).getShape();
+        RailShape effectiveShape = blockCompat.getRailShape(block).orElse(null);
+        if (effectiveShape == null) {
+            return false;
+        }
 
         // Read-only router prediction: never mutates the block!
-        if (type == Material.RAIL && !travelDirection.isSloped()) {
+        if (regularRail && !travelDirection.isSloped()) {
             MetroRouter router = findLineRouter(registry, worldId, cx, cy, cz, incomingFacing, lineId);
             if (router != null) {
                 Direction matched = router.matchDirection(destIndex);

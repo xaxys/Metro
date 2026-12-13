@@ -39,6 +39,7 @@ import com.github.xaxys.metro.model.MetroPlatform;
 import com.github.xaxys.metro.model.MetroRouter;
 import com.github.xaxys.metro.model.MetroStation;
 import com.github.xaxys.metro.model.PlatformBound;
+import com.github.xaxys.metro.model.RailShape;
 import com.github.xaxys.metro.model.RouterRule;
 import com.github.xaxys.metro.state.MetroRegistry;
 
@@ -101,11 +102,11 @@ class CartPhysicsTest {
 
     @Test
     void resolveTravelDirectionHandlesFlatSlopedDiagonalAndNoisyYBounce() {
-        assertEquals(Direction.EAST, CartPhysics.resolveTravelDirection(new Vector(0.4, 0.05, 0.0), Rail.Shape.EAST_WEST));
-        assertEquals(Direction.ASCENDING_EAST, CartPhysics.resolveTravelDirection(new Vector(0.4, 0.0, 0.0), Rail.Shape.ASCENDING_EAST));
-        assertEquals(Direction.DESCENDING_WEST, CartPhysics.resolveTravelDirection(new Vector(-0.4, 0.0, 0.0), Rail.Shape.ASCENDING_EAST));
-        assertEquals(Direction.SOUTH_EAST, CartPhysics.resolveTravelDirection(new Vector(0.3, -0.02, 0.3), Rail.Shape.NORTH_EAST));
-        assertNull(CartPhysics.resolveTravelDirection(new Vector(0.0, 0.0, 0.0), Rail.Shape.EAST_WEST));
+        assertEquals(Direction.EAST, CartPhysics.resolveTravelDirection(new Vector(0.4, 0.05, 0.0), RailShape.EAST_WEST));
+        assertEquals(Direction.ASCENDING_EAST, CartPhysics.resolveTravelDirection(new Vector(0.4, 0.0, 0.0), RailShape.ASCENDING_EAST));
+        assertEquals(Direction.DESCENDING_WEST, CartPhysics.resolveTravelDirection(new Vector(-0.4, 0.0, 0.0), RailShape.ASCENDING_EAST));
+        assertEquals(Direction.SOUTH_EAST, CartPhysics.resolveTravelDirection(new Vector(0.3, -0.02, 0.3), RailShape.NORTH_EAST));
+        assertNull(CartPhysics.resolveTravelDirection(new Vector(0.0, 0.0, 0.0), RailShape.EAST_WEST));
     }
 
     @Test
@@ -114,7 +115,7 @@ class CartPhysicsTest {
             putPoweredRail(x, 64, 0, Rail.Shape.EAST_WEST, x != 6);
         }
         int lookahead = CartPhysics.computeReadOnlyLookahead(
-                world, new BlockPos(WORLD_ID, 0, 64, 0), Rail.Shape.EAST_WEST, Direction.EAST,
+                world, new BlockPos(WORLD_ID, 0, 64, 0), RailShape.EAST_WEST, Direction.EAST,
                 lineA.id(), st2.id(), st2.index(), 15, registry, blockCompat);
         assertEquals(5, lookahead, "Lookahead must stop before unpowered brake rail at x=6");
 
@@ -124,7 +125,7 @@ class CartPhysicsTest {
         addRouter(lineA.id(), new BlockPos(WORLD_ID, 8, 64, 0), Direction.WEST, RouterRule.parse("2SW"));
 
         int lookaheadWithRouter = CartPhysics.computeReadOnlyLookahead(
-                world, new BlockPos(WORLD_ID, 0, 64, 0), Rail.Shape.EAST_WEST, Direction.EAST,
+                world, new BlockPos(WORLD_ID, 0, 64, 0), RailShape.EAST_WEST, Direction.EAST,
                 lineA.id(), st2.id(), st2.index(), 15, registry, blockCompat);
         assertEquals(7, lookaheadWithRouter, "Lookahead must predict router curve at x=8");
         verify(routerRail, never()).setBlockData(any(BlockData.class), anyBoolean());
@@ -137,7 +138,7 @@ class CartPhysicsTest {
         }
         // Destination st2 platform rail is at (100, 64, 0)
         int lookahead = CartPhysics.computeReadOnlyLookahead(
-                world, new BlockPos(WORLD_ID, 90, 64, 0), Rail.Shape.EAST_WEST, Direction.EAST,
+                world, new BlockPos(WORLD_ID, 90, 64, 0), RailShape.EAST_WEST, Direction.EAST,
                 lineA.id(), st2.id(), st2.index(), 15, registry, blockCompat);
         assertEquals(9, lookahead, "Lookahead must stop before destination station rail at x=100");
     }
@@ -159,7 +160,7 @@ class CartPhysicsTest {
         addRouter(lineA.id(), new BlockPos(WORLD_ID, 15, 64, 0), Direction.WEST, RouterRule.parse("2SW"));
 
         CartPhysics.switchUpcomingRouters(
-                world, new BlockPos(WORLD_ID, 10, 64, 0), Rail.Shape.EAST_WEST, Direction.EAST,
+                world, new BlockPos(WORLD_ID, 10, 64, 0), RailShape.EAST_WEST, Direction.EAST,
                 lineA.id(), st2.index(), registry, blockCompat);
 
         assertEquals(Rail.Shape.EAST_WEST, ((Rail) rail11.getBlockData()).getShape(),
@@ -180,7 +181,7 @@ class CartPhysicsTest {
         addRouter(lineA.id(), new BlockPos(WORLD_ID, 11, 64, 0), Direction.EAST, RouterRule.parse("2SW"));
 
         CartPhysics.switchUpcomingRouters(
-                world, new BlockPos(WORLD_ID, 10, 64, 0), Rail.Shape.EAST_WEST, Direction.EAST,
+                world, new BlockPos(WORLD_ID, 10, 64, 0), RailShape.EAST_WEST, Direction.EAST,
                 lineA.id(), st2.index(), registry, blockCompat);
 
         assertEquals(Rail.Shape.EAST_WEST, ((Rail) rail11.getBlockData()).getShape());
@@ -215,7 +216,7 @@ class CartPhysicsTest {
         addRouter(lineA.id(), new BlockPos(WORLD_ID, 16, 64, 0), Direction.WEST, RouterRule.parse("2E"));
 
         CartPhysics.switchUpcomingRouters(
-                world, new BlockPos(WORLD_ID, 10, 64, 0), Rail.Shape.EAST_WEST, Direction.EAST,
+                world, new BlockPos(WORLD_ID, 10, 64, 0), RailShape.EAST_WEST, Direction.EAST,
                 lineA.id(), st2.index(), 3.5, registry, blockCompat, null);
 
         assertEquals(Rail.Shape.EAST_WEST, ((Rail) routerAt5.getBlockData()).getShape(),
@@ -246,7 +247,7 @@ class CartPhysicsTest {
         addRouter(lineA.id(), new BlockPos(WORLD_ID, 21, 64, 21), Direction.NORTH, RouterRule.parse("2S"));
 
         CartPhysics.switchUpcomingRouters(
-                world, new BlockPos(WORLD_ID, 20, 64, 20), Rail.Shape.NORTH_EAST, Direction.SOUTH_EAST,
+                world, new BlockPos(WORLD_ID, 20, 64, 20), RailShape.NORTH_EAST, Direction.SOUTH_EAST,
                 lineA.id(), st2.index(), registry, blockCompat);
 
         assertEquals(Rail.Shape.EAST_WEST, ((Rail) nearEast.getBlockData()).getShape());
@@ -254,10 +255,10 @@ class CartPhysicsTest {
 
         // Straight rail or mismatched curve with diagonal velocity must NEVER throw NPE!
         assertDoesNotThrow(() -> CartPhysics.switchUpcomingRouters(
-                world, new BlockPos(WORLD_ID, 20, 64, 20), Rail.Shape.EAST_WEST, Direction.SOUTH_EAST,
+                world, new BlockPos(WORLD_ID, 20, 64, 20), RailShape.EAST_WEST, Direction.SOUTH_EAST,
                 lineA.id(), st2.index(), registry, blockCompat));
         assertDoesNotThrow(() -> CartPhysics.switchUpcomingRouters(
-                world, new BlockPos(WORLD_ID, 20, 64, 20), Rail.Shape.NORTH_WEST, Direction.SOUTH_EAST,
+                world, new BlockPos(WORLD_ID, 20, 64, 20), RailShape.NORTH_WEST, Direction.SOUTH_EAST,
                 lineA.id(), st2.index(), registry, blockCompat));
         assertEquals(Rail.Shape.NORTH_EAST, ((Rail) cur.getBlockData()).getShape());
     }

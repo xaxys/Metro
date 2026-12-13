@@ -67,6 +67,10 @@ class GlassDoorScannerTest {
         assertTrue(defaultMatcher.matches(Material.LIGHT_BLUE_STAINED_GLASS_PANE));
         assertTrue(defaultMatcher.matches(Material.WHITE_STAINED_GLASS));
         assertTrue(defaultMatcher.matches(Material.IRON_BARS));
+        assertTrue(defaultMatcher.matchesName("THIN_GLASS"));
+        assertTrue(defaultMatcher.matchesName("STAINED_GLASS"));
+        assertTrue(defaultMatcher.matchesName("STAINED_GLASS_PANE"));
+        assertTrue(defaultMatcher.matchesName("IRON_FENCE"));
 
         assertFalse(defaultMatcher.matches(Material.STONE));
         assertFalse(defaultMatcher.matches(Material.AIR));

@@ -5,10 +5,16 @@ plugins {
 group = 'com.github.xaxys'
 version = '2.0.0'
 
+def spigotPreFlatteningVersion = '1.12.2-R0.1-SNAPSHOT'
 def spigotLegacyVersion = '1.13.2-R0.1-SNAPSHOT'
 def spigotModernVersion = '1.20.1-R0.1-SNAPSHOT'
 
 repositories {
+    mavenLocal {
+        content {
+            includeVersion 'org.spigotmc', 'spigot-api', spigotPreFlatteningVersion
+        }
+    }
     maven {
         name = 'aliyunPublic'
         url = uri('https://maven.aliyun.com/repository/public')
@@ -39,11 +45,27 @@ repositories {
 }
 
 sourceSets {
+    // 1.11.2 - 1.12.x pre-flattening block APIs (Block#getData/setData(byte, boolean),
+    // legacy rail/sign/lever metadata). Compiled against 1.12.2 API, packaged into the
+    // main jar, loaded only when org.bukkit.block.data.BlockData is absent.
+    v1_12 {
+        java.srcDir 'src/v1_12/java'
+        compileClasspath += sourceSets.main.output
+    }
+
     // 1.20+ only APIs (SignSide, waxing, PlayerSignOpenEvent). Compiled against the
     // 1.20.1 API, packaged into the main jar, loaded only after a capability probe.
     v1_20 {
         java.srcDir 'src/v1_20/java'
         compileClasspath += sourceSets.main.output
+    }
+
+    // Unit tests executed against the genuine 1.12.2 Spigot API classpath (no BlockData,
+    // no Material.RAIL) to verify LegacyBlockAccess and pre-1.13 linkage at JVM runtime.
+    v1_12Test {
+        java.srcDir 'src/v1_12Test/java'
+        compileClasspath += sourceSets.main.output + sourceSets.v1_12.output
+        runtimeClasspath += sourceSets.main.output + sourceSets.v1_12.output
     }
 }
 
@@ -68,6 +90,7 @@ dependencies {
         exclude group: 'org.bukkit', module: 'bukkit'
     }
 
+    v1_12CompileOnly("org.spigotmc:spigot-api:${spigotPreFlatteningVersion}") { exclude group: 'junit', module: 'junit' }
     v1_20CompileOnly "org.spigotmc:spigot-api:${spigotModernVersion}"
 
     testImplementation("org.spigotmc:spigot-api:${spigotLegacyVersion}") { exclude group: 'junit', module: 'junit' }
@@ -78,6 +101,14 @@ dependencies {
     testImplementation 'org.mockito:mockito-inline:4.11.0'
     testImplementation 'org.mockito:mockito-junit-jupiter:4.11.0'
     testImplementation 'org.xerial:sqlite-jdbc:3.46.1.3'
+
+    v1_12TestImplementation("org.spigotmc:spigot-api:${spigotPreFlatteningVersion}") { exclude group: 'junit', module: 'junit' }
+    v1_12TestImplementation platform('org.junit:junit-bom:5.10.3')
+    v1_12TestImplementation 'org.junit.jupiter:junit-jupiter'
+    v1_12TestRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    v1_12TestImplementation 'org.mockito:mockito-core:4.11.0'
+    v1_12TestImplementation 'org.mockito:mockito-inline:4.11.0'
+    v1_12TestImplementation 'org.mockito:mockito-junit-jupiter:4.11.0'
 }
 
 tasks.withType(JavaCompile).configureEach {
@@ -105,10 +136,23 @@ processResources {
 
 jar {
     archiveBaseName.set('Metro')
+    from sourceSets.v1_12.output
     from sourceSets.v1_20.output
     from('LICENSE') {
         into 'META-INF'
     }
+}
+
+def testV1_12 = tasks.register('testV1_12', Test) {
+    group = 'verification'
+    description = 'Runs pre-1.13 compatibility unit tests against the Spigot 1.12.2 API.'
+    testClassesDirs = sourceSets.v1_12Test.output.classesDirs
+    classpath = sourceSets.v1_12Test.runtimeClasspath
+    shouldRunAfter tasks.named('test')
+}
+
+tasks.named('test') {
+    systemProperty 'metro.mainClassesDir', sourceSets.main.java.classesDirectory.get().asFile.absolutePath
 }
 
 tasks.withType(AbstractArchiveTask).configureEach {
@@ -125,7 +169,7 @@ def verifyJar = tasks.register('verifyJar') {
     description = 'Fails if the jar contains classes newer than Java 8 or anything outside com/github/xaxys/metro, resources and META-INF.'
     dependsOn tasks.named('jar')
     def jarFile = tasks.named('jar').flatMap { it.archiveFile }
-    def resourceDirs = sourceSets.main.resources.srcDirs + sourceSets.v1_20.resources.srcDirs
+    def resourceDirs = sourceSets.main.resources.srcDirs + sourceSets.v1_12.resources.srcDirs + sourceSets.v1_20.resources.srcDirs
     inputs.file(jarFile)
     inputs.files(resourceDirs).withPropertyName('resources').optional()
     doLast {
@@ -191,5 +235,5 @@ def verifyJar = tasks.register('verifyJar') {
 }
 
 tasks.named('check') {
-    dependsOn verifyJar
+    dependsOn testV1_12, verifyJar
 }

@@ -1,11 +1,20 @@
 package com.github.xaxys.metro.compat;
 
+import com.github.xaxys.metro.compat.reflect.Reflect;
+import com.github.xaxys.metro.compat.reflect.SelectionContext;
+import com.github.xaxys.metro.compat.reflect.SemanticVersion;
+import com.github.xaxys.metro.model.RailShape;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -14,20 +23,21 @@ import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
-import org.bukkit.block.data.BlockData;
-import org.bukkit.block.data.Directional;
-import org.bukkit.block.data.Rail;
-import org.bukkit.block.data.type.RedstoneRail;
 
 /**
- * Version-portable block helpers covering MC 1.13 through 26.x:
+ * Version-portable block helpers covering MC 1.11.2 through 26.x:
  *
  * <ul>
- *   <li>Sign material sets built by name at startup ({@code SIGN}, {@code *_SIGN}, excluding
- *       {@code LEGACY_*}, including hanging signs when present on 1.20+).</li>
+ *   <li>Sign material sets built by name at startup ({@code SIGN}, {@code SIGN_POST},
+ *       {@code *_SIGN}, excluding {@code LEGACY_*} and non-block items such as pre-1.13
+ *       {@code Material.SIGN}, including hanging signs when present on 1.20+).</li>
  *   <li>Wall-sign and hanging-sign classification plus support-block resolution.</li>
  *   <li>{@code isChunkLoaded}-safe block and neighbour lookups that never force-load chunks.</li>
- *   <li>Rail and powered-rail ({@link RedstoneRail#isPowered()}) helpers.</li>
+ *   <li>Rail, powered-rail, lever, and block-state snapshot/restore helpers delegated to
+ *       {@link BlockAccess} (zero direct {@code org.bukkit.block.data.*} or {@code Material.RAIL}
+ *       linkage in this class).</li>
+ *   <li>Pre-1.12.2 safe {@link #isItemMaterial(Material)} and cross-version
+ *       {@link #resolveMaterial(String...)} helpers.</li>
  * </ul>
  */
 public final class BlockCompat {
@@ -39,13 +49,74 @@ public final class BlockCompat {
         BlockFace.WEST,
     };
 
-    private static final EnumSet<Material> RAIL_MATERIALS = EnumSet.of(
-            Material.RAIL,
-            Material.POWERED_RAIL,
-            Material.DETECTOR_RAIL,
-            Material.ACTIVATOR_RAIL
-    );
+    /**
+     * Exact set of 52 pre-1.13 non-item technical blocks matching Spigot 1.12.2
+     * {@code Material#isItem()}, used as a fallback on MC 1.11.2 and 1.12.0 where
+     * {@code Material#isItem()} does not exist.
+     */
+    private static final Set<String> NON_ITEM_LEGACY_MATERIALS = Collections.unmodifiableSet(
+            new HashSet<String>(Arrays.asList(
+                    "ACACIA_DOOR",
+                    "BED_BLOCK",
+                    "BEETROOT_BLOCK",
+                    "BIRCH_DOOR",
+                    "BREWING_STAND",
+                    "BURNING_FURNACE",
+                    "CAKE_BLOCK",
+                    "CARROT",
+                    "CAULDRON",
+                    "COCOA",
+                    "CROPS",
+                    "DARK_OAK_DOOR",
+                    "DAYLIGHT_DETECTOR_INVERTED",
+                    "DIODE_BLOCK_OFF",
+                    "DIODE_BLOCK_ON",
+                    "DOUBLE_STEP",
+                    "DOUBLE_STONE_SLAB2",
+                    "ENDER_PORTAL",
+                    "END_GATEWAY",
+                    "FIRE",
+                    "FLOWER_POT",
+                    "FROSTED_ICE",
+                    "GLOWING_REDSTONE_ORE",
+                    "IRON_DOOR_BLOCK",
+                    "JUNGLE_DOOR",
+                    "LAVA",
+                    "MELON_STEM",
+                    "NETHER_WARTS",
+                    "PISTON_EXTENSION",
+                    "PISTON_MOVING_PIECE",
+                    "PORTAL",
+                    "POTATO",
+                    "PUMPKIN_STEM",
+                    "PURPUR_DOUBLE_SLAB",
+                    "REDSTONE_COMPARATOR_OFF",
+                    "REDSTONE_COMPARATOR_ON",
+                    "REDSTONE_LAMP_ON",
+                    "REDSTONE_TORCH_OFF",
+                    "REDSTONE_WIRE",
+                    "SIGN_POST",
+                    "SKULL",
+                    "SPRUCE_DOOR",
+                    "STANDING_BANNER",
+                    "STATIONARY_LAVA",
+                    "STATIONARY_WATER",
+                    "SUGAR_CANE_BLOCK",
+                    "TRIPWIRE",
+                    "WALL_BANNER",
+                    "WALL_SIGN",
+                    "WATER",
+                    "WOODEN_DOOR",
+                    "WOOD_DOUBLE_STEP")));
 
+    private static final MethodHandle MATERIAL_IS_ITEM_HANDLE = resolveMaterialIsItemHandle();
+
+    private static final Material REGULAR_RAIL_MATERIAL = resolveMaterial("RAIL", "RAILS");
+    private static final Material POWERED_RAIL_MATERIAL = resolveMaterial("POWERED_RAIL");
+    private static final Material LEVER_MATERIAL = resolveMaterial("LEVER");
+    private static final EnumSet<Material> RAIL_MATERIALS = resolveRailMaterials();
+
+    private final BlockAccess blockAccess;
     private final EnumSet<Material> allSigns;
     private final EnumSet<Material> wallSigns;
     private final EnumSet<Material> standingSigns;
@@ -62,12 +133,25 @@ public final class BlockCompat {
     private final Set<Material> railsView;
 
     /**
-     * Builds the sign material sets from the given candidate materials.
+     * Builds the sign material sets from the given candidate materials using the default
+     * capability-probed {@link BlockAccess}.
      *
      * @param materials candidate materials (typically {@link Material#values()})
      */
     public BlockCompat(Collection<Material> materials) {
+        this(materials, defaultBlockAccess());
+    }
+
+    /**
+     * Builds the sign material sets from the given candidate materials backed by an explicit
+     * {@link BlockAccess}.
+     *
+     * @param materials candidate materials (typically {@link Material#values()})
+     * @param blockAccess block-state adapter
+     */
+    public BlockCompat(Collection<Material> materials, BlockAccess blockAccess) {
         Objects.requireNonNull(materials, "materials");
+        this.blockAccess = Objects.requireNonNull(blockAccess, "blockAccess");
         this.allSigns = EnumSet.noneOf(Material.class);
         this.wallSigns = EnumSet.noneOf(Material.class);
         this.standingSigns = EnumSet.noneOf(Material.class);
@@ -76,7 +160,7 @@ public final class BlockCompat {
         this.ceilingHangingSigns = EnumSet.noneOf(Material.class);
 
         for (Material material : materials) {
-            if (material == null) {
+            if (material == null || !material.isBlock()) {
                 continue;
             }
             String name = material.name();
@@ -108,22 +192,156 @@ public final class BlockCompat {
 
     /** Creates an instance scanning {@link Material#values()} of the running server. */
     public static BlockCompat createDefault() {
-        return new BlockCompat(Arrays.asList(Material.values()));
+        return new BlockCompat(Arrays.asList(Material.values()), defaultBlockAccess());
+    }
+
+    /** Creates an instance scanning {@link Material#values()} backed by {@code blockAccess}. */
+    public static BlockCompat createDefault(BlockAccess blockAccess) {
+        return new BlockCompat(Arrays.asList(Material.values()), blockAccess);
+    }
+
+    private static BlockAccess defaultBlockAccess() {
+        SelectionContext ctx = SelectionContext.of((SemanticVersion) null, Collections.<String, String>emptyMap());
+        return BlockAccess.createDispatcher().require(ctx);
+    }
+
+    public BlockAccess blockAccess() {
+        return blockAccess;
+    }
+
+    // -------------------------------------------------------------------------
+    // Cross-version material helpers
+    // -------------------------------------------------------------------------
+
+    /**
+     * Resolves the first existing non-legacy Bukkit {@link Material} matching any of the given
+     * candidate names (for example {@code resolveMaterial("RAIL", "RAILS")} or
+     * {@code resolveMaterial("IRON_BARS", "IRON_FENCE")}).
+     */
+    public static Material resolveMaterial(String... candidates) {
+        if (candidates == null) {
+            return null;
+        }
+        for (int i = 0; i < candidates.length; i++) {
+            String raw = candidates[i];
+            if (raw == null) {
+                continue;
+            }
+            String trimmed = raw.trim().toUpperCase(Locale.ROOT);
+            if (trimmed.startsWith("MINECRAFT:")) {
+                trimmed = trimmed.substring("MINECRAFT:".length());
+            }
+            if (trimmed.isEmpty() || trimmed.startsWith("LEGACY_")) {
+                continue;
+            }
+            Material matched = Material.getMaterial(trimmed);
+            if (matched == null) {
+                matched = Material.matchMaterial(trimmed);
+            }
+            if (matched != null && !matched.name().startsWith("LEGACY_")) {
+                return matched;
+            }
+        }
+        return null;
     }
 
     /**
-     * Classifies whether a Bukkit {@link Material} constant name denotes a modern (non-legacy) sign.
-     * Handles both 1.13 ({@code SIGN}, {@code WALL_SIGN}) and 1.14+ ({@code OAK_SIGN},
-     * {@code OAK_WALL_SIGN}, {@code OAK_HANGING_SIGN}, {@code OAK_WALL_HANGING_SIGN}, ...).
+     * Returns the running server's regular rail material ({@code RAIL} on 1.13+, {@code RAILS} on
+     * 1.11.2 - 1.12.x), falling back to {@code POWERED_RAIL} or {@code AIR} only if absent.
+     */
+    public static Material defaultRailMaterial() {
+        if (REGULAR_RAIL_MATERIAL != null) {
+            return REGULAR_RAIL_MATERIAL;
+        }
+        if (POWERED_RAIL_MATERIAL != null) {
+            return POWERED_RAIL_MATERIAL;
+        }
+        return Material.AIR;
+    }
+
+    /**
+     * Returns {@code true} when {@code material} can be held in a player inventory as a valid
+     * non-air, non-legacy item. Uses {@code Material#isItem()} via cached {@link MethodHandle} on
+     * MC 1.12.2+ and falls back safely to the exact pre-1.13 non-item block table on MC 1.11.2 / 1.12.0.
+     */
+    public static boolean isItemMaterial(Material material) {
+        if (material == null) {
+            return false;
+        }
+        String name = material.name();
+        if (name.startsWith("LEGACY_") || "AIR".equals(name) || "CAVE_AIR".equals(name) || "VOID_AIR".equals(name)) {
+            return false;
+        }
+        if (MATERIAL_IS_ITEM_HANDLE != null) {
+            try {
+                return (boolean) MATERIAL_IS_ITEM_HANDLE.invoke(material);
+            } catch (Throwable ignored) {
+                // Fall through to name-based check
+            }
+        }
+        return isLegacyItemMaterialName(name);
+    }
+
+    /** Name-based fallback for {@link #isItemMaterial(Material)} when {@code Material#isItem()} is absent. */
+    public static boolean isLegacyItemMaterialName(String materialName) {
+        if (materialName == null || materialName.isEmpty()) {
+            return false;
+        }
+        String upper = materialName.trim().toUpperCase(Locale.ROOT);
+        if (upper.isEmpty() || upper.startsWith("LEGACY_")
+                || "AIR".equals(upper) || "CAVE_AIR".equals(upper) || "VOID_AIR".equals(upper)) {
+            return false;
+        }
+        return !NON_ITEM_LEGACY_MATERIALS.contains(upper);
+    }
+
+    private static MethodHandle resolveMaterialIsItemHandle() {
+        Optional<Method> method = Reflect.findMethod(Material.class, "isItem");
+        if (!method.isPresent()) {
+            return null;
+        }
+        try {
+            return MethodHandles.publicLookup().unreflect(method.get()).asFixedArity();
+        } catch (IllegalAccessException | LinkageError ignored) {
+            return null;
+        }
+    }
+
+    private static EnumSet<Material> resolveRailMaterials() {
+        EnumSet<Material> set = EnumSet.noneOf(Material.class);
+        addIfPresent(set, REGULAR_RAIL_MATERIAL);
+        addIfPresent(set, POWERED_RAIL_MATERIAL);
+        addIfPresent(set, resolveMaterial("DETECTOR_RAIL"));
+        addIfPresent(set, resolveMaterial("ACTIVATOR_RAIL"));
+        return set;
+    }
+
+    private static void addIfPresent(EnumSet<Material> set, Material material) {
+        if (material != null) {
+            set.add(material);
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Material name classification
+    // -------------------------------------------------------------------------
+
+    /**
+     * Classifies whether a Bukkit {@link Material} constant name denotes a non-legacy sign.
+     * Handles 1.11.2 - 1.12.x ({@code SIGN_POST}, {@code WALL_SIGN}), 1.13 ({@code SIGN},
+     * {@code WALL_SIGN}), and 1.14 - 26.x ({@code OAK_SIGN}, {@code OAK_WALL_SIGN},
+     * {@code OAK_HANGING_SIGN}, {@code OAK_WALL_HANGING_SIGN}, ...).
      *
      * @param materialName enum constant name
-     * @return true when it is a non-legacy sign material
+     * @return true when it is a non-legacy sign material name
      */
     public static boolean isSignMaterialName(String materialName) {
         if (materialName == null || materialName.isEmpty() || materialName.startsWith("LEGACY_")) {
             return false;
         }
-        return "SIGN".equals(materialName) || materialName.endsWith("_SIGN");
+        return "SIGN".equals(materialName)
+                || "SIGN_POST".equals(materialName)
+                || materialName.endsWith("_SIGN");
     }
 
     /** @return true for non-hanging wall signs ({@code WALL_SIGN}, {@code *_WALL_SIGN}) */
@@ -155,12 +373,34 @@ public final class BlockCompat {
         return isHangingSignMaterialName(materialName) && !isWallHangingSignMaterialName(materialName);
     }
 
-    /** @return true for standing post signs ({@code SIGN}, {@code *_SIGN} excluding wall/hanging) */
+    /** @return true for standing post signs ({@code SIGN}, {@code SIGN_POST}, {@code *_SIGN} excluding wall/hanging) */
     public static boolean isStandingSignMaterialName(String materialName) {
         return isSignMaterialName(materialName)
                 && !isWallSignMaterialName(materialName)
                 && !isHangingSignMaterialName(materialName);
     }
+
+    /** @return true for regular switchable rails ({@code RAIL} on 1.13+, {@code RAILS} on 1.11.2 - 1.12.x) */
+    public static boolean isRegularRailMaterialName(String materialName) {
+        return "RAIL".equals(materialName) || "RAILS".equals(materialName);
+    }
+
+    /** @return true for powered rails ({@code POWERED_RAIL}) */
+    public static boolean isPoweredRailMaterialName(String materialName) {
+        return "POWERED_RAIL".equals(materialName);
+    }
+
+    /** @return true for any non-legacy rail material ({@code RAIL}/{@code RAILS}, {@code POWERED_RAIL}, {@code DETECTOR_RAIL}, {@code ACTIVATOR_RAIL}) */
+    public static boolean isRailMaterialName(String materialName) {
+        return isRegularRailMaterialName(materialName)
+                || "POWERED_RAIL".equals(materialName)
+                || "DETECTOR_RAIL".equals(materialName)
+                || "ACTIVATOR_RAIL".equals(materialName);
+    }
+
+    // -------------------------------------------------------------------------
+    // Sign sets and predicates
+    // -------------------------------------------------------------------------
 
     public Set<Material> allSignMaterials() {
         return allSignsView;
@@ -255,14 +495,19 @@ public final class BlockCompat {
      * @return facing direction, or empty when the block is not directional
      */
     public Optional<BlockFace> getDirectionalFacing(Block block) {
-        if (block == null) {
-            return Optional.empty();
-        }
-        BlockData data = block.getBlockData();
-        if (!(data instanceof Directional)) {
-            return Optional.empty();
-        }
-        return Optional.of(((Directional) data).getFacing());
+        return blockAccess.getWallSignFacing(block);
+    }
+
+    /** Alias for {@link #getDirectionalFacing(Block)}. */
+    public Optional<BlockFace> getWallSignFacing(Block block) {
+        return blockAccess.getWallSignFacing(block);
+    }
+
+    /**
+     * Returns the rotation facing of a rotatable sign (ceiling hanging sign or standing sign post).
+     */
+    public Optional<BlockFace> getRotatableFacing(Block block) {
+        return blockAccess.getRotatableFacing(block);
     }
 
     /**
@@ -304,7 +549,7 @@ public final class BlockCompat {
         if (supportBlock == null) {
             return Collections.emptyList();
         }
-        List<Block> attached = new ArrayList<>();
+        List<Block> attached = new ArrayList<Block>();
         for (BlockFace face : HORIZONTAL_FACES) {
             Optional<Block> neighbour = getRelativeIfLoaded(supportBlock, face);
             if (!neighbour.isPresent()) {
@@ -322,13 +567,12 @@ public final class BlockCompat {
         return attached;
     }
 
+    // -------------------------------------------------------------------------
+    // Chunk-safe block lookups
+    // -------------------------------------------------------------------------
+
     /**
      * Checks whether the chunk containing block coordinates {@code (blockX, blockZ)} is loaded.
-     *
-     * @param world world
-     * @param blockX block X coordinate
-     * @param blockZ block Z coordinate
-     * @return true when the chunk is loaded
      */
     public boolean isChunkLoadedAt(World world, int blockX, int blockZ) {
         return world != null && world.isChunkLoaded(blockX >> 4, blockZ >> 4);
@@ -336,12 +580,6 @@ public final class BlockCompat {
 
     /**
      * Returns the block at {@code (x, y, z)} only if its chunk is already loaded.
-     *
-     * @param world world
-     * @param x block X
-     * @param y block Y
-     * @param z block Z
-     * @return the block, or empty when the chunk is not loaded
      */
     public Optional<Block> getBlockIfLoaded(World world, int x, int y, int z) {
         if (!isChunkLoadedAt(world, x, z)) {
@@ -352,9 +590,6 @@ public final class BlockCompat {
 
     /**
      * Returns the block at {@code location} only if its chunk is already loaded.
-     *
-     * @param location location
-     * @return the block, or empty when world is null or chunk is unloaded
      */
     public Optional<Block> getBlockIfLoaded(Location location) {
         if (location == null || location.getWorld() == null) {
@@ -366,12 +601,6 @@ public final class BlockCompat {
     /**
      * Returns the block offset by {@code (dx, dy, dz)} from {@code origin} only if its chunk is
      * already loaded.
-     *
-     * @param origin origin block
-     * @param dx x offset
-     * @param dy y offset
-     * @param dz z offset
-     * @return the relative block, or empty if unloaded
      */
     public Optional<Block> getRelativeIfLoaded(Block origin, int dx, int dy, int dz) {
         if (origin == null) {
@@ -386,10 +615,6 @@ public final class BlockCompat {
 
     /**
      * Returns the block one step toward {@code face} only if its chunk is already loaded.
-     *
-     * @param origin origin block
-     * @param face direction
-     * @return the neighbour block, or empty if unloaded
      */
     public Optional<Block> getRelativeIfLoaded(Block origin, BlockFace face) {
         if (origin == null || face == null) {
@@ -400,11 +625,6 @@ public final class BlockCompat {
 
     /**
      * Returns the block {@code distance} steps toward {@code face} only if its chunk is loaded.
-     *
-     * @param origin origin block
-     * @param face direction
-     * @param distance step count
-     * @return the target block, or empty if unloaded
      */
     public Optional<Block> getRelativeIfLoaded(Block origin, BlockFace face, int distance) {
         if (origin == null || face == null) {
@@ -414,6 +634,10 @@ public final class BlockCompat {
                 face.getModZ() * distance);
     }
 
+    // -------------------------------------------------------------------------
+    // Rail operations
+    // -------------------------------------------------------------------------
+
     public boolean isRail(Material material) {
         return material != null && RAIL_MATERIALS.contains(material);
     }
@@ -422,8 +646,16 @@ public final class BlockCompat {
         return block != null && isRail(block.getType());
     }
 
+    public boolean isRegularRail(Material material) {
+        return material != null && material == REGULAR_RAIL_MATERIAL;
+    }
+
+    public boolean isRegularRail(Block block) {
+        return block != null && isRegularRail(block.getType());
+    }
+
     public boolean isPoweredRail(Material material) {
-        return material == Material.POWERED_RAIL;
+        return material != null && material == POWERED_RAIL_MATERIAL;
     }
 
     public boolean isPoweredRail(Block block) {
@@ -431,84 +663,72 @@ public final class BlockCompat {
     }
 
     /**
-     * Returns true when {@code block} has {@link RedstoneRail} data and {@link RedstoneRail#isPowered()}
-     * is true (applies to powered, detector and activator rails).
-     *
-     * @param block rail block
-     * @return true if powered
+     * Returns true when {@code block} is a redstone rail (powered, detector or activator) whose
+     * powered state is currently active.
      */
     public boolean isRedstoneRailPowered(Block block) {
-        if (block == null) {
-            return false;
-        }
-        BlockData data = block.getBlockData();
-        return data instanceof RedstoneRail && ((RedstoneRail) data).isPowered();
+        return blockAccess.isRedstoneRailPowered(block);
     }
 
     /**
-     * Returns true when {@code block} is specifically a {@link Material#POWERED_RAIL} that is
-     * currently powered.
-     *
-     * @param block block to test
-     * @return true if active booster rail
+     * Returns true when {@code block} is specifically a {@code POWERED_RAIL} that is currently lit.
      */
+    public boolean isPoweredRailLit(Block block) {
+        return blockAccess.isPoweredRailLit(block);
+    }
+
+    /** Alias for {@link #isPoweredRailLit(Block)}. */
     public boolean isActivePoweredRail(Block block) {
-        return isPoweredRail(block) && isRedstoneRailPowered(block);
+        return blockAccess.isPoweredRailLit(block);
     }
 
     /**
-     * Reads the current {@link Rail.Shape} of a rail block.
-     *
-     * @param block rail block
-     * @return shape or empty if not a rail
+     * Reads the current {@link RailShape} of a rail block.
      */
-    public Optional<Rail.Shape> getRailShape(Block block) {
-        if (block == null) {
-            return Optional.empty();
-        }
-        BlockData data = block.getBlockData();
-        if (!(data instanceof Rail)) {
-            return Optional.empty();
-        }
-        return Optional.of(((Rail) data).getShape());
+    public Optional<RailShape> getRailShape(Block block) {
+        return blockAccess.getRailShape(block);
     }
 
     /**
      * Sets the shape of a rail block without applying neighbour physics, rejecting shapes unsupported
      * by that rail type (for example curved shapes on powered rails).
-     *
-     * @param block rail block
-     * @param shape desired shape
-     * @return true when updated
      */
-    public boolean setRailShape(Block block, Rail.Shape shape) {
-        return setRailShape(block, shape, false);
+    public boolean setRailShape(Block block, RailShape shape) {
+        return blockAccess.setRailShape(block, shape, false);
     }
 
     /**
      * Sets the shape of a rail block, rejecting shapes unsupported by that rail type.
-     *
-     * @param block rail block
-     * @param shape desired shape
-     * @param applyPhysics whether to notify neighbours
-     * @return true when updated
      */
-    public boolean setRailShape(Block block, Rail.Shape shape, boolean applyPhysics) {
-        if (block == null || shape == null) {
-            return false;
-        }
-        BlockData data = block.getBlockData();
-        if (!(data instanceof Rail)) {
-            return false;
-        }
-        Rail rail = (Rail) data;
-        if (!rail.getShapes().contains(shape)) {
-            return false;
-        }
-        if (rail.getShape() != shape) {
-            rail.setShape(shape);
-            block.setBlockData(rail, applyPhysics);
-        }
-        return true;
+    public boolean setRailShape(Block block, RailShape shape, boolean applyPhysics) {
+        return blockAccess.setRailShape(block, shape, applyPhysics);
+    }
+
+    // -------------------------------------------------------------------------
+    // Lever / Redstone operations
+    // -------------------------------------------------------------------------
+
+    public boolean isLever(Block block) {
+        return block != null && block.getType() == LEVER_MATERIAL && LEVER_MATERIAL != null;
+    }
+
+    public boolean isLeverPowered(Block block) {
+        return blockAccess.isLeverPowered(block);
+    }
+
+    public boolean setLeverPowered(Block block, boolean powered) {
+        return blockAccess.setLeverPowered(block, powered);
+    }
+
+    // -------------------------------------------------------------------------
+    // Block snapshot / restore (ScreenDoor)
+    // -------------------------------------------------------------------------
+
+    public String serializeBlockState(Block block) {
+        return blockAccess.serializeBlockState(block);
+    }
+
+    public boolean restoreBlockState(Block block, String serialized) {
+        return blockAccess.restoreBlockState(block, serialized);
     }
 }

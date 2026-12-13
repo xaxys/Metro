@@ -65,6 +65,7 @@ import org.junit.jupiter.api.Test;
 import com.github.xaxys.metro.compat.BlockCompat;
 import com.github.xaxys.metro.compat.ChatCompat;
 import com.github.xaxys.metro.compat.LegacySignAccess;
+import com.github.xaxys.metro.compat.ModernBlockAccess;
 import com.github.xaxys.metro.compat.SignAccess;
 import com.github.xaxys.metro.compat.SoundCompat;
 import com.github.xaxys.metro.compat.reflect.SelectionContext;
@@ -120,7 +121,6 @@ class PsdManagerTest {
     private MetroService metroService;
     private CartService cartService;
     private PsdManager psdManager;
-    private BlockDataParser blockDataParser;
     private List<String> playedSounds;
 
     private MetroPlatform alphaPlatform;
@@ -150,16 +150,16 @@ class PsdManagerTest {
         }).when(world).playSound(any(Location.class), anyString(), any(Float.class), any(Float.class));
 
         worldLookup = id -> WORLD_ID.equals(id) ? world : null;
-        blockDataParser = dataStr -> {
+        ModernBlockAccess blockAccess = new ModernBlockAccess(dataStr -> {
             Material mat = dataStr.contains("glass_pane")
                     ? Material.LIGHT_BLUE_STAINED_GLASS_PANE
                     : (dataStr.contains("glass") ? Material.GLASS : Material.STONE);
             return mockBlockData(dataStr, mat);
-        };
+        });
 
         registry = new MetroRegistry();
         configRef = new AtomicReference<MetroConfig>(configWithPsd(true, 8, 24, 2, 10, 15));
-        blockCompat = BlockCompat.createDefault();
+        blockCompat = BlockCompat.createDefault(blockAccess);
         signAccess = new LegacySignAccess();
         logs = new ArrayList<String>();
         messages = createMessages(logs);
@@ -188,7 +188,6 @@ class PsdManagerTest {
                 blockCompat,
                 new SoundCompat(),
                 worldLookup,
-                blockDataParser,
                 scheduler,
                 configRef::get,
                 messages,
@@ -388,7 +387,6 @@ class PsdManagerTest {
                 blockCompat,
                 new SoundCompat(),
                 worldLookup,
-                blockDataParser,
                 scheduler,
                 configRef::get,
                 messages,
@@ -434,7 +432,6 @@ class PsdManagerTest {
                 blockCompat,
                 new SoundCompat(),
                 worldLookup,
-                blockDataParser,
                 scheduler,
                 configRef::get,
                 messages,

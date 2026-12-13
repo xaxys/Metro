@@ -4,6 +4,7 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodType;
 import java.util.Objects;
 
+import com.github.xaxys.metro.compat.BlockCompat;
 import com.github.xaxys.metro.compat.reflect.MethodHandleCache;
 import com.github.xaxys.metro.compat.reflect.Reflect;
 import com.github.xaxys.metro.compat.reflect.ReflectException;
@@ -128,7 +129,7 @@ public final class TownyHook implements ProtectionHook {
                 return false;
         }
         Block block = location.getBlock();
-        Material material = block != null ? block.getType() : Material.RAIL;
+        Material material = block != null ? block.getType() : BlockCompat.defaultRailMaterial();
         try {
             return (boolean) getCachePermission.invoke(player, location, material, townyAction);
         } catch (Throwable ex) {

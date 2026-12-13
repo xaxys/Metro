@@ -9,7 +9,6 @@ import org.bukkit.World;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
-import org.bukkit.event.player.PlayerLocaleChangeEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.world.ChunkLoadEvent;
 
@@ -20,7 +19,11 @@ import com.github.xaxys.metro.service.MetroService;
 
 /**
  * Hardened world and player session listener coordinating chunk-load sign reconciliation,
- * orphan {@code metro_cart} cleanup, client locale caching, and player-quit trip cleanup.
+ * orphan {@code metro_cart} cleanup, and player-quit locale/trip cleanup.
+ *
+ * <p>{@code PlayerLocaleChangeEvent} (MC 1.12+) is intentionally handled by the isolated
+ * {@link com.github.xaxys.metro.compat.PlayerLocaleChangeListener} so this listener loads cleanly
+ * on MC 1.11.2.</p>
  */
 public final class WorldListener implements Listener {
 
@@ -52,14 +55,6 @@ public final class WorldListener implements Listener {
         }
         metroService.reconcileChunk(world.getUID(), chunk.getX(), chunk.getZ());
         cartService.cleanupOrphanCartsInChunk(chunk);
-    }
-
-    @EventHandler(priority = EventPriority.MONITOR)
-    public void onPlayerLocaleChange(PlayerLocaleChangeEvent event) {
-        if (event.getPlayer() == null) {
-            return;
-        }
-        localeResolver.remember(event.getPlayer().getUniqueId(), event.getLocale());
     }
 
     @EventHandler(priority = EventPriority.MONITOR)

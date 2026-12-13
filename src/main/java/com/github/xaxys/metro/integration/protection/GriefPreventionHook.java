@@ -6,6 +6,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Supplier;
 
+import com.github.xaxys.metro.compat.BlockCompat;
 import com.github.xaxys.metro.compat.reflect.MethodHandleCache;
 import com.github.xaxys.metro.compat.reflect.Reflect;
 import com.github.xaxys.metro.compat.reflect.ReflectException;
@@ -130,7 +131,7 @@ public final class GriefPreventionHook implements ProtectionHook {
             return backend.allowAccess(claim, player);
         }
         Block block = location.getBlock();
-        Material material = block != null ? block.getType() : Material.RAIL;
+        Material material = block != null ? block.getType() : BlockCompat.defaultRailMaterial();
         return backend.allowBuild(claim, player, material);
     }
 

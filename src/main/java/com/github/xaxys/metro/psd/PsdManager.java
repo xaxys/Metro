@@ -63,7 +63,6 @@ public final class PsdManager implements PlatformActivityListener, TripCancelHoo
             PersistenceExecutor persistence,
             CompatLayer compat,
             WorldLookup worlds,
-            BlockDataParser blockDataParser,
             SchedulerAdapter scheduler,
             Supplier<MetroConfig> configSupplier,
             MessageService messages) {
@@ -77,7 +76,6 @@ public final class PsdManager implements PlatformActivityListener, TripCancelHoo
                 compat.blocks(),
                 compat.sounds(),
                 worlds,
-                blockDataParser,
                 scheduler,
                 configSupplier,
                 messages,
@@ -95,7 +93,6 @@ public final class PsdManager implements PlatformActivityListener, TripCancelHoo
             BlockCompat blockCompat,
             SoundCompat soundCompat,
             WorldLookup worlds,
-            BlockDataParser blockDataParser,
             SchedulerAdapter scheduler,
             Supplier<MetroConfig> configSupplier,
             MessageService messages,
@@ -110,7 +107,6 @@ public final class PsdManager implements PlatformActivityListener, TripCancelHoo
         this.blockCompat = Objects.requireNonNull(blockCompat, "blockCompat");
         Objects.requireNonNull(soundCompat, "soundCompat");
         this.worlds = Objects.requireNonNull(worlds, "worlds");
-        Objects.requireNonNull(blockDataParser, "blockDataParser");
         Objects.requireNonNull(scheduler, "scheduler");
         Objects.requireNonNull(configSupplier, "configSupplier");
         this.messages = Objects.requireNonNull(messages, "messages");
@@ -133,7 +129,6 @@ public final class PsdManager implements PlatformActivityListener, TripCancelHoo
                 blockCompat,
                 soundCompat,
                 worlds,
-                blockDataParser,
                 scheduler,
                 configSupplier,
                 messages,

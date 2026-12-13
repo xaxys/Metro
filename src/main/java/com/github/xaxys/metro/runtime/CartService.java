@@ -16,13 +16,9 @@ import java.util.logging.Level;
 
 import org.bukkit.Chunk;
 import org.bukkit.Location;
-import org.bukkit.Material;
 import org.bukkit.Server;
 import org.bukkit.World;
 import org.bukkit.block.Block;
-import org.bukkit.block.data.BlockData;
-import org.bukkit.block.data.Rail;
-import org.bukkit.block.data.type.RedstoneRail;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Minecart;
 import org.bukkit.entity.Player;
@@ -48,6 +44,7 @@ import com.github.xaxys.metro.model.MetroLine;
 import com.github.xaxys.metro.model.MetroPlatform;
 import com.github.xaxys.metro.model.MetroRouter;
 import com.github.xaxys.metro.model.MetroStation;
+import com.github.xaxys.metro.model.RailShape;
 import com.github.xaxys.metro.service.AuditGateway;
 import com.github.xaxys.metro.service.ProtectionGateway;
 import com.github.xaxys.metro.service.TripCancelHook;
@@ -911,14 +908,14 @@ public final class CartService implements TripCancelHook {
             return;
         }
         Block railBlock = world.getBlockAt(railX, railY, railZ);
-        BlockData railData = railBlock.getBlockData();
-        if (!(railData instanceof Rail)) {
+        Optional<RailShape> railShapeOpt = blockCompat.getRailShape(railBlock);
+        if (!railShapeOpt.isPresent()) {
             trip.invalidateProcessedBlock();
             trip.invalidateLookaheadCache();
             cart.setMaxSpeed(Math.min(CartConfig.DEFAULT_SPEED, line.speed()));
             return;
         }
-        Rail.Shape railShape = ((Rail) railData).getShape();
+        RailShape railShape = railShapeOpt.get();
 
         Direction travelDirection = CartPhysics.resolveTravelDirection(velocity, railShape);
         if (travelDirection == null) {
@@ -952,9 +949,7 @@ public final class CartService implements TripCancelHook {
             cart.setMaxSpeed(line.speed());
             return;
         }
-        boolean activePoweredRail = railBlock.getType() == Material.POWERED_RAIL
-                && railData instanceof RedstoneRail
-                && ((RedstoneRail) railData).isPowered();
+        boolean activePoweredRail = blockCompat.isPoweredRailLit(railBlock);
         if (!activePoweredRail) {
             trip.invalidateLookaheadCache();
             trip.recordProcessedBlock(worldId, railX, railY, railZ, false, CartConfig.DEFAULT_SPEED, line.speed());

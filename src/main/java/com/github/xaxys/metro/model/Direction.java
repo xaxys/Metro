@@ -3,7 +3,6 @@ package com.github.xaxys.metro.model;
 import java.util.Locale;
 
 import org.bukkit.block.BlockFace;
-import org.bukkit.block.data.Rail;
 import org.bukkit.util.Vector;
 
 /**
@@ -316,34 +315,34 @@ public enum Direction {
      * ascending shape of the opposite side (a cart descending east runs on an ASCENDING_WEST rail).
      * Diagonals map to the curve shape of the same name.
      */
-    public Rail.Shape toRailShape() {
+    public RailShape toRailShape() {
         switch (this) {
             case NORTH:
             case SOUTH:
-                return Rail.Shape.NORTH_SOUTH;
+                return RailShape.NORTH_SOUTH;
             case EAST:
             case WEST:
-                return Rail.Shape.EAST_WEST;
+                return RailShape.EAST_WEST;
             case NORTH_EAST:
-                return Rail.Shape.NORTH_EAST;
+                return RailShape.NORTH_EAST;
             case NORTH_WEST:
-                return Rail.Shape.NORTH_WEST;
+                return RailShape.NORTH_WEST;
             case SOUTH_EAST:
-                return Rail.Shape.SOUTH_EAST;
+                return RailShape.SOUTH_EAST;
             case SOUTH_WEST:
-                return Rail.Shape.SOUTH_WEST;
+                return RailShape.SOUTH_WEST;
             case ASCENDING_NORTH:
             case DESCENDING_SOUTH:
-                return Rail.Shape.ASCENDING_NORTH;
+                return RailShape.ASCENDING_NORTH;
             case ASCENDING_SOUTH:
             case DESCENDING_NORTH:
-                return Rail.Shape.ASCENDING_SOUTH;
+                return RailShape.ASCENDING_SOUTH;
             case ASCENDING_EAST:
             case DESCENDING_WEST:
-                return Rail.Shape.ASCENDING_EAST;
+                return RailShape.ASCENDING_EAST;
             case ASCENDING_WEST:
             case DESCENDING_EAST:
-                return Rail.Shape.ASCENDING_WEST;
+                return RailShape.ASCENDING_WEST;
             default:
                 throw new IllegalStateException(name());
         }
@@ -354,7 +353,7 @@ public enum Direction {
      * matters), slopes to the ASCENDING_* constant, curves to the diagonal of the same name.
      * Returns null for an unknown shape.
      */
-    public static Direction fromRailShape(Rail.Shape shape) {
+    public static Direction fromRailShape(RailShape shape) {
         if (shape == null) {
             return null;
         }

@@ -4,12 +4,12 @@ import java.util.Objects;
 import java.util.UUID;
 
 import org.bukkit.Location;
-import org.bukkit.block.data.Rail;
 import org.bukkit.entity.Minecart;
 
 import com.github.xaxys.metro.model.BlockPos;
 import com.github.xaxys.metro.model.Direction;
 import com.github.xaxys.metro.model.PlatformBound;
+import com.github.xaxys.metro.model.RailShape;
 
 /**
  * Main-thread mutable runtime state of a single Metro-managed minecart.
@@ -66,7 +66,7 @@ public final class ActiveTrip {
     private int lookaheadRailY;
     private int lookaheadRailZ;
     private Direction lookaheadDirection;
-    private Rail.Shape lookaheadShape;
+    private RailShape lookaheadShape;
     private int lookaheadFlatLength;
     private int lookaheadMax;
     private int lookaheadDestIndex;
@@ -326,7 +326,7 @@ public final class ActiveTrip {
             int railY,
             int railZ,
             Direction dir,
-            Rail.Shape shape,
+            RailShape shape,
             int maxLookahead,
             int destIndex,
             long topologyVersion) {
@@ -374,7 +374,7 @@ public final class ActiveTrip {
             int railY,
             int railZ,
             Direction dir,
-            Rail.Shape shape,
+            RailShape shape,
             int flatLength,
             int maxLookahead,
             int destIndex,

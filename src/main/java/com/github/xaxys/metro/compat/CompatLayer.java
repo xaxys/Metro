@@ -12,7 +12,7 @@ import org.bukkit.Server;
 
 /**
  * Immutable facade grouping the server environment, reflection utilities and resolved Bukkit
- * adapters for one plugin lifecycle.
+ * adapters for one plugin lifecycle across MC 1.11.2 through 26.x.
  */
 public final class CompatLayer {
 
@@ -21,20 +21,30 @@ public final class CompatLayer {
     private final MethodHandleCache methodHandleCache;
     private final VersionedDispatcher<SignAccess> signAccessDispatcher;
     private final SignAccess signAccess;
+    private final VersionedDispatcher<BlockAccess> blockAccessDispatcher;
+    private final BlockAccess blockAccess;
     private final BlockCompat blocks;
     private final SoundCompat sounds;
     private final ChatCompat chat;
+    private final LocaleCompat locale;
 
-    private CompatLayer(ServerEnvironment environment, SelectionContext selectionContext,
-            BlockCompat blocks, VersionedDispatcher<SignAccess> signAccessDispatcher) {
+    private CompatLayer(
+            ServerEnvironment environment,
+            SelectionContext selectionContext,
+            BlockCompat blocks,
+            VersionedDispatcher<BlockAccess> blockAccessDispatcher,
+            VersionedDispatcher<SignAccess> signAccessDispatcher) {
         this.environment = Objects.requireNonNull(environment, "environment");
         this.selectionContext = Objects.requireNonNull(selectionContext, "selectionContext");
         this.blocks = Objects.requireNonNull(blocks, "blocks");
+        this.blockAccessDispatcher = Objects.requireNonNull(blockAccessDispatcher, "blockAccessDispatcher");
         this.signAccessDispatcher = Objects.requireNonNull(signAccessDispatcher, "signAccessDispatcher");
         this.methodHandleCache = new MethodHandleCache();
+        this.blockAccess = this.blocks.blockAccess();
         this.signAccess = this.signAccessDispatcher.require(this.selectionContext);
-        this.sounds = new SoundCompat();
+        this.sounds = new SoundCompat(this.environment);
         this.chat = new ChatCompat(this.selectionContext);
+        this.locale = new LocaleCompat(this.selectionContext);
     }
 
     /**
@@ -47,7 +57,10 @@ public final class CompatLayer {
         Objects.requireNonNull(server, "server");
         ServerEnvironment environment = ServerEnvironment.detect(server);
         SelectionContext context = new BukkitSelectionContext(environment, server.getPluginManager());
-        return initialize(environment, context, BlockCompat.createDefault());
+        VersionedDispatcher<BlockAccess> blockDispatcher = BlockAccess.createDispatcher(server);
+        BlockAccess blockAccess = blockDispatcher.require(context);
+        BlockCompat blocks = BlockCompat.createDefault(blockAccess);
+        return new CompatLayer(environment, context, blocks, blockDispatcher, SignAccess.createDispatcher());
     }
 
     /**
@@ -60,7 +73,10 @@ public final class CompatLayer {
      */
     public static CompatLayer initialize(ServerEnvironment environment, SelectionContext selectionContext,
             BlockCompat blocks) {
-        return new CompatLayer(environment, selectionContext, blocks, SignAccess.createDispatcher());
+        Objects.requireNonNull(blocks, "blocks");
+        VersionedDispatcher<BlockAccess> blockDispatcher = BlockAccess.createDispatcher();
+        blockDispatcher.resolve(selectionContext);
+        return new CompatLayer(environment, selectionContext, blocks, blockDispatcher, SignAccess.createDispatcher());
     }
 
     public ServerEnvironment environment() {
@@ -83,6 +99,14 @@ public final class CompatLayer {
         return signAccess;
     }
 
+    public VersionedDispatcher<BlockAccess> blockAccessDispatcher() {
+        return blockAccessDispatcher;
+    }
+
+    public BlockAccess blockAccess() {
+        return blockAccess;
+    }
+
     public BlockCompat blocks() {
         return blocks;
     }
@@ -93,6 +117,10 @@ public final class CompatLayer {
 
     public ChatCompat chat() {
         return chat;
+    }
+
+    public LocaleCompat locale() {
+        return locale;
     }
 
     /** Builds a {@link CompatReport} for the built-in adapters. */
@@ -110,8 +138,10 @@ public final class CompatLayer {
     public CompatReport report(Collection<? extends VersionedDispatcher<?>> extraDispatchers) {
         return CompatReport.builder()
                 .environment(environment)
+                .dispatcher(blockAccessDispatcher)
                 .dispatcher(signAccessDispatcher)
                 .dispatcher(chat.actionBarDispatcher())
+                .dispatcher(locale.dispatcher())
                 .dispatchers(extraDispatchers)
                 .signAccess(signAccess)
                 .blockCompat(blocks)

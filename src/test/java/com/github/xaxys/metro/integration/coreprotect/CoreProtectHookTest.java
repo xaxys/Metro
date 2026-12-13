@@ -110,6 +110,35 @@ class CoreProtectHookTest {
         }
     }
 
+    public static class StubLegacyByteApi {
+        boolean enabled = true;
+        int apiVersion = 5;
+        final List<String> calls = new ArrayList<String>();
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public int APIVersion() {
+            return apiVersion;
+        }
+
+        public boolean logRemoval(String user, Location loc, Material type, byte data) {
+            calls.add("removal-byte:" + user + ":" + type.name() + ":" + (data & 0xFF));
+            return true;
+        }
+
+        public boolean logPlacement(String user, Location loc, Material type, byte data) {
+            calls.add("placement-byte:" + user + ":" + type.name() + ":" + (data & 0xFF));
+            return true;
+        }
+
+        public boolean logInteraction(String user, Location loc) {
+            calls.add("interaction:" + user + ":" + loc.getBlockX());
+            return true;
+        }
+    }
+
     private static MessageService createMessages(List<String> logSink) {
         CatalogLoader loader = new CatalogLoader(new File("unused"), new Function<String, InputStream>() {
             @Override
@@ -230,6 +259,41 @@ class CoreProtectHookTest {
         assertEquals(2, api.calls.size());
         assertEquals("removal-data:Builder:WALL_SIGN", api.calls.get(0));
         assertEquals("placement-data:Builder:WALL_SIGN", api.calls.get(1));
+    }
+
+    @Test
+    @SuppressWarnings("deprecation")
+    void fallsBackToLegacyByteOverloadsOnPre1_13Servers() {
+        PluginManager pm = mock(PluginManager.class);
+        FakeCoreProtectPlugin cpPlugin = mock(FakeCoreProtectPlugin.class);
+        StubLegacyByteApi api = new StubLegacyByteApi();
+        when(pm.isPluginEnabled(CoreProtectHook.PLUGIN_NAME)).thenReturn(true);
+        when(pm.getPlugin(CoreProtectHook.PLUGIN_NAME)).thenReturn(cpPlugin);
+        when(cpPlugin.getAPI()).thenReturn(api);
+
+        List<String> logs = new ArrayList<String>();
+        CoreProtectHook hook = new CoreProtectHook(pm, createMessages(logs));
+        SelectionContext ctx112 = SelectionContext.of(
+                SemanticVersion.of(1, 12, 2), Collections.singletonMap("CoreProtect", "2.14.2"));
+
+        assertTrue(hook.sync(config(true, "#metro"), ctx112));
+        assertEquals("coreprotect-legacy-byte", hook.bindingId());
+
+        BlockState oldState = mockState(Material.WALL_SIGN);
+        when(oldState.getRawData()).thenReturn((byte) 3);
+        BlockState newState = mockState(Material.WALL_SIGN);
+        when(newState.getRawData()).thenReturn((byte) 5);
+
+        hook.logSignEdit("LegacyBuilder", oldState, newState);
+        assertEquals(2, api.calls.size());
+        assertEquals("removal-byte:LegacyBuilder:WALL_SIGN:3", api.calls.get(0));
+        assertEquals("placement-byte:LegacyBuilder:WALL_SIGN:5", api.calls.get(1));
+
+        // API version < 5 is rejected even on pre-1.13
+        hook.shutdown();
+        api.apiVersion = 4;
+        assertFalse(hook.sync(config(true, "#metro"), ctx112));
+        assertFalse(hook.isActive());
     }
 
     @Test

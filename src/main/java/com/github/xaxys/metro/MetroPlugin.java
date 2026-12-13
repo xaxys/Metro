@@ -53,7 +53,6 @@ import com.github.xaxys.metro.model.MetroException;
 import com.github.xaxys.metro.model.MetroLine;
 import com.github.xaxys.metro.model.MetroPlatform;
 import com.github.xaxys.metro.model.MetroStation;
-import com.github.xaxys.metro.psd.BlockDataParser;
 import com.github.xaxys.metro.psd.FareSummaryProvider;
 import com.github.xaxys.metro.psd.PsdManager;
 import com.github.xaxys.metro.runtime.BoardingGatekeeper;
@@ -116,7 +115,7 @@ public final class MetroPlugin extends JavaPlugin {
         this.config = configLoad.config();
         this.debugEnabled = this.config.debug();
 
-        this.localeResolver = new LocaleResolver();
+        this.localeResolver = new LocaleResolver(this.compatLayer.locale());
         this.localeResolver.setUseClientLocale(this.config.locale().useClientLocale());
         this.catalogLoader = new CatalogLoader(new File(getDataFolder(), "messages"), this::getResource);
 
@@ -245,7 +244,6 @@ public final class MetroPlugin extends JavaPlugin {
                 this.persistence,
                 this.compatLayer,
                 worldLookup,
-                BlockDataParser.fromServer(getServer()),
                 scheduler,
                 configSupplier,
                 this.messages);
@@ -554,6 +552,7 @@ public final class MetroPlugin extends JavaPlugin {
                         this.localeResolver,
                         configSupplier),
                 this);
+        this.compatLayer.locale().registerLocaleChangeListener(this, this.localeResolver::remember);
         if (this.psdManager != null) {
             pm.registerEvents(this.psdManager.listener(), this);
         }

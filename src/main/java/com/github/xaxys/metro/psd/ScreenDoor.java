@@ -21,8 +21,8 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
-import org.bukkit.block.data.BlockData;
 
+import com.github.xaxys.metro.compat.BlockAccess;
 import com.github.xaxys.metro.compat.BlockCompat;
 import com.github.xaxys.metro.compat.SoundCompat;
 import com.github.xaxys.metro.config.MetroConfig;
@@ -54,7 +54,6 @@ public final class ScreenDoor {
     private final BlockCompat blockCompat;
     private final SoundCompat soundCompat;
     private final WorldLookup worlds;
-    private final BlockDataParser blockDataParser;
     private final SchedulerAdapter scheduler;
     private final Supplier<MetroConfig> configSupplier;
     private final MessageService messages;
@@ -70,7 +69,6 @@ public final class ScreenDoor {
             BlockCompat blockCompat,
             SoundCompat soundCompat,
             WorldLookup worlds,
-            BlockDataParser blockDataParser,
             SchedulerAdapter scheduler,
             Supplier<MetroConfig> configSupplier,
             MessageService messages) {
@@ -79,7 +77,6 @@ public final class ScreenDoor {
                 blockCompat,
                 soundCompat,
                 worlds,
-                blockDataParser,
                 scheduler,
                 configSupplier,
                 messages,
@@ -91,7 +88,6 @@ public final class ScreenDoor {
             BlockCompat blockCompat,
             SoundCompat soundCompat,
             WorldLookup worlds,
-            BlockDataParser blockDataParser,
             SchedulerAdapter scheduler,
             Supplier<MetroConfig> configSupplier,
             MessageService messages,
@@ -100,7 +96,6 @@ public final class ScreenDoor {
         this.blockCompat = Objects.requireNonNull(blockCompat, "blockCompat");
         this.soundCompat = Objects.requireNonNull(soundCompat, "soundCompat");
         this.worlds = Objects.requireNonNull(worlds, "worlds");
-        this.blockDataParser = Objects.requireNonNull(blockDataParser, "blockDataParser");
         this.scheduler = Objects.requireNonNull(scheduler, "scheduler");
         this.configSupplier = Objects.requireNonNull(configSupplier, "configSupplier");
         this.messages = Objects.requireNonNull(messages, "messages");
@@ -200,11 +195,7 @@ public final class ScreenDoor {
             if (!matcher.matches(block.getType())) {
                 continue;
             }
-            BlockData data = block.getBlockData();
-            if (data == null) {
-                continue;
-            }
-            String serialized = data.getAsString();
+            String serialized = blockCompat.serializeBlockState(block);
             if (serialized == null || serialized.isEmpty()) {
                 continue;
             }
@@ -539,9 +530,7 @@ public final class ScreenDoor {
 
     private void restoreBlockData(Block block, OpenDoorRecord record) {
         try {
-            BlockData parsed = blockDataParser.parse(record.blockData());
-            if (parsed != null) {
-                block.setBlockData(parsed, false);
+            if (blockCompat.restoreBlockState(block, record.blockData())) {
                 return;
             }
         } catch (RuntimeException ex) {
@@ -567,6 +556,14 @@ public final class ScreenDoor {
             return null;
         }
         String name = blockData;
+        if (name.startsWith(BlockAccess.LEGACY_STATE_PREFIX)) {
+            name = name.substring(BlockAccess.LEGACY_STATE_PREFIX.length());
+            int lastColon = name.lastIndexOf(':');
+            if (lastColon >= 0) {
+                name = name.substring(0, lastColon);
+            }
+            return BlockCompat.resolveMaterial(name.trim());
+        }
         int bracket = name.indexOf('[');
         if (bracket >= 0) {
             name = name.substring(0, bracket);
@@ -575,7 +572,7 @@ public final class ScreenDoor {
         if (colon >= 0) {
             name = name.substring(colon + 1);
         }
-        return Material.matchMaterial(name.trim());
+        return BlockCompat.resolveMaterial(name.trim());
     }
 
     private void playDoorSound(World world, BlockPos centerPos, String soundKey) {

@@ -16,17 +16,20 @@ import com.github.xaxys.metro.compat.reflect.SelectionContext;
 import com.github.xaxys.metro.compat.reflect.SemanticVersion;
 import com.github.xaxys.metro.compat.reflect.ServerEnvironment;
 import com.github.xaxys.metro.compat.reflect.VersionedDispatcher;
+import com.github.xaxys.metro.model.RailShape;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import net.md_5.bungee.api.ChatMessageType;
 import net.md_5.bungee.api.chat.BaseComponent;
 import org.bukkit.ChatColor;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.Server;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
@@ -36,8 +39,10 @@ import org.bukkit.block.data.Rail;
 import org.bukkit.block.data.type.RedstoneRail;
 import org.bukkit.block.data.type.WallSign;
 import org.bukkit.entity.Player;
+import org.bukkit.event.Listener;
 import org.bukkit.event.block.SignChangeEvent;
 import org.bukkit.plugin.Plugin;
+import org.bukkit.plugin.PluginManager;
 import org.junit.jupiter.api.Test;
 
 class BukkitAdaptersTest {
@@ -73,6 +78,11 @@ class BukkitAdaptersTest {
 
     @Test
     void classifiesSignMaterialNamesAcrossMc1_13Through26x() {
+        // 1.11.2 - 1.12.x standing & wall
+        assertTrue(BlockCompat.isSignMaterialName("SIGN_POST"));
+        assertTrue(BlockCompat.isStandingSignMaterialName("SIGN_POST"));
+        assertFalse(BlockCompat.isWallSignMaterialName("SIGN_POST"));
+
         // 1.13 standing & wall
         assertTrue(BlockCompat.isStandingSignMaterialName("SIGN"));
         assertTrue(BlockCompat.isWallSignMaterialName("WALL_SIGN"));
@@ -175,15 +185,16 @@ class BukkitAdaptersTest {
 
         assertTrue(blocks.isRedstoneRailPowered(poweredRailBlock));
         assertTrue(blocks.isActivePoweredRail(poweredRailBlock));
-        assertEquals(Optional.of(Rail.Shape.NORTH_SOUTH), blocks.getRailShape(poweredRailBlock));
+        assertTrue(blocks.isPoweredRailLit(poweredRailBlock));
+        assertEquals(Optional.of(RailShape.NORTH_SOUTH), blocks.getRailShape(poweredRailBlock));
 
         // Curved shape unsupported on powered rail -> rejected safely
-        assertFalse(blocks.setRailShape(poweredRailBlock, Rail.Shape.NORTH_EAST));
+        assertFalse(blocks.setRailShape(poweredRailBlock, RailShape.NORTH_EAST));
         verify(poweredData, never()).setShape(any());
         verify(poweredRailBlock, never()).setBlockData(any(), anyBoolean());
 
         // Supported shape applied without neighbour physics by default
-        assertTrue(blocks.setRailShape(poweredRailBlock, Rail.Shape.EAST_WEST));
+        assertTrue(blocks.setRailShape(poweredRailBlock, RailShape.EAST_WEST));
         verify(poweredData).setShape(Rail.Shape.EAST_WEST);
         verify(poweredRailBlock).setBlockData(poweredData, false);
 
@@ -195,6 +206,7 @@ class BukkitAdaptersTest {
         when(detectorData.isPowered()).thenReturn(true);
         assertTrue(blocks.isRedstoneRailPowered(detector));
         assertFalse(blocks.isActivePoweredRail(detector));
+        assertFalse(blocks.isPoweredRailLit(detector));
     }
 
     @Test
@@ -272,6 +284,126 @@ class BukkitAdaptersTest {
     }
 
     @Test
+    void soundCompatMapsBellSoundByMinecraftVersionAndKeepsDoorSoundsUnchanged() {
+        assertEquals("block.note.pling", SoundCompat.resolveBellSoundKey(SemanticVersion.of(1, 11, 2)));
+        assertEquals("block.note.bell", SoundCompat.resolveBellSoundKey(SemanticVersion.of(1, 12, 0)));
+        assertEquals("block.note.bell", SoundCompat.resolveBellSoundKey(SemanticVersion.of(1, 12, 2)));
+        assertEquals("block.note_block.bell", SoundCompat.resolveBellSoundKey(SemanticVersion.of(1, 13, 0)));
+        assertEquals("block.note_block.bell", SoundCompat.resolveBellSoundKey(SemanticVersion.of(1, 13, 2)));
+        assertEquals("block.note_block.bell", SoundCompat.resolveBellSoundKey(SemanticVersion.of(26, 4, 0)));
+        assertEquals("block.note_block.bell", SoundCompat.resolveBellSoundKey(null));
+
+        World world = mock(World.class);
+        Location loc = new Location(world, 0, 64, 0);
+        Player player = mock(Player.class);
+
+        SoundCompat sounds111 = new SoundCompat(SemanticVersion.of(1, 11, 2));
+        sounds111.playSound(player, loc, SoundCompat.BELL_SOUND_MODERN, 2.0f, 1.0f);
+        verify(player).playSound(loc, "block.note.pling", 2.0f, 1.0f);
+        sounds111.playSound(loc, "block.iron_door.open", 0.6f, 1.2f);
+        verify(world).playSound(loc, "block.iron_door.open", 0.6f, 1.2f);
+
+        SoundCompat sounds112 = new SoundCompat(SemanticVersion.of(1, 12, 2));
+        sounds112.playSound(player, loc, SoundCompat.BELL_SOUND_MODERN, 2.0f, 1.0f);
+        verify(player).playSound(loc, "block.note.bell", 2.0f, 1.0f);
+        sounds112.playSound(loc, "block.iron_door.close", 0.6f, 1.2f);
+        verify(world).playSound(loc, "block.iron_door.close", 0.6f, 1.2f);
+
+        SoundCompat sounds113 = new SoundCompat(SemanticVersion.of(1, 13, 2));
+        sounds113.playSound(player, loc, SoundCompat.BELL_SOUND_MODERN, 2.0f, 1.0f);
+        verify(player).playSound(loc, "block.note_block.bell", 2.0f, 1.0f);
+    }
+
+    @Test
+    @SuppressWarnings("deprecation")
+    void localeCompatSupports1_12GetLocaleAnd1_11SpigotFallbackAndSkipsAbsentEvent() {
+        SelectionContext ctx = SelectionContext.of(SemanticVersion.of(1, 12, 2), Collections.emptyMap());
+        LocaleCompat modernLocale = new LocaleCompat(ctx);
+        assertEquals("bukkit-get-locale", modernLocale.dispatcher().bindingStatus());
+
+        Player player = mock(Player.class);
+        when(player.getLocale()).thenReturn("zh_CN");
+        assertEquals("zh_CN", modernLocale.getLocale(player));
+
+        // Simulate MC 1.11.2 where Player#getLocale() throws NoSuchMethodError -> falls back to spigot().getLocale()
+        Player.Spigot spigot = mock(Player.Spigot.class);
+        when(player.spigot()).thenReturn(spigot);
+        when(spigot.getLocale()).thenReturn("en_GB");
+        VersionedDispatcher<LocaleCompat.LocaleReader> legacyDispatcher = VersionedDispatcher
+                .<LocaleCompat.LocaleReader>builder("player-locale")
+                .candidate("bukkit-get-locale")
+                .factory(() -> p -> {
+                    throw new NoSuchMethodError("org.bukkit.entity.Player.getLocale()");
+                })
+                .add()
+                .candidate("spigot-get-locale")
+                .probe(LocaleCompat::hasSpigotGetLocale)
+                .factory(LocaleCompat::createSpigotLocaleReader)
+                .add()
+                .fallback("locale-noop", () -> p -> null)
+                .build();
+        LocaleCompat legacyLocale = new LocaleCompat(
+                SelectionContext.of(SemanticVersion.of(1, 11, 2), Collections.emptyMap()),
+                legacyDispatcher);
+        assertEquals("en_GB", legacyLocale.getLocale(player));
+        assertEquals("spigot-get-locale", legacyLocale.dispatcher().bindingStatus());
+
+        // Listener registration skips cleanly when PlayerLocaleChangeEvent is absent (MC 1.11.2)
+        Plugin plugin = mock(Plugin.class);
+        Server server = mock(Server.class);
+        PluginManager pm = mock(PluginManager.class);
+        when(plugin.getServer()).thenReturn(server);
+        when(server.getPluginManager()).thenReturn(pm);
+
+        Optional<Listener> skipped = legacyLocale.registerLocaleChangeListener(plugin, (id, loc) -> {}, () -> false);
+        assertFalse(skipped.isPresent());
+        verify(pm, never()).registerEvents(any(Listener.class), any(Plugin.class));
+
+        // Listener registration succeeds when PlayerLocaleChangeEvent is present (MC 1.12+)
+        AtomicReference<String> observed = new AtomicReference<String>();
+        Optional<Listener> registered = modernLocale.registerLocaleChangeListener(
+                plugin, (id, loc) -> observed.set(loc), () -> true);
+        assertTrue(registered.isPresent());
+        verify(pm).registerEvents(registered.get(), plugin);
+    }
+
+    @Test
+    void materialHelpersResolveCrossVersionNamesAndLegacyItemFallback() {
+        assertEquals(Material.RAIL, BlockCompat.resolveMaterial("RAIL", "RAILS"));
+        assertEquals(Material.IRON_BARS, BlockCompat.resolveMaterial("IRON_BARS", "IRON_FENCE"));
+        assertEquals(Material.GLASS_PANE, BlockCompat.resolveMaterial("GLASS_PANE", "THIN_GLASS"));
+        assertEquals(Material.RAIL, BlockCompat.defaultRailMaterial());
+
+        assertTrue(BlockCompat.isItemMaterial(Material.EMERALD));
+        assertTrue(BlockCompat.isItemMaterial(Material.GOLD_NUGGET));
+        assertFalse(BlockCompat.isItemMaterial(Material.AIR));
+        assertFalse(BlockCompat.isItemMaterial(Material.WATER));
+        assertFalse(BlockCompat.isItemMaterial(null));
+
+        // 1.11.2 / 1.12.0 fallback table verification
+        assertTrue(BlockCompat.isLegacyItemMaterialName("EMERALD"));
+        assertTrue(BlockCompat.isLegacyItemMaterialName("GOLD_NUGGET"));
+        assertTrue(BlockCompat.isLegacyItemMaterialName("SIGN"));
+        assertFalse(BlockCompat.isLegacyItemMaterialName("SIGN_POST"));
+        assertFalse(BlockCompat.isLegacyItemMaterialName("WALL_SIGN"));
+        assertFalse(BlockCompat.isLegacyItemMaterialName("WATER"));
+        assertFalse(BlockCompat.isLegacyItemMaterialName("STATIONARY_LAVA"));
+        assertFalse(BlockCompat.isLegacyItemMaterialName("PISTON_EXTENSION"));
+        assertFalse(BlockCompat.isLegacyItemMaterialName("AIR"));
+        assertFalse(BlockCompat.isLegacyItemMaterialName("LEGACY_STONE"));
+
+        // ModernBlockAccess restores legacy:MAT:DATA snapshots cleanly across 1.12 -> 1.13+ upgrades
+        ModernBlockAccess access = new ModernBlockAccess(s -> mock(BlockData.class));
+        Block target = mock(Block.class);
+        assertTrue(access.restoreBlockState(target, "legacy:STAINED_GLASS_PANE:3"));
+        verify(target).setType(Material.LIGHT_BLUE_STAINED_GLASS_PANE, false);
+        assertTrue(access.restoreBlockState(target, "legacy:THIN_GLASS:0"));
+        verify(target).setType(Material.GLASS_PANE, false);
+        assertTrue(access.restoreBlockState(target, "legacy:IRON_FENCE:0"));
+        verify(target).setType(Material.IRON_BARS, false);
+    }
+
+    @Test
     void chatCompatSendsActionBarTitleAndFallsBackOnLinkageError() {
         SelectionContext ctx = SelectionContext.of(SemanticVersion.of(1, 20, 4), Collections.emptyMap());
         ChatCompat chat = new ChatCompat(ctx);
@@ -331,8 +463,10 @@ class BukkitAdaptersTest {
         assertEquals(Optional.of("paper"), report.get("server.flavour"));
         assertEquals(Optional.of("1.20.4"), report.get("server.minecraft"));
         assertEquals(Optional.of("21"), report.get("server.java"));
+        assertEquals(Optional.of("modern-v1_13"), report.get("binding.block-access"));
         assertEquals(Optional.of("legacy-v1_13"), report.get("binding.sign-access"));
         assertEquals(Optional.of("spigot-actionbar"), report.get("binding.action-bar"));
+        assertEquals(Optional.of("bukkit-get-locale"), report.get("binding.player-locale"));
         assertEquals(Optional.of("residence-v5"), report.get("binding.residence"));
         assertEquals(Optional.of("false"), report.get("sign.waxing"));
         assertEquals(Optional.of("2"), report.get("sign.materials.total"));
