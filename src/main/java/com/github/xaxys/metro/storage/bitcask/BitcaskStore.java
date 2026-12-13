@@ -63,6 +63,8 @@ public final class BitcaskStore implements Closeable {
     private static final String CORRUPT_SUFFIX = ".corrupt-";
     private static final int MOVE_ATTEMPTS = 10;
     private static final long MOVE_RETRY_MILLIS = 50L;
+    static final int IO_BUFFER_SIZE = 64 * 1024;
+    private static final int REPLAY_SCRATCH_MAX = 64 * 1024;
 
     private final Path file;
     private final BitcaskOptions options;
@@ -175,12 +177,13 @@ public final class BitcaskStore implements Closeable {
             total = Math.addExact(total, FRAME_HEADER_SIZE + key.length + valueLength);
         }
         ByteBuffer buffer = ByteBuffer.allocate(total);
-        putFrame(buffer, TYPE_TX_BEGIN, EMPTY_BYTES, null);
+        CRC32 crc = new CRC32();
+        putFrame(buffer, crc, TYPE_TX_BEGIN, EMPTY_BYTES, null);
         for (int i = 0; i < mutations.size(); i++) {
             Mutation m = mutations.get(i);
-            putFrame(buffer, m.isDelete() ? TYPE_DEL : TYPE_PUT, keys.get(i), m.value());
+            putFrame(buffer, crc, m.isDelete() ? TYPE_DEL : TYPE_PUT, keys.get(i), m.value());
         }
-        putFrame(buffer, TYPE_TX_COMMIT, EMPTY_BYTES, null);
+        putFrame(buffer, crc, TYPE_TX_COMMIT, EMPTY_BYTES, null);
         buffer.flip();
         long start = size;
         try {
@@ -330,11 +333,11 @@ public final class BitcaskStore implements Closeable {
             RecoveryReport.Reason reason = torn ? RecoveryReport.Reason.TORN_TAIL : RecoveryReport.Reason.NONE;
             return new RecoveryReport(0, 0, torn ? fileLength : 0L, reason, null);
         }
-        ByteBuffer header = ByteBuffer.allocate(FILE_HEADER_SIZE);
-        readFully(channel, header, 0L);
-        header.flip();
-        int magic = header.getInt();
-        short version = header.getShort();
+        BufferedChannelReader reader = new BufferedChannelReader(channel, fileLength, IO_BUFFER_SIZE);
+        byte[] headerBytes = new byte[FILE_HEADER_SIZE];
+        reader.readFully(headerBytes, 0, FILE_HEADER_SIZE);
+        int magic = readIntBE(headerBytes, 0);
+        short version = readShortBE(headerBytes, 4);
         if (magic != FILE_MAGIC || version > FILE_VERSION || version < 1) {
             throw new BitcaskFormatException("storage.error.wal-header");
         }
@@ -344,21 +347,20 @@ public final class BitcaskStore implements Closeable {
         int frames = 0;
         int transactions = 0;
         RecoveryReport.Reason reason = RecoveryReport.Reason.NONE;
-        ByteBuffer frameHeader = ByteBuffer.allocate(FRAME_HEADER_SIZE);
+        byte[] frameHeaderBytes = new byte[FRAME_HEADER_SIZE];
+        byte[] scratchBody = new byte[4096];
         CRC32 crc = new CRC32();
         while (pos < fileLength) {
             if (fileLength - pos < FRAME_HEADER_SIZE) {
                 reason = RecoveryReport.Reason.TORN_TAIL;
                 break;
             }
-            frameHeader.clear();
-            readFully(channel, frameHeader, pos);
-            frameHeader.flip();
-            short frameMagic = frameHeader.getShort();
-            byte type = frameHeader.get();
-            int storedCrc = frameHeader.getInt();
-            int keyLength = frameHeader.getShort() & 0xFFFF;
-            int valueLength = frameHeader.getInt();
+            reader.readFully(frameHeaderBytes, 0, FRAME_HEADER_SIZE);
+            short frameMagic = readShortBE(frameHeaderBytes, 0);
+            byte type = frameHeaderBytes[2];
+            int storedCrc = readIntBE(frameHeaderBytes, 3);
+            int keyLength = readShortBE(frameHeaderBytes, 7) & 0xFFFF;
+            int valueLength = readIntBE(frameHeaderBytes, 9);
             if (frameMagic != FRAME_MAGIC || type < TYPE_PUT || type > TYPE_TX_COMMIT
                     || valueLength < 0 || valueLength > MAX_VALUE_BYTES) {
                 reason = RecoveryReport.Reason.CORRUPT;
@@ -376,14 +378,29 @@ public final class BitcaskStore implements Closeable {
                 reason = RecoveryReport.Reason.CORRUPT;
                 break;
             }
-            long end = pos + FRAME_HEADER_SIZE + keyLength + valueLength;
+            int bodyLength = keyLength + valueLength;
+            long end = pos + FRAME_HEADER_SIZE + (long) bodyLength;
             if (end > fileLength) {
                 reason = RecoveryReport.Reason.TORN_TAIL;
                 break;
             }
-            ByteBuffer body = ByteBuffer.allocate(keyLength + valueLength);
-            readFully(channel, body, pos + FRAME_HEADER_SIZE);
-            byte[] bodyBytes = body.array();
+            byte[] bodyBytes;
+            if (bodyLength == 0) {
+                bodyBytes = EMPTY_BYTES;
+            } else if (bodyLength <= REPLAY_SCRATCH_MAX) {
+                if (scratchBody.length < bodyLength) {
+                    int nextCap = scratchBody.length;
+                    while (nextCap < bodyLength) {
+                        nextCap = Math.min(REPLAY_SCRATCH_MAX, nextCap << 1);
+                    }
+                    scratchBody = new byte[nextCap];
+                }
+                bodyBytes = scratchBody;
+                reader.readFully(bodyBytes, 0, bodyLength);
+            } else {
+                bodyBytes = new byte[bodyLength];
+                reader.readFully(bodyBytes, 0, bodyLength);
+            }
             crc.reset();
             crc.update(type);
             crc.update((keyLength >>> 8) & 0xFF);
@@ -392,7 +409,9 @@ public final class BitcaskStore implements Closeable {
             crc.update((valueLength >>> 16) & 0xFF);
             crc.update((valueLength >>> 8) & 0xFF);
             crc.update(valueLength & 0xFF);
-            crc.update(bodyBytes, 0, bodyBytes.length);
+            if (bodyLength > 0) {
+                crc.update(bodyBytes, 0, bodyLength);
+            }
             if ((int) crc.getValue() != storedCrc) {
                 reason = RecoveryReport.Reason.CORRUPT;
                 break;
@@ -470,16 +489,21 @@ public final class BitcaskStore implements Closeable {
     private void writeCompactFile(Path tmp) throws IOException {
         SortedMap<String, Entry> sorted = new TreeMap<>(entries);
         try (FileChannel out = FileChannel.open(tmp, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
-            writeHeader(out);
+            ByteBuffer buffer = ByteBuffer.allocate(IO_BUFFER_SIZE);
+            CRC32 crc = new CRC32();
+            long[] posRef = new long[] {0L};
+            buffer.putInt(FILE_MAGIC);
+            buffer.putShort(FILE_VERSION);
+            buffer.putShort((short) 0);
             if (!sorted.isEmpty()) {
-                long pos = FILE_HEADER_SIZE;
-                pos += writeSingleFrame(out, pos, TYPE_TX_BEGIN, EMPTY_BYTES, null);
+                writeBufferedFrame(out, buffer, posRef, crc, TYPE_TX_BEGIN, EMPTY_BYTES, null);
                 for (Map.Entry<String, Entry> e : sorted.entrySet()) {
-                    pos += writeSingleFrame(out, pos, TYPE_PUT, encodeKey(e.getKey()), e.getValue().value);
+                    writeBufferedFrame(out, buffer, posRef, crc, TYPE_PUT, encodeKey(e.getKey()), e.getValue().value);
                 }
-                writeSingleFrame(out, pos, TYPE_TX_COMMIT, EMPTY_BYTES, null);
-                out.force(true);
+                writeBufferedFrame(out, buffer, posRef, crc, TYPE_TX_COMMIT, EMPTY_BYTES, null);
             }
+            flushWriteBuffer(out, buffer, posRef);
+            out.force(true);
         } catch (IOException e) {
             try {
                 Files.deleteIfExists(tmp);
@@ -490,14 +514,40 @@ public final class BitcaskStore implements Closeable {
         }
     }
 
-    private static int writeSingleFrame(FileChannel out, long pos, byte type, byte[] key, byte[] value)
-            throws IOException {
+    private static void writeBufferedFrame(
+            FileChannel out,
+            ByteBuffer buffer,
+            long[] posRef,
+            CRC32 crc,
+            byte type,
+            byte[] key,
+            byte[] value) throws IOException {
         int valueLength = value == null ? 0 : value.length;
-        ByteBuffer buffer = ByteBuffer.allocate(FRAME_HEADER_SIZE + key.length + valueLength);
-        putFrame(buffer, type, key, value);
+        int frameLen = FRAME_HEADER_SIZE + key.length + valueLength;
+        if (frameLen > buffer.capacity()) {
+            flushWriteBuffer(out, buffer, posRef);
+            ByteBuffer large = ByteBuffer.allocate(frameLen);
+            putFrame(large, crc, type, key, value);
+            large.flip();
+            writeFully(out, large, posRef[0]);
+            posRef[0] += frameLen;
+            return;
+        }
+        if (buffer.remaining() < frameLen) {
+            flushWriteBuffer(out, buffer, posRef);
+        }
+        putFrame(buffer, crc, type, key, value);
+    }
+
+    private static void flushWriteBuffer(FileChannel out, ByteBuffer buffer, long[] posRef) throws IOException {
+        if (buffer.position() == 0) {
+            return;
+        }
         buffer.flip();
-        writeFully(out, buffer, pos);
-        return buffer.limit();
+        int bytes = buffer.remaining();
+        writeFully(out, buffer, posRef[0]);
+        posRef[0] += bytes;
+        buffer.clear();
     }
 
     private void resolveLeftoverCompaction() throws IOException {
@@ -604,9 +654,9 @@ public final class BitcaskStore implements Closeable {
         }
     }
 
-    private static void putFrame(ByteBuffer buffer, byte type, byte[] key, byte[] value) {
+    private static void putFrame(ByteBuffer buffer, CRC32 crc, byte type, byte[] key, byte[] value) {
         int valueLength = value == null ? 0 : value.length;
-        CRC32 crc = new CRC32();
+        crc.reset();
         crc.update(type);
         crc.update((key.length >>> 8) & 0xFF);
         crc.update(key.length & 0xFF);
@@ -626,6 +676,78 @@ public final class BitcaskStore implements Closeable {
         buffer.put(key);
         if (value != null) {
             buffer.put(value);
+        }
+    }
+
+    private static short readShortBE(byte[] buf, int offset) {
+        return (short) (((buf[offset] & 0xFF) << 8) | (buf[offset + 1] & 0xFF));
+    }
+
+    private static int readIntBE(byte[] buf, int offset) {
+        return ((buf[offset] & 0xFF) << 24)
+                | ((buf[offset + 1] & 0xFF) << 16)
+                | ((buf[offset + 2] & 0xFF) << 8)
+                | (buf[offset + 3] & 0xFF);
+    }
+
+    private static final class BufferedChannelReader {
+        private final FileChannel channel;
+        private final long fileLength;
+        private final byte[] data;
+        private final ByteBuffer wrapper;
+        private long nextFilePos;
+        private int pos;
+        private int limit;
+
+        BufferedChannelReader(FileChannel channel, long fileLength, int bufferSize) {
+            this.channel = channel;
+            this.fileLength = fileLength;
+            this.data = new byte[bufferSize];
+            this.wrapper = ByteBuffer.wrap(this.data);
+        }
+
+        void readFully(byte[] dst, int offset, int length) throws IOException {
+            int remaining = length;
+            int outOffset = offset;
+            while (remaining > 0) {
+                int avail = limit - pos;
+                if (avail > 0) {
+                    int take = Math.min(avail, remaining);
+                    System.arraycopy(data, pos, dst, outOffset, take);
+                    pos += take;
+                    outOffset += take;
+                    remaining -= take;
+                } else if (remaining >= data.length) {
+                    ByteBuffer direct = ByteBuffer.wrap(dst, outOffset, remaining);
+                    BitcaskStore.readFully(channel, direct, nextFilePos);
+                    nextFilePos += remaining;
+                    outOffset += remaining;
+                    remaining = 0;
+                } else {
+                    fill();
+                }
+            }
+        }
+
+        private void fill() throws IOException {
+            long unread = fileLength - nextFilePos;
+            if (unread <= 0L) {
+                throw new IOException("storage.error.unexpected-eof");
+            }
+            int toRead = (int) Math.min((long) data.length, unread);
+            wrapper.clear();
+            wrapper.limit(toRead);
+            int totalRead = 0;
+            while (totalRead < toRead) {
+                int n = channel.read(wrapper, nextFilePos + totalRead);
+                if (n < 0) {
+                    throw new IOException("storage.error.unexpected-eof");
+                }
+                totalRead += n;
+            }
+            nextFilePos += totalRead;
+            pos = 0;
+            limit = totalRead;
         }
     }
 

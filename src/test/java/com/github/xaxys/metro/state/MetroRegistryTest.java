@@ -540,4 +540,77 @@ class MetroRegistryTest {
         assertEquals("[*]E", upd.value().rule(1).format());
         assertEquals(1, upd.delta().signRefreshRouters().size());
     }
+
+    @Test
+    void destinationCycleFastPathReusesTopologyAndUpdatesAllPlatformAndPackedIndexes() {
+        MetroRegistry reg = new MetroRegistry();
+        Supplier<UUID> ids = idSeq();
+
+        MetroLine line = reg.commit(reg.planCreateLine(
+                ids.get(), "FastLine", LineMode.NORMAL, 1.2, 2.0, CREATOR)).value();
+        // Station 0 has platform sign at (0, 1, 0) so its railPos is (0, 0, 0) -> packed key == 0L!
+        MetroRegistry.PlatformPlaceOutcome s0 = reg.commit(reg.planInsertStation(
+                line.id(), ids.get(), "Origin", 0, ids.get(), pos(0, 1, 0),
+                Direction.NORTH, Direction.EAST, PlatformBound.BOTH)).value();
+        MetroPlatform p0Second = reg.commit(reg.planAttachPlatform(
+                s0.station().id(), ids.get(), pos(2, 65, 0),
+                Direction.SOUTH, Direction.EAST, PlatformBound.BOTH)).value();
+        MetroRegistry.PlatformPlaceOutcome s1 = reg.commit(reg.planInsertStation(
+                line.id(), ids.get(), "Mid", 1, ids.get(), pos(10, 65, 0),
+                Direction.NORTH, Direction.EAST, PlatformBound.BOTH)).value();
+        MetroRegistry.PlatformPlaceOutcome s2 = reg.commit(reg.planInsertStation(
+                line.id(), ids.get(), "End", 2, ids.get(), pos(20, 65, 0),
+                Direction.NORTH, Direction.EAST, PlatformBound.BOTH)).value();
+        MetroRouter router = reg.commit(reg.planCreateRouter(
+                ids.get(), line.id(), pos(5, 62, 0), Direction.WEST,
+                Arrays.asList(RouterRule.parse("2N"), RouterRule.empty()))).value();
+
+        long topoBefore = reg.topologyVersion();
+        List<MetroLine> linesRefBefore = reg.lines();
+        List<MetroStation> stationsRefBefore = reg.stations(line.id());
+        List<MetroRouter> routersRefBefore = reg.routers(line.id());
+
+        // Verify zero-allocation primitive lookups at packed key 0L (0,0,0) and normal coords
+        MetroPlatform liveP0 = reg.platform(s0.platform().id());
+        MetroPlatform liveP0Second = reg.platform(p0Second.id());
+        assertEquals(liveP0, reg.platformAtRail(WORLD, 0, 0, 0));
+        assertTrue(reg.hasPlatformAtRail(WORLD, 0, 0, 0));
+        assertEquals(liveP0Second, reg.platformAtRail(WORLD, 2, 64, 0));
+        assertFalse(reg.hasPlatformAtRail(WORLD, 99, 64, 99));
+        assertEquals(router, reg.routerForRail(WORLD, 6, 64, 0, Direction.WEST));
+
+        // Cycle destination on platform at rail (0, 0, 0) without committing yet: pure & immutable!
+        MutationResult<MetroRegistry.DestinationCycleOutcome> planned =
+                reg.planCycleDestination(s0.platform().id(), true);
+        assertEquals(s1.station().id(), reg.platformAtRail(WORLD, 0, 0, 0).selectedDestStationId(),
+                "Uncommitted planCycleDestination must not mutate live registry");
+        assertEquals(s2.station().id(), planned.nextState().platformAtRail(WORLD, 0, 0, 0).selectedDestStationId());
+
+        // Commit destination cycle: topologyVersion and unchanged lists stay identical (fast path!)
+        reg.commit(planned);
+        assertEquals(topoBefore, reg.topologyVersion(), "Destination cycle must not bump topologyVersion");
+        assertTrue(reg.lines() == linesRefBefore, "Fast path must reuse orderedLines list without copying");
+        assertTrue(reg.stations(line.id()) == stationsRefBefore, "Fast path must reuse stations list");
+        assertTrue(reg.routers(line.id()) == routersRefBefore, "Fast path must reuse routers list");
+
+        // All 5 platform indexes (including packed rail lookup at 0L!) reflect the new destination
+        UUID expectedDest = s2.station().id();
+        assertEquals(expectedDest, reg.platform(s0.platform().id()).selectedDestStationId());
+        assertEquals(expectedDest, reg.platformAtSign(pos(0, 1, 0)).selectedDestStationId());
+        assertEquals(expectedDest, reg.platformAtRail(pos(0, 0, 0)).selectedDestStationId());
+        assertEquals(expectedDest, reg.platformAtRail(WORLD, 0, 0, 0).selectedDestStationId());
+        assertEquals(expectedDest, reg.platforms(s0.station().id()).get(0).selectedDestStationId());
+        assertEquals(liveP0Second, reg.platforms(s0.station().id()).get(1));
+
+        // Explicit planSelectDestination on non-zero packed coords also uses fast path
+        reg.commit(reg.planSelectDestination(p0Second.id(), s2.station().id()));
+        assertEquals(topoBefore, reg.topologyVersion());
+        assertEquals(s2.station().id(), reg.platformAtRail(WORLD, 2, 64, 0).selectedDestStationId());
+
+        // Updating router rules DOES bump topologyVersion and updates packed router lookup!
+        reg.commit(reg.planUpdateRouterRules(
+                router.id(), Arrays.asList(RouterRule.parse("1-E"), RouterRule.empty())));
+        assertEquals(topoBefore + 1L, reg.topologyVersion());
+        assertEquals("1-E", reg.routerForRail(WORLD, 6, 64, 0, Direction.WEST).rule(0).format());
+    }
 }

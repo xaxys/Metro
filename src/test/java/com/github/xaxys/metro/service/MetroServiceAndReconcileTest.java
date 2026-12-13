@@ -282,6 +282,7 @@ class MetroServiceAndReconcileTest {
         assertTrue(world.lines(p0)[2].contains("C"));
 
         // p2 is FORWARD terminus -> arrival-only
+        persistence.flush();
         int batchesBefore = storage.applyCalls;
         OperationReport arrivalErr = service.cycleDestination(player, p2);
         assertFalse(arrivalErr.success());
@@ -963,7 +964,7 @@ class MetroServiceAndReconcileTest {
         final Map<UUID, MetroRouter> routers = new HashMap<UUID, MetroRouter>();
         final Map<BlockPos, OpenDoorRecord> doors = new HashMap<BlockPos, OpenDoorRecord>();
         final Map<String, String> meta = new HashMap<String, String>();
-        int applyCalls;
+        volatile int applyCalls;
 
         @Override
         public String backendName() {

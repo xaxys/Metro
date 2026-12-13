@@ -73,6 +73,7 @@ public final class MetroRegistry {
 
     private State state;
     private final RegistrySnapshot asyncSnapshot;
+    private long topologyVersion;
 
     public MetroRegistry() {
         this.state = State.EMPTY;
@@ -80,9 +81,10 @@ public final class MetroRegistry {
         publishAsyncSnapshot();
     }
 
-    private MetroRegistry(State state, RegistrySnapshot asyncSnapshot) {
+    private MetroRegistry(State state, RegistrySnapshot asyncSnapshot, long topologyVersion) {
         this.state = state;
         this.asyncSnapshot = asyncSnapshot;
+        this.topologyVersion = topologyVersion;
     }
 
     /**
@@ -156,6 +158,7 @@ public final class MetroRegistry {
             }
         }
         this.state = builder.build();
+        this.topologyVersion++;
         publishAsyncSnapshot();
     }
 
@@ -165,9 +168,34 @@ public final class MetroRegistry {
      */
     public <T> MutationResult<T> commit(MutationResult<T> result) {
         Objects.requireNonNull(result, "result");
-        this.state = result.nextState().state;
-        publishAsyncSnapshot();
+        State previous = this.state;
+        State next = result.nextState().state;
+        this.state = next;
+        if (!sameSnapshotTopology(previous, next)) {
+            this.topologyVersion++;
+            publishAsyncSnapshot();
+        }
         return result;
+    }
+
+    /**
+     * Monotonically increasing version counter incremented whenever registry topology
+     * (lines, stations, routers, or platform positions/count) changes. Unchanged by
+     * destination cycling so runtime caches can validate topology in O(1).
+     */
+    public long topologyVersion() {
+        return topologyVersion;
+    }
+
+    private static boolean sameSnapshotTopology(State a, State b) {
+        return a.linesById == b.linesById
+                && a.stationsById == b.stationsById
+                && a.stationsByLine == b.stationsByLine
+                && a.routersById == b.routersById
+                && a.platformsById.size() == b.platformsById.size()
+                && a.packedPositionsByWorld == b.packedPositionsByWorld
+                && a.packedSignPositionsByWorld == b.packedSignPositionsByWorld
+                && a.packedSupportPositionsByWorld == b.packedSupportPositionsByWorld;
     }
 
     /**
@@ -302,6 +330,35 @@ public final class MetroRegistry {
         return railPos == null ? null : state.platformByRailPos.get(railPos);
     }
 
+    /**
+     * Zero-allocation primitive lookup for a platform whose rail sits at {@code (worldId, x, y, z)}.
+     */
+    public MetroPlatform platformAtRail(UUID worldId, int x, int y, int z) {
+        if (worldId == null) {
+            return null;
+        }
+        PackedPosMap<MetroPlatform> byWorld = state.platformByPackedRailPos.get(worldId);
+        if (byWorld == null) {
+            return null;
+        }
+        MetroPlatform candidate = byWorld.get(BlockPos.pack(x, y, z));
+        if (candidate != null) {
+            BlockPos rp = candidate.railPos();
+            if (rp.x() == x && rp.y() == y && rp.z() == z) {
+                return candidate;
+            }
+        }
+        if (byWorld.hasCollision) {
+            return state.platformByRailPos.get(new BlockPos(worldId, x, y, z));
+        }
+        return null;
+    }
+
+    /** Zero-allocation check whether any registered platform rail sits at {@code (worldId, x, y, z)}. */
+    public boolean hasPlatformAtRail(UUID worldId, int x, int y, int z) {
+        return platformAtRail(worldId, x, y, z) != null;
+    }
+
     public Collection<MetroPlatform> allPlatforms() {
         return state.platformsById.values();
     }
@@ -349,15 +406,40 @@ public final class MetroRegistry {
         if (railPos == null || incomingFacing == null) {
             return null;
         }
+        return routerForRail(railPos.worldId(), railPos.x(), railPos.y(), railPos.z(), incomingFacing);
+    }
+
+    /**
+     * Zero-allocation primitive lookup for a router controlling {@code (worldId, railX, railY, railZ)}
+     * for carts arriving from {@code incomingFacing}.
+     */
+    public MetroRouter routerForRail(UUID worldId, int railX, int railY, int railZ, Direction incomingFacing) {
+        if (worldId == null || incomingFacing == null) {
+            return null;
+        }
         Direction flatFacing = incomingFacing.flat();
         if (!flatFacing.isCardinal()) {
             return null;
         }
-        MetroRouter router = state.routerBySignPos.get(MetroRouter.signPosForRail(railPos, flatFacing));
-        if (router == null || router.facing() != flatFacing) {
+        PackedPosMap<MetroRouter> byWorld = state.routerByPackedSignPos.get(worldId);
+        if (byWorld == null) {
             return null;
         }
-        return router;
+        int signX = railX + flatFacing.dx();
+        int signY = railY - 2;
+        int signZ = railZ + flatFacing.dz();
+        MetroRouter candidate = byWorld.get(BlockPos.pack(signX, signY, signZ));
+        if (candidate != null) {
+            BlockPos sp = candidate.signPos();
+            if (sp.x() == signX && sp.y() == signY && sp.z() == signZ) {
+                return candidate.facing() == flatFacing ? candidate : null;
+            }
+        }
+        if (byWorld.hasCollision) {
+            MetroRouter fallback = state.routerBySignPos.get(new BlockPos(worldId, signX, signY, signZ));
+            return fallback != null && fallback.facing() == flatFacing ? fallback : null;
+        }
+        return null;
     }
 
     public Collection<MetroRouter> allRouters() {
@@ -993,13 +1075,12 @@ public final class MetroRegistry {
             return new MutationResult<MetroPlatform>(this, platform, RegistryDelta.empty());
         }
         MetroPlatform updated = platform.withSelectedDestStationId(destStationId);
-        StateBuilder builder = new StateBuilder(state);
-        builder.putPlatform(updated);
+        State nextState = state.withUpdatedPlatformDestination(platform, updated);
         RegistryDelta delta = RegistryDelta.builder()
                 .putPlatform(updated)
                 .refreshPlatformSign(updated)
                 .build();
-        return new MutationResult<MetroPlatform>(detached(builder.build()), updated, delta);
+        return new MutationResult<MetroPlatform>(detached(nextState), updated, delta);
     }
 
     /**
@@ -1025,14 +1106,13 @@ public final class MetroRegistry {
             DestinationCycleOutcome outcome = new DestinationCycleOutcome(platform, nextDest, false);
             return new MutationResult<DestinationCycleOutcome>(this, outcome, RegistryDelta.empty());
         }
-        StateBuilder builder = new StateBuilder(state);
-        builder.putPlatform(updated);
+        State nextState = state.withUpdatedPlatformDestination(platform, updated);
         RegistryDelta delta = RegistryDelta.builder()
                 .putPlatform(updated)
                 .refreshPlatformSign(updated)
                 .build();
         DestinationCycleOutcome outcome = new DestinationCycleOutcome(updated, nextDest, true);
-        return new MutationResult<DestinationCycleOutcome>(detached(builder.build()), outcome, delta);
+        return new MutationResult<DestinationCycleOutcome>(detached(nextState), outcome, delta);
     }
 
     /**
@@ -1151,7 +1231,7 @@ public final class MetroRegistry {
     }
 
     private MetroRegistry detached(State nextState) {
-        return new MetroRegistry(nextState, asyncSnapshot);
+        return new MetroRegistry(nextState, asyncSnapshot, topologyVersion);
     }
 
     // -------------------------------------------------------------------------
@@ -1387,9 +1467,11 @@ public final class MetroRegistry {
                 Collections.<UUID, List<MetroPlatform>>emptyMap(),
                 Collections.<BlockPos, MetroPlatform>emptyMap(),
                 Collections.<BlockPos, MetroPlatform>emptyMap(),
+                Collections.<UUID, PackedPosMap<MetroPlatform>>emptyMap(),
                 Collections.<UUID, MetroRouter>emptyMap(),
                 Collections.<UUID, List<MetroRouter>>emptyMap(),
                 Collections.<BlockPos, MetroRouter>emptyMap(),
+                Collections.<UUID, PackedPosMap<MetroRouter>>emptyMap(),
                 Collections.<UUID, Map<Long, Set<BlockPos>>>emptyMap(),
                 Collections.<UUID, Set<Long>>emptyMap(),
                 Collections.<UUID, Set<Long>>emptyMap(),
@@ -1405,9 +1487,11 @@ public final class MetroRegistry {
         final Map<UUID, List<MetroPlatform>> platformsByStation;
         final Map<BlockPos, MetroPlatform> platformBySignPos;
         final Map<BlockPos, MetroPlatform> platformByRailPos;
+        final Map<UUID, PackedPosMap<MetroPlatform>> platformByPackedRailPos;
         final Map<UUID, MetroRouter> routersById;
         final Map<UUID, List<MetroRouter>> routersByLine;
         final Map<BlockPos, MetroRouter> routerBySignPos;
+        final Map<UUID, PackedPosMap<MetroRouter>> routerByPackedSignPos;
         final Map<UUID, Map<Long, Set<BlockPos>>> metroPositionsByChunk;
         final Map<UUID, Set<Long>> packedPositionsByWorld;
         final Map<UUID, Set<Long>> packedSignPositionsByWorld;
@@ -1424,9 +1508,11 @@ public final class MetroRegistry {
                 Map<UUID, List<MetroPlatform>> platformsByStation,
                 Map<BlockPos, MetroPlatform> platformBySignPos,
                 Map<BlockPos, MetroPlatform> platformByRailPos,
+                Map<UUID, PackedPosMap<MetroPlatform>> platformByPackedRailPos,
                 Map<UUID, MetroRouter> routersById,
                 Map<UUID, List<MetroRouter>> routersByLine,
                 Map<BlockPos, MetroRouter> routerBySignPos,
+                Map<UUID, PackedPosMap<MetroRouter>> routerByPackedSignPos,
                 Map<UUID, Map<Long, Set<BlockPos>>> metroPositionsByChunk,
                 Map<UUID, Set<Long>> packedPositionsByWorld,
                 Map<UUID, Set<Long>> packedSignPositionsByWorld,
@@ -1441,13 +1527,78 @@ public final class MetroRegistry {
             this.platformsByStation = platformsByStation;
             this.platformBySignPos = platformBySignPos;
             this.platformByRailPos = platformByRailPos;
+            this.platformByPackedRailPos = platformByPackedRailPos;
             this.routersById = routersById;
             this.routersByLine = routersByLine;
             this.routerBySignPos = routerBySignPos;
+            this.routerByPackedSignPos = routerByPackedSignPos;
             this.metroPositionsByChunk = metroPositionsByChunk;
             this.packedPositionsByWorld = packedPositionsByWorld;
             this.packedSignPositionsByWorld = packedSignPositionsByWorld;
             this.packedSupportPositionsByWorld = packedSupportPositionsByWorld;
+        }
+
+        /**
+         * Lightweight copy-on-write transition when only a single platform's selected destination
+         * changes. Topology, lines, stations, routers, and spatial/chunk indexes are shared
+         * directly by reference with zero copying or sorting.
+         */
+        State withUpdatedPlatformDestination(MetroPlatform previous, MetroPlatform updated) {
+            Map<UUID, MetroPlatform> nextPlatformsById = new HashMap<UUID, MetroPlatform>(platformsById);
+            nextPlatformsById.put(updated.id(), updated);
+
+            Map<BlockPos, MetroPlatform> nextPlatformBySignPos = new HashMap<BlockPos, MetroPlatform>(platformBySignPos);
+            nextPlatformBySignPos.put(updated.signPos(), updated);
+
+            Map<BlockPos, MetroPlatform> nextPlatformByRailPos = new HashMap<BlockPos, MetroPlatform>(platformByRailPos);
+            nextPlatformByRailPos.put(updated.railPos(), updated);
+
+            Map<UUID, List<MetroPlatform>> nextPlatformsByStation =
+                    new HashMap<UUID, List<MetroPlatform>>(platformsByStation);
+            List<MetroPlatform> existingList = platformsByStation.get(updated.stationId());
+            if (existingList != null) {
+                List<MetroPlatform> replacedList = new ArrayList<MetroPlatform>(existingList.size());
+                for (int i = 0; i < existingList.size(); i++) {
+                    MetroPlatform entry = existingList.get(i);
+                    replacedList.add(entry.id().equals(updated.id()) ? updated : entry);
+                }
+                nextPlatformsByStation.put(updated.stationId(), Collections.unmodifiableList(replacedList));
+            }
+
+            Map<UUID, PackedPosMap<MetroPlatform>> nextPackedRail = platformByPackedRailPos;
+            UUID railWorldId = updated.railPos().worldId();
+            PackedPosMap<MetroPlatform> worldPacked = platformByPackedRailPos.get(railWorldId);
+            if (worldPacked != null) {
+                PackedPosMap<MetroPlatform> updatedWorldPacked =
+                        worldPacked.withReplacedValue(updated.railPos().packed(), previous, updated);
+                if (updatedWorldPacked != worldPacked) {
+                    Map<UUID, PackedPosMap<MetroPlatform>> copyPacked =
+                            new HashMap<UUID, PackedPosMap<MetroPlatform>>(platformByPackedRailPos);
+                    copyPacked.put(railWorldId, updatedWorldPacked);
+                    nextPackedRail = Collections.unmodifiableMap(copyPacked);
+                }
+            }
+
+            return new State(
+                    linesById,
+                    lineByName,
+                    orderedLines,
+                    stationsById,
+                    stationsByLine,
+                    stationByLineAndName,
+                    Collections.unmodifiableMap(nextPlatformsById),
+                    Collections.unmodifiableMap(nextPlatformsByStation),
+                    Collections.unmodifiableMap(nextPlatformBySignPos),
+                    Collections.unmodifiableMap(nextPlatformByRailPos),
+                    nextPackedRail,
+                    routersById,
+                    routersByLine,
+                    routerBySignPos,
+                    routerByPackedSignPos,
+                    metroPositionsByChunk,
+                    packedPositionsByWorld,
+                    packedSignPositionsByWorld,
+                    packedSupportPositionsByWorld);
         }
     }
 
@@ -1774,6 +1925,20 @@ public final class MetroRegistry {
                 finalPackedSupportIndex = freezePacked(mutablePackedSupports);
             }
 
+            Map<UUID, PackedPosMap<MetroPlatform>> finalPlatformByPackedRail;
+            if (!spatialDirty && dirtyStationPlatforms.isEmpty() && base != null) {
+                finalPlatformByPackedRail = base.platformByPackedRailPos;
+            } else {
+                finalPlatformByPackedRail = buildPackedByWorld(platformByRailPos);
+            }
+
+            Map<UUID, PackedPosMap<MetroRouter>> finalRouterByPackedSign;
+            if (!spatialDirty && dirtyLineRouters.isEmpty() && base != null) {
+                finalRouterByPackedSign = base.routerByPackedSignPos;
+            } else {
+                finalRouterByPackedSign = buildPackedByWorld(routerBySignPos);
+            }
+
             return new State(
                     Collections.unmodifiableMap(linesById),
                     Collections.unmodifiableMap(lineByName),
@@ -1785,13 +1950,37 @@ public final class MetroRegistry {
                     Collections.unmodifiableMap(finalPlatformsByStation),
                     Collections.unmodifiableMap(platformBySignPos),
                     Collections.unmodifiableMap(platformByRailPos),
+                    finalPlatformByPackedRail,
                     Collections.unmodifiableMap(routersById),
                     Collections.unmodifiableMap(finalRoutersByLine),
                     Collections.unmodifiableMap(routerBySignPos),
+                    finalRouterByPackedSign,
                     finalChunkIndex,
                     finalPackedIndex,
                     finalPackedSignIndex,
                     finalPackedSupportIndex);
+        }
+
+        private static <V> Map<UUID, PackedPosMap<V>> buildPackedByWorld(Map<BlockPos, V> source) {
+            if (source.isEmpty()) {
+                return Collections.emptyMap();
+            }
+            Map<UUID, List<Map.Entry<BlockPos, V>>> grouped =
+                    new HashMap<UUID, List<Map.Entry<BlockPos, V>>>();
+            for (Map.Entry<BlockPos, V> entry : source.entrySet()) {
+                UUID worldId = entry.getKey().worldId();
+                List<Map.Entry<BlockPos, V>> list = grouped.get(worldId);
+                if (list == null) {
+                    list = new ArrayList<Map.Entry<BlockPos, V>>();
+                    grouped.put(worldId, list);
+                }
+                list.add(entry);
+            }
+            Map<UUID, PackedPosMap<V>> result = new HashMap<UUID, PackedPosMap<V>>(grouped.size());
+            for (Map.Entry<UUID, List<Map.Entry<BlockPos, V>>> entry : grouped.entrySet()) {
+                result.put(entry.getKey(), PackedPosMap.build(entry.getValue()));
+            }
+            return Collections.unmodifiableMap(result);
         }
 
         private static Map<UUID, Set<Long>> freezePacked(Map<UUID, Set<Long>> mutable) {
@@ -1830,6 +2019,119 @@ public final class MetroRegistry {
             }
             set.add(pos);
             addPacked(packedIndex, pos);
+        }
+    }
+
+    /**
+     * Compact immutable open-addressed primitive {@code long -> V} map keyed by
+     * {@link BlockPos#pack(int, int, int)} for zero-allocation hot-path lookups.
+     */
+    private static final class PackedPosMap<V> {
+        private final long[] keys;
+        private final Object[] values;
+        private final int mask;
+        private final V zeroValue;
+        final boolean hasCollision;
+
+        private PackedPosMap(long[] keys, Object[] values, V zeroValue, boolean hasCollision) {
+            this.keys = keys;
+            this.values = values;
+            this.mask = keys.length - 1;
+            this.zeroValue = zeroValue;
+            this.hasCollision = hasCollision;
+        }
+
+        static <V> PackedPosMap<V> build(List<Map.Entry<BlockPos, V>> entries) {
+            int size = entries.size();
+            int capacity = 4;
+            int minCap = Math.max(4, size * 2 + 1);
+            while (capacity < minCap) {
+                capacity <<= 1;
+            }
+            long[] keys = new long[capacity];
+            Object[] values = new Object[capacity];
+            int mask = capacity - 1;
+            V zeroVal = null;
+            boolean hasZero = false;
+            boolean collision = false;
+
+            for (int i = 0; i < size; i++) {
+                Map.Entry<BlockPos, V> entry = entries.get(i);
+                long packed = entry.getKey().packed();
+                V val = entry.getValue();
+                if (packed == 0L) {
+                    if (hasZero) {
+                        collision = true;
+                    } else {
+                        hasZero = true;
+                        zeroVal = val;
+                    }
+                    continue;
+                }
+                int slot = mix(packed) & mask;
+                while (true) {
+                    long existing = keys[slot];
+                    if (existing == 0L) {
+                        keys[slot] = packed;
+                        values[slot] = val;
+                        break;
+                    }
+                    if (existing == packed) {
+                        collision = true;
+                        break;
+                    }
+                    slot = (slot + 1) & mask;
+                }
+            }
+            return new PackedPosMap<V>(keys, values, zeroVal, collision);
+        }
+
+        @SuppressWarnings("unchecked")
+        V get(long packedKey) {
+            if (packedKey == 0L) {
+                return zeroValue;
+            }
+            int slot = mix(packedKey) & mask;
+            while (true) {
+                long k = keys[slot];
+                if (k == 0L) {
+                    return null;
+                }
+                if (k == packedKey) {
+                    return (V) values[slot];
+                }
+                slot = (slot + 1) & mask;
+            }
+        }
+
+        PackedPosMap<V> withReplacedValue(long packedKey, V expectedOld, V replacement) {
+            if (packedKey == 0L) {
+                if (zeroValue != null && zeroValue.equals(expectedOld)) {
+                    return new PackedPosMap<V>(keys, values, replacement, hasCollision);
+                }
+                return this;
+            }
+            int slot = mix(packedKey) & mask;
+            while (true) {
+                long k = keys[slot];
+                if (k == 0L) {
+                    return this;
+                }
+                if (k == packedKey) {
+                    if (values[slot] != null && values[slot].equals(expectedOld)) {
+                        Object[] nextValues = values.clone();
+                        nextValues[slot] = replacement;
+                        return new PackedPosMap<V>(keys, nextValues, zeroValue, hasCollision);
+                    }
+                    return this;
+                }
+                slot = (slot + 1) & mask;
+            }
+        }
+
+        private static int mix(long key) {
+            long h = key * 0x9E3779B97F4A7C15L;
+            return (int) (h ^ (h >>> 32));
         }
     }
 }

@@ -4,6 +4,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 import org.bukkit.Location;
+import org.bukkit.block.data.Rail;
 import org.bukkit.entity.Minecart;
 
 import com.github.xaxys.metro.model.BlockPos;
@@ -42,6 +43,34 @@ public final class ActiveTrip {
     private int stallTicks;
     private long lastStallCountedTick;
     private SchedulerAdapter.ScheduledHandle idleTimeoutHandle;
+
+    // Hot-path VehicleMoveEvent primitive caches (zero allocations on steady ticks).
+    private boolean hasProcessedBlock;
+    private UUID lastProcessedWorldId;
+    private int lastProcessedBlockX;
+    private int lastProcessedBlockY;
+    private int lastProcessedBlockZ;
+    private boolean cachedPoweredBoost;
+    private double cachedTargetSpeed;
+    private double cachedLineSpeed;
+
+    private boolean hasBoundaryBlock;
+    private UUID lastBoundaryWorldId;
+    private int lastBoundaryX;
+    private int lastBoundaryY;
+    private int lastBoundaryZ;
+
+    private boolean lookaheadCached;
+    private UUID lookaheadWorldId;
+    private int lookaheadRailX;
+    private int lookaheadRailY;
+    private int lookaheadRailZ;
+    private Direction lookaheadDirection;
+    private Rail.Shape lookaheadShape;
+    private int lookaheadFlatLength;
+    private int lookaheadMax;
+    private int lookaheadDestIndex;
+    private long lookaheadTopologyVersion;
 
     public ActiveTrip(
             Minecart cart,
@@ -204,11 +233,167 @@ public final class ActiveTrip {
     }
 
     public BlockPos lastBlockPos() {
+        if (lastBlockPos == null && hasBoundaryBlock && lastBoundaryWorldId != null) {
+            lastBlockPos = new BlockPos(lastBoundaryWorldId, lastBoundaryX, lastBoundaryY, lastBoundaryZ);
+        }
         return lastBlockPos;
     }
 
     public void setLastBlockPos(BlockPos lastBlockPos) {
         this.lastBlockPos = lastBlockPos;
+        if (lastBlockPos != null) {
+            this.hasBoundaryBlock = true;
+            this.lastBoundaryWorldId = lastBlockPos.worldId();
+            this.lastBoundaryX = lastBlockPos.x();
+            this.lastBoundaryY = lastBlockPos.y();
+            this.lastBoundaryZ = lastBlockPos.z();
+        } else {
+            this.hasBoundaryBlock = false;
+            this.lastBoundaryWorldId = null;
+        }
+    }
+
+    boolean matchesLastBoundaryBlock(UUID worldId, int x, int y, int z) {
+        return hasBoundaryBlock
+                && lastBoundaryX == x
+                && lastBoundaryY == y
+                && lastBoundaryZ == z
+                && worldId != null
+                && worldId.equals(lastBoundaryWorldId);
+    }
+
+    void setLastBoundaryBlock(UUID worldId, int x, int y, int z) {
+        this.lastBlockPos = null;
+        this.hasBoundaryBlock = worldId != null;
+        this.lastBoundaryWorldId = worldId;
+        this.lastBoundaryX = x;
+        this.lastBoundaryY = y;
+        this.lastBoundaryZ = z;
+    }
+
+    boolean matchesProcessedBlock(UUID worldId, int x, int y, int z) {
+        return hasProcessedBlock
+                && lastProcessedBlockX == x
+                && lastProcessedBlockY == y
+                && lastProcessedBlockZ == z
+                && worldId != null
+                && worldId.equals(lastProcessedWorldId);
+    }
+
+    void recordProcessedBlock(
+            UUID worldId,
+            int x,
+            int y,
+            int z,
+            boolean poweredBoost,
+            double targetSpeed,
+            double lineSpeed) {
+        this.hasProcessedBlock = worldId != null;
+        this.lastProcessedWorldId = worldId;
+        this.lastProcessedBlockX = x;
+        this.lastProcessedBlockY = y;
+        this.lastProcessedBlockZ = z;
+        this.cachedPoweredBoost = poweredBoost;
+        this.cachedTargetSpeed = targetSpeed;
+        this.cachedLineSpeed = lineSpeed;
+    }
+
+    boolean hasCachedPoweredBoost() {
+        return cachedPoweredBoost;
+    }
+
+    double cachedTargetSpeed() {
+        return cachedTargetSpeed;
+    }
+
+    double cachedLineSpeed() {
+        return cachedLineSpeed;
+    }
+
+    void invalidateProcessedBlock() {
+        this.hasProcessedBlock = false;
+        this.cachedPoweredBoost = false;
+    }
+
+    /**
+     * Checks whether the cached straightaway lookahead can be advanced incrementally to
+     * {@code (worldId, railX, railY, railZ)} along {@code dir}. Returns the strictly positive step
+     * count {@code 1..lookaheadFlatLength} when reusable, or {@code -1} on cache miss.
+     */
+    int tryComputeCachedLookaheadSteps(
+            UUID worldId,
+            int railX,
+            int railY,
+            int railZ,
+            Direction dir,
+            Rail.Shape shape,
+            int maxLookahead,
+            int destIndex,
+            long topologyVersion) {
+        if (!lookaheadCached
+                || dir != lookaheadDirection
+                || shape != lookaheadShape
+                || maxLookahead != lookaheadMax
+                || destIndex != lookaheadDestIndex
+                || topologyVersion != lookaheadTopologyVersion
+                || worldId == null
+                || !worldId.equals(lookaheadWorldId)) {
+            return -1;
+        }
+        int dx = dir.dx();
+        int dy = dir.dy();
+        int dz = dir.dz();
+        int steps;
+        if (dx != 0) {
+            int diff = railX - lookaheadRailX;
+            steps = dx > 0 ? diff : -diff;
+        } else if (dz != 0) {
+            int diff = railZ - lookaheadRailZ;
+            steps = dz > 0 ? diff : -diff;
+        } else {
+            return -1;
+        }
+        if (steps < 1 || steps > lookaheadFlatLength) {
+            return -1;
+        }
+        if (lookaheadRailX + steps * dx != railX
+                || lookaheadRailY + steps * dy != railY
+                || lookaheadRailZ + steps * dz != railZ) {
+            return -1;
+        }
+        return steps;
+    }
+
+    int cachedLookaheadFlatLength() {
+        return lookaheadFlatLength;
+    }
+
+    void cacheLookahead(
+            UUID worldId,
+            int railX,
+            int railY,
+            int railZ,
+            Direction dir,
+            Rail.Shape shape,
+            int flatLength,
+            int maxLookahead,
+            int destIndex,
+            long topologyVersion) {
+        this.lookaheadCached = worldId != null && dir != null && shape != null;
+        this.lookaheadWorldId = worldId;
+        this.lookaheadRailX = railX;
+        this.lookaheadRailY = railY;
+        this.lookaheadRailZ = railZ;
+        this.lookaheadDirection = dir;
+        this.lookaheadShape = shape;
+        this.lookaheadFlatLength = flatLength;
+        this.lookaheadMax = maxLookahead;
+        this.lookaheadDestIndex = destIndex;
+        this.lookaheadTopologyVersion = topologyVersion;
+    }
+
+    void invalidateLookaheadCache() {
+        this.lookaheadCached = false;
     }
 
     public Location lastWatchdogLocation() {
@@ -261,9 +446,11 @@ public final class ActiveTrip {
         this.riderId = Objects.requireNonNull(riderId, "riderId");
         this.waitingPlatformId = null;
         this.currentDirection = launchDirection;
-        this.lastBlockPos = initialBlockPos;
+        setLastBlockPos(initialBlockPos);
         this.lastWatchdogLocation = initialLocation == null ? null : initialLocation.clone();
         this.stallTicks = 0;
+        invalidateProcessedBlock();
+        invalidateLookaheadCache();
         cancelIdleTimeout();
     }
 
@@ -273,6 +460,8 @@ public final class ActiveTrip {
         this.arrivedPlatformId = platformId;
         this.currentDirection = null;
         this.stallTicks = 0;
+        invalidateProcessedBlock();
+        invalidateLookaheadCache();
     }
 
     /** Marks the trip as ended (idempotent). Returns true on the first transition to ended. */

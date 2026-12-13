@@ -10,8 +10,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.SortedMap;
 
@@ -371,6 +373,96 @@ class BitcaskStoreTest {
         try (BitcaskStore reopened = BitcaskStore.open(wal)) {
             assertArrayEquals(utf8("v2"), reopened.get("L:1"));
             assertArrayEquals(utf8("after-failed-compact"), reopened.get("L:2"));
+        }
+    }
+
+    @Test
+    void bufferedCompactionAndReplayHandlesTwoThousandKeysLargeFramesAndBoundaryRecovery() throws IOException {
+        Path wal = tempDir.resolve("buffered-2k.wal");
+        byte[] largePayload = new byte[BitcaskStore.IO_BUFFER_SIZE + 8192]; // > 64 KB single frame!
+        for (int i = 0; i < largePayload.length; i++) {
+            largePayload[i] = (byte) ((i * 31 + 7) & 0xFF);
+        }
+
+        // 1. Write 2,000 keys + overwrite 1,000 + delete 500 + write >64KB frame, then compact!
+        List<Mutation> batch1 = new ArrayList<Mutation>(2001);
+        for (int i = 0; i < 2000; i++) {
+            batch1.add(Mutation.put("P:key-" + i, utf8("initial-payload-value-number-" + i + "-padding-0123456789")));
+        }
+        batch1.add(Mutation.put("BIG:frame", largePayload));
+
+        List<Mutation> batch2 = new ArrayList<Mutation>(1500);
+        for (int i = 0; i < 1000; i++) {
+            batch2.add(Mutation.put("P:key-" + i, utf8("updated-payload-value-number-" + i + "-padding-abcdefghij")));
+        }
+        for (int i = 1500; i < 2000; i++) {
+            batch2.add(Mutation.delete("P:key-" + i));
+        }
+
+        long compactedSize;
+        try (BitcaskStore store = BitcaskStore.open(wal)) {
+            store.write(batch1);
+            store.write(batch2);
+            long beforeCompact = store.fileSize();
+            assertTrue(beforeCompact > BitcaskStore.IO_BUFFER_SIZE * 3L,
+                    "Test WAL must span multiple 64KB buffer boundaries");
+            store.compact();
+            compactedSize = store.fileSize();
+            assertTrue(compactedSize < beforeCompact, "Buffered compaction must shrink dead frames");
+            assertEquals(1501, store.keyCount());
+        }
+
+        // 2. Buffered replay across multiple 64KB boundaries & >64KB frame restores exact state!
+        try (BitcaskStore reopened = BitcaskStore.open(wal)) {
+            assertEquals(RecoveryReport.Reason.NONE, reopened.recoveryReport().reason());
+            assertEquals(1501, reopened.keyCount());
+            assertArrayEquals(largePayload, reopened.get("BIG:frame"));
+            for (int i = 0; i < 1000; i++) {
+                assertArrayEquals(utf8("updated-payload-value-number-" + i + "-padding-abcdefghij"),
+                        reopened.get("P:key-" + i));
+            }
+            for (int i = 1000; i < 1500; i++) {
+                assertArrayEquals(utf8("initial-payload-value-number-" + i + "-padding-0123456789"),
+                        reopened.get("P:key-" + i));
+            }
+            for (int i = 1500; i < 2000; i++) {
+                assertNull(reopened.get("P:key-" + i));
+            }
+
+            // Append one more tx and then tear it past the 64KB boundary
+            reopened.put("P:torn", utf8("should-be-dropped-when-truncated"));
+        }
+
+        long afterTornAppend = Files.size(wal);
+        try (FileChannel ch = FileChannel.open(wal, StandardOpenOption.WRITE)) {
+            ch.truncate(afterTornAppend - 10L);
+        }
+        try (BitcaskStore recovered = BitcaskStore.open(wal)) {
+            assertEquals(RecoveryReport.Reason.TORN_TAIL, recovered.recoveryReport().reason());
+            assertEquals(compactedSize, recovered.fileSize());
+            assertNull(recovered.get("P:torn"));
+            assertArrayEquals(largePayload, recovered.get("BIG:frame"));
+            assertEquals(1501, recovered.keyCount());
+
+            // Now append a valid frame and flip a payload byte to verify CRC recovery past 64KB
+            recovered.put("P:corrupt", utf8("will-be-corrupted"));
+        }
+
+        long afterCorruptAppend = Files.size(wal);
+        try (FileChannel ch = FileChannel.open(wal, StandardOpenOption.READ, StandardOpenOption.WRITE)) {
+            ByteBuffer one = ByteBuffer.allocate(1);
+            long flipPos = afterCorruptAppend - BitcaskStore.FRAME_HEADER_SIZE - 2L;
+            ch.read(one, flipPos);
+            one.flip();
+            one.put(0, (byte) (one.get(0) ^ 0x55));
+            ch.write(one, flipPos);
+        }
+        try (BitcaskStore recovered = BitcaskStore.open(wal)) {
+            assertEquals(RecoveryReport.Reason.CORRUPT, recovered.recoveryReport().reason());
+            assertTrue(recovered.recoveryReport().corruptBackupFile() != null);
+            assertEquals(compactedSize, recovered.fileSize());
+            assertNull(recovered.get("P:corrupt"));
+            assertEquals(1501, recovered.keyCount());
         }
     }
 

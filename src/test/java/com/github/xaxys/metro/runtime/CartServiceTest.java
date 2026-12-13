@@ -833,6 +833,116 @@ class CartServiceTest {
                 "Curved router at distance 3 must be switched in the SAME tick after boosting 0.4 -> 3.5");
     }
 
+    @Test
+    void subBlockFastExitAndIncrementalLookaheadMatchFullScanAndDetectMidRunBrakeRail() {
+        // Count world.getBlockAt lookups cleanly to verify sub-block fast-exit & O(1) frontier cache!
+        AtomicInteger blockLookupCount = new AtomicInteger(0);
+        when(world.getBlockAt(anyInt(), anyInt(), anyInt())).thenAnswer(inv -> {
+            blockLookupCount.incrementAndGet();
+            BlockPos pos = new BlockPos(WORLD_ID, inv.getArgument(0), inv.getArgument(1), inv.getArgument(2));
+            Block existing = blocks.get(pos);
+            return existing != null ? existing : mockBlock(pos.x(), pos.y(), pos.z(), Material.AIR, mock(BlockData.class));
+        });
+
+        Player rider = mockPlayer("Speedy", true);
+        MockCart cart = installSpawnedCart();
+        assertTrue(cartService.spawnAtPlatform(rider, platA));
+        cart.passengers.add(rider);
+        cartService.onVehicleEnter(new VehicleEnterEvent(cart.mock, rider));
+
+        // 1. Enter x=2 -> initial full scan runs and populates straightaway lookahead cache
+        cart.velocity = new Vector(0.4, 0.0, 0.0);
+        cartService.onVehicleMove(new VehicleMoveEvent(
+                cart.mock, new Location(world, 1.8, 64.0, 0.5), new Location(world, 2.2, 64.0, 0.5)));
+        double expectedAt2 = CartPhysics.computeTargetSpeed(
+                CartPhysics.computeReadOnlyLookahead(
+                        world, new BlockPos(WORLD_ID, 2, 64, 0), Rail.Shape.EAST_WEST, Direction.EAST,
+                        line.id(), stC.id(), stC.index(), 15, registry, BlockCompat.createDefault()),
+                line.speed(), Direction.EAST, configRef.get().cart());
+        assertEquals(expectedAt2, cart.maxSpeed, 1e-9);
+
+        // 2. Three sub-block micro-moves inside x=2 must issue ZERO world.getBlockAt calls!
+        blockLookupCount.set(0);
+        cartService.onVehicleMove(new VehicleMoveEvent(
+                cart.mock, new Location(world, 2.2, 64.0, 0.5), new Location(world, 2.45, 64.0, 0.5)));
+        cartService.onVehicleMove(new VehicleMoveEvent(
+                cart.mock, new Location(world, 2.45, 64.0, 0.5), new Location(world, 2.7, 64.0, 0.5)));
+        cartService.onVehicleMove(new VehicleMoveEvent(
+                cart.mock, new Location(world, 2.7, 64.0, 0.5), new Location(world, 2.9, 64.0, 0.5)));
+        assertEquals(0, blockLookupCount.get(),
+                "Sub-block micro-moves inside an already-processed block must perform ZERO block lookups");
+
+        // 3. Advance block-by-block from x=3 to x=18: verify exact speed parity & O(1) lookup savings!
+        int incrementalLookupsTotal = 0;
+        for (int x = 3; x <= 18; x++) {
+            blockLookupCount.set(0);
+            cartService.onVehicleMove(new VehicleMoveEvent(
+                    cart.mock,
+                    new Location(world, x - 0.1, 64.0, 0.5),
+                    new Location(world, x + 0.1, 64.0, 0.5)));
+            incrementalLookupsTotal += blockLookupCount.get();
+
+            int referenceLookahead = CartPhysics.computeReadOnlyLookahead(
+                    world, new BlockPos(WORLD_ID, x, 64, 0), Rail.Shape.EAST_WEST, Direction.EAST,
+                    line.id(), stC.id(), stC.index(), 15, registry, BlockCompat.createDefault());
+            double expectedSpeed = CartPhysics.computeTargetSpeed(
+                    referenceLookahead, line.speed(), Direction.EAST, configRef.get().cart());
+            assertEquals(expectedSpeed, cart.maxSpeed, 1e-9,
+                    "Incremental lookahead speed must match full scan exactly at x=" + x);
+        }
+        // Full scan over x=3..18 would inspect 16 current blocks + ~153 lookahead blocks (~169 lookups);
+        // contiguous braking band (bufferLength=3) + 1 frontier probe inspects <= 85 total!
+        assertTrue(incrementalLookupsTotal <= 85,
+                "Incremental lookahead should drastically reduce block lookups, got " + incrementalLookupsTotal);
+        // Intermediate station Beta at x=10 must still have announced once with bell sound!
+        assertEquals(1, actionBars.size(), "Intermediate station Beta must announce once");
+        verify(rider, times(1)).playSound(any(Location.class), eq(CartService.BELL_SOUND_KEY), anyFloat(), anyFloat());
+
+        // 4. Mid-run obstacle at d=2 (inside bufferLength=3) at steps=1 must be caught immediately!
+        cartService.cancelTripsForLine(line.id());
+        MockCart cart2 = installSpawnedCart();
+        assertTrue(cartService.spawnAtPlatform(rider, platA));
+        cart2.passengers.add(rider);
+        cartService.onVehicleEnter(new VehicleEnterEvent(cart2.mock, rider));
+        cart2.velocity = new Vector(0.4, 0.0, 0.0);
+        cartService.onVehicleMove(new VehicleMoveEvent(
+                cart2.mock, new Location(world, 2.8, 64.0, 0.5), new Location(world, 3.2, 64.0, 0.5)));
+        assertEquals(line.speed(), cart2.maxSpeed, 1e-9);
+
+        // Flip OFF powered rail at x=6 (d=2 from x=4, interior of bufferLength=3)
+        putPoweredRail(6, 64, 0, Rail.Shape.EAST_WEST, false);
+        cartService.onVehicleMove(new VehicleMoveEvent(
+                cart2.mock, new Location(world, 3.8, 64.0, 0.5), new Location(world, 4.2, 64.0, 0.5)));
+        assertEquals(CartConfig.DEFAULT_SPEED, cart2.maxSpeed, 1e-9,
+                "Mid-run unpowered brake rail at d=2 inside bufferLength must decelerate immediately");
+
+        // 5. High-speed steps=2 (speed=2.0) moving x=0 -> 2 -> 4 with mid-run brake rail at x=6!
+        putPoweredRail(6, 64, 0, Rail.Shape.EAST_WEST, true);
+        registry.commit(registry.planSetLineSpeed(line.id(), 2.0, 2.0));
+        cartService.cancelTripsForLine(line.id());
+        MockCart cart3 = installSpawnedCart();
+        assertTrue(cartService.spawnAtPlatform(rider, platA));
+        cart3.passengers.add(rider);
+        cartService.onVehicleEnter(new VehicleEnterEvent(cart3.mock, rider));
+        cart3.velocity = new Vector(2.0, 0.0, 0.0);
+        // Prime cache at x=0 (lookahead sees 1..15)
+        cartService.onVehicleMove(new VehicleMoveEvent(
+                cart3.mock, new Location(world, 0.1, 64.0, 0.5), new Location(world, 0.5, 64.0, 0.5)));
+        assertEquals(2.0, cart3.maxSpeed, 1e-9);
+
+        // Advance steps=2 to x=2 while x=6 is still powered
+        cartService.onVehicleMove(new VehicleMoveEvent(
+                cart3.mock, new Location(world, 0.5, 64.0, 0.5), new Location(world, 2.5, 64.0, 0.5)));
+        assertEquals(2.0, cart3.maxSpeed, 1e-9);
+
+        // Now flip OFF powered rail at x=6 (d=2 from x=4) and advance steps=2 from x=2 -> x=4!
+        putPoweredRail(6, 64, 0, Rail.Shape.EAST_WEST, false);
+        cartService.onVehicleMove(new VehicleMoveEvent(
+                cart3.mock, new Location(world, 2.5, 64.0, 0.5), new Location(world, 4.5, 64.0, 0.5)));
+        assertEquals(CartConfig.DEFAULT_SPEED, cart3.maxSpeed, 1e-9,
+                "steps=2 move x=2->4 must catch mid-run brake rail at x=6 via contiguous braking band");
+    }
+
     private void setCartConfig(CartConfig cartConfig) {
         MetroConfig base = configRef.get();
         configRef.set(new MetroConfig(

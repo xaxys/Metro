@@ -39,6 +39,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Handler;
 import java.util.logging.Level;
@@ -411,6 +412,135 @@ class StorageFactoryAndExecutorTest {
         // Calling flush() after close throws storage.error.executor-shutdown
         StorageException ex = assertThrows(StorageException.class, executor::flush);
         assertEquals("storage.error.executor-shutdown", ex.errorKey());
+    }
+
+    @Test
+    void persistenceExecutorGroupCommitsCoalescesPlatformUpdatesPreservesDeleteBarriersAndIsolatesErrors()
+            throws Exception {
+        UUID worldId = UUID.randomUUID();
+        MetroLine line = new MetroLine(UUID.randomUUID(), "GroupLine", LineMode.NORMAL, 1.0d, null);
+        MetroStation st1 = new MetroStation(UUID.randomUUID(), line.id(), 0, "S1");
+        MetroStation st2 = new MetroStation(UUID.randomUUID(), line.id(), 1, "S2");
+        MetroStation st3 = new MetroStation(UUID.randomUUID(), line.id(), 2, "S3");
+        MetroStation st4 = new MetroStation(UUID.randomUUID(), line.id(), 3, "S4");
+        MetroPlatform plat1 = new MetroPlatform(
+                UUID.randomUUID(), st1.id(), 1, new BlockPos(worldId, 1, 65, 1),
+                Direction.NORTH, Direction.EAST, PlatformBound.BOTH, st2.id());
+        MetroPlatform plat2 = new MetroPlatform(
+                UUID.randomUUID(), st1.id(), 2, new BlockPos(worldId, 2, 65, 1),
+                Direction.NORTH, Direction.EAST, PlatformBound.BOTH, st2.id());
+
+        final CountDownLatch firstInApply = new CountDownLatch(1);
+        final CountDownLatch releaseFirst = new CountDownLatch(1);
+        final List<List<StorageOp>> recordedApplies = Collections.synchronizedList(new ArrayList<List<StorageOp>>());
+        final AtomicInteger applyCount = new AtomicInteger(0);
+        final AtomicBoolean failNextGroup = new AtomicBoolean(false);
+        final UUID badPlatformId = UUID.randomUUID();
+
+        MetroStorage recordingStorage = new MetroStorage() {
+            @Override
+            public String backendName() {
+                return "recording-group-test";
+            }
+
+            @Override
+            public StorageSnapshot loadAll() {
+                return StorageSnapshot.empty();
+            }
+
+            @Override
+            public void apply(List<StorageOp> ops) throws StorageException {
+                int call = applyCount.incrementAndGet();
+                if (call == 1) {
+                    firstInApply.countDown();
+                    try {
+                        releaseFirst.await(5L, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                if (failNextGroup.get()) {
+                    for (StorageOp op : ops) {
+                        if (op.kind() == StorageOp.Kind.DELETE_PLATFORM && badPlatformId.equals(op.entityId())) {
+                            throw new StorageException("storage.error.simulated-bad-batch");
+                        }
+                    }
+                }
+                recordedApplies.add(new ArrayList<StorageOp>(ops));
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+
+        try (PersistenceExecutor executor = new PersistenceExecutor(recordingStorage, StorageLogger.NOOP)) {
+            // Submit batch 1 and hold the worker thread inside apply() while 5 more batches queue up.
+            CompletableFuture<Void> f1 = executor.submit(Collections.singletonList(StorageOp.putLine(line)));
+            assertTrue(firstInApply.await(2L, TimeUnit.SECONDS));
+
+            CompletableFuture<Void> f2 = executor.submit(Collections.singletonList(
+                    StorageOp.putPlatform(plat1.withSelectedDestStationId(st2.id()))));
+            CompletableFuture<Void> f3 = executor.submit(Collections.singletonList(
+                    StorageOp.putPlatform(plat1.withSelectedDestStationId(st3.id()))));
+            CompletableFuture<Void> f4 = executor.submit(Collections.singletonList(
+                    StorageOp.putPlatform(plat2.withSelectedDestStationId(st3.id()))));
+            CompletableFuture<Void> f5 = executor.submit(Collections.singletonList(
+                    StorageOp.putPlatform(plat1.withSelectedDestStationId(st4.id()))));
+            CompletableFuture<Void> f6 = executor.submit(Collections.singletonList(
+                    StorageOp.putPlatform(plat1.withSelectedDestStationId(st2.id()))));
+
+            releaseFirst.countDown();
+            executor.flush();
+
+            f1.get();
+            f2.get();
+            f3.get();
+            f4.get();
+            f5.get();
+            f6.get();
+
+            // Batches 2..6 must have group-committed in ONE apply() call with all 4 plat1 updates coalesced to 1!
+            assertEquals(6L, executor.completedBatches());
+            assertEquals(2L, executor.commitCount(), "Batches 2..6 must merge into a single physical commit");
+            assertEquals(2, recordedApplies.size());
+            List<StorageOp> coalescedBatch = recordedApplies.get(1);
+            assertEquals(2, coalescedBatch.size(), "4 PUT_PLATFORM(plat1) ops must coalesce to 1 + 1 plat2 op");
+            assertEquals(plat2.id(), coalescedBatch.get(0).platform().id());
+            assertEquals(plat1.id(), coalescedBatch.get(1).platform().id());
+            assertEquals(st2.id(), coalescedBatch.get(1).platform().selectedDestStationId());
+
+            // Verify coalescing does NOT collapse PUT_PLATFORM across a DELETE_PLATFORM barrier!
+            List<PersistenceExecutor.BatchItem> barrierGroup = Arrays.asList(
+                    new PersistenceExecutor.BatchItem(
+                            Collections.singletonList(StorageOp.putPlatform(plat1.withSelectedDestStationId(st2.id()))),
+                            new CompletableFuture<Void>()),
+                    new PersistenceExecutor.BatchItem(
+                            Collections.singletonList(StorageOp.deletePlatform(plat1.id())),
+                            new CompletableFuture<Void>()),
+                    new PersistenceExecutor.BatchItem(
+                            Collections.singletonList(StorageOp.putPlatform(plat1.withSelectedDestStationId(st4.id()))),
+                            new CompletableFuture<Void>()));
+            List<StorageOp> withBarrier = PersistenceExecutor.coalesceOps(barrierGroup);
+            assertEquals(3, withBarrier.size(), "DELETE_PLATFORM must act as a coalescing barrier");
+            assertEquals(StorageOp.Kind.PUT_PLATFORM, withBarrier.get(0).kind());
+            assertEquals(StorageOp.Kind.DELETE_PLATFORM, withBarrier.get(1).kind());
+            assertEquals(StorageOp.Kind.PUT_PLATFORM, withBarrier.get(2).kind());
+
+            // Verify error isolation: a failing batch inside a group falls back so valid peers still commit!
+            failNextGroup.set(true);
+            CompletableFuture<Void> goodA = executor.submit(Collections.singletonList(StorageOp.putStation(st1)));
+            CompletableFuture<Void> bad = executor.submit(Collections.singletonList(StorageOp.deletePlatform(badPlatformId)));
+            CompletableFuture<Void> goodB = executor.submit(Collections.singletonList(StorageOp.putStation(st2)));
+            executor.flush();
+
+            goodA.get();
+            goodB.get();
+            assertThrows(ExecutionException.class, bad::get);
+            assertEquals(8L, executor.completedBatches());
+            assertEquals(1L, executor.failedBatches());
+            assertEquals("storage.error.simulated-bad-batch", executor.lastErrorKey());
+        }
     }
 
     private static StorageConfig configFor(

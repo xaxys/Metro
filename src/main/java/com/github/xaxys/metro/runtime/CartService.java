@@ -16,10 +16,13 @@ import java.util.logging.Level;
 
 import org.bukkit.Chunk;
 import org.bukkit.Location;
+import org.bukkit.Material;
 import org.bukkit.Server;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.block.data.BlockData;
 import org.bukkit.block.data.Rail;
+import org.bukkit.block.data.type.RedstoneRail;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Minecart;
 import org.bukkit.entity.Player;
@@ -762,41 +765,103 @@ public final class CartService implements TripCancelHook {
         if (world == null) {
             return;
         }
+        UUID worldId = world.getUID();
+        boolean hasSameWorldFromTo = from != null
+                && to != null
+                && from.getWorld() != null
+                && to.getWorld() != null
+                && worldId.equals(from.getWorld().getUID())
+                && worldId.equals(to.getWorld().getUID());
+        int fromX = hasSameWorldFromTo ? from.getBlockX() : 0;
+        int fromY = hasSameWorldFromTo ? from.getBlockY() : 0;
+        int fromZ = hasSameWorldFromTo ? from.getBlockZ() : 0;
+        int toX = hasSameWorldFromTo ? to.getBlockX() : 0;
+        int toY = hasSameWorldFromTo ? to.getBlockY() : 0;
+        int toZ = hasSameWorldFromTo ? to.getBlockZ() : 0;
+        boolean sameBlockMove = hasSameWorldFromTo && fromX == toX && fromY == toY && fromZ == toZ;
 
-        // 1. Swept block segment check: never skip 1-block stations, routers, or boundary checks at speed >= 1.0.
-        List<BlockPos> swept = SweptBlockIterator.sweep(from, to);
+        // 0. Zero-allocation fast-exit for sub-block micro-moves inside an already-processed block.
+        if (sameBlockMove
+                && trip.matchesProcessedBlock(worldId, toX, toY, toZ)
+                && Double.compare(trip.cachedLineSpeed(), line.speed()) == 0) {
+            Vector velocity = cart.getVelocity();
+            double speedMag = vectorLength(velocity);
+            boolean movedEnough = isDisplaced(from, to);
+            if (!Double.isFinite(speedMag) || speedMag < CartPhysics.STALL_SPEED_THRESHOLD || !movedEnough) {
+                int stalled = trip.recordStallObservation(watchdogTick);
+                if (stalled >= config.cart().stallTimeoutTicks()) {
+                    handleStall(cart, trip, rider);
+                }
+                return;
+            }
+            if (watchdogTick == 0L) {
+                trip.resetStall();
+            } else if (trip.stallTicks() >= 2) {
+                trip.invalidateProcessedBlock();
+                trip.invalidateLookaheadCache();
+                cart.setMaxSpeed(CartConfig.DEFAULT_SPEED);
+                return;
+            }
+            if (trip.hasCachedPoweredBoost()) {
+                double targetSpeed = trip.cachedTargetSpeed();
+                if (Math.abs(cart.getMaxSpeed() - targetSpeed) > 1.0e-4
+                        || Math.abs(speedMag - targetSpeed) > 1.0e-4) {
+                    Vector scaled = CartPhysics.computeScaledVelocity(velocity, targetSpeed);
+                    if (scaled != null) {
+                        cart.setMaxSpeed(targetSpeed);
+                        cart.setVelocity(scaled);
+                    } else {
+                        cart.setMaxSpeed(CartConfig.DEFAULT_SPEED);
+                    }
+                }
+            }
+            return;
+        }
+
+        // 1. Swept block segment check: zero-allocation fast path for 0/1-block cardinal moves;
+        // full DDA sweep when moving >1 block/tick so stations, routers, and boundaries are never skipped.
         boolean checkBoundary = config.integration().checkDestinationMove();
-        for (int i = 0; i < swept.size(); i++) {
-            BlockPos pos = swept.get(i);
-            if (checkBoundary && !pos.equals(trip.lastBlockPos())) {
-                trip.setLastBlockPos(pos);
-                Location checkLoc = new Location(world, pos.x() + 0.5, pos.y(), pos.z() + 0.5);
-                if (!protectionGateway.canEnter(rider, checkLoc)) {
-                    handleBoundaryBlocked(cart, trip, rider, from);
+        BiFunction<Block, UUID, Optional<MetroRouter>> adopter =
+                config.migration().adoptLegacyRouters() ? legacyRouterAdopter : null;
+        int manhattan = hasSameWorldFromTo
+                ? Math.abs(toX - fromX) + Math.abs(toY - fromY) + Math.abs(toZ - fromZ)
+                : Integer.MAX_VALUE;
+        if (manhattan == 0) {
+            if (checkBlockBoundaryAndStation(
+                    world, worldId, toX, toY, toZ, checkBoundary, from, cart, trip, rider, line, destination,
+                    config.cart())) {
+                return;
+            }
+        } else if (manhattan == 1) {
+            if (!trip.matchesProcessedBlock(worldId, fromX, fromY, fromZ)) {
+                if (checkBlockBoundaryAndStation(
+                        world, worldId, fromX, fromY, fromZ, checkBoundary, from, cart, trip, rider, line, destination,
+                        config.cart())) {
                     return;
                 }
             }
-
-            MetroPlatform platform = registry.platformAtRail(pos);
-            if (platform == null) {
-                continue;
-            }
-            MetroStation station = registry.station(platform.stationId());
-            if (station == null || !line.id().equals(station.lineId())) {
-                continue;
-            }
-
-            if (station.id().equals(destination.id())) {
-                handleArrival(cart, trip, rider, line, station, platform, config.cart());
+            if (checkBlockBoundaryAndStation(
+                    world, worldId, toX, toY, toZ, checkBoundary, from, cart, trip, rider, line, destination,
+                    config.cart())) {
                 return;
             }
-            if (!station.id().equals(trip.lastAnnouncedStationId())) {
-                handleIntermediateStation(trip, rider, line, station, destination, config.cart());
+            if (toX != fromX || toZ != fromZ) {
+                CartPhysics.switchSingleStepRouter(
+                        world, worldId, toX, toY, toZ, toX - fromX, toZ - fromZ,
+                        line.id(), destination.index(), registry, blockCompat, adopter);
             }
+        } else {
+            List<BlockPos> swept = SweptBlockIterator.sweep(from, to);
+            for (int i = 0; i < swept.size(); i++) {
+                BlockPos pos = swept.get(i);
+                if (checkBlockBoundaryAndStation(
+                        world, pos.worldId(), pos.x(), pos.y(), pos.z(), checkBoundary, from, cart, trip, rider, line,
+                        destination, config.cart())) {
+                    return;
+                }
+            }
+            CartPhysics.switchSweptRouters(world, swept, line.id(), destination.index(), registry, blockCompat, adopter);
         }
-        BiFunction<Block, UUID, Optional<MetroRouter>> adopter =
-                config.migration().adoptLegacyRouters() ? legacyRouterAdopter : null;
-        CartPhysics.switchSweptRouters(world, swept, line.id(), destination.index(), registry, blockCompat, adopter);
 
         // 2. Stall detection: never boost a stalled, halted, or bounced-back cart.
         Vector velocity = cart.getVelocity();
@@ -814,24 +879,46 @@ public final class CartService implements TripCancelHook {
         } else if (trip.stallTicks() >= 2) {
             // Cart failed to make net tick-to-tick progress (for example bounced back by a region boundary);
             // stop boosting and clamp maxSpeed to default to prevent jitter while watchdog counts down.
+            trip.invalidateProcessedBlock();
+            trip.invalidateLookaheadCache();
             cart.setMaxSpeed(CartConfig.DEFAULT_SPEED);
             return;
         }
 
-        // 3. Current rail shape and travel direction.
-        Location currentLoc = to != null ? to : cart.getLocation();
-        Optional<Block> railBlockOpt = blockCompat.getBlockIfLoaded(currentLoc);
-        if (!railBlockOpt.isPresent()) {
+        // 3. Current rail shape and travel direction (single BlockData read, zero BlockPos/Location alloc).
+        int railX;
+        int railY;
+        int railZ;
+        if (hasSameWorldFromTo) {
+            railX = toX;
+            railY = toY;
+            railZ = toZ;
+        } else {
+            Location currentLoc = to != null ? to : cart.getLocation();
+            if (currentLoc == null || currentLoc.getWorld() == null) {
+                return;
+            }
+            world = currentLoc.getWorld();
+            worldId = world.getUID();
+            railX = currentLoc.getBlockX();
+            railY = currentLoc.getBlockY();
+            railZ = currentLoc.getBlockZ();
+        }
+        if (!blockCompat.isChunkLoadedAt(world, railX, railZ)) {
+            trip.invalidateProcessedBlock();
+            trip.invalidateLookaheadCache();
             cart.setMaxSpeed(Math.min(CartConfig.DEFAULT_SPEED, line.speed()));
             return;
         }
-        Block railBlock = railBlockOpt.get();
-        Optional<Rail.Shape> railShapeOpt = blockCompat.getRailShape(railBlock);
-        if (!railShapeOpt.isPresent()) {
+        Block railBlock = world.getBlockAt(railX, railY, railZ);
+        BlockData railData = railBlock.getBlockData();
+        if (!(railData instanceof Rail)) {
+            trip.invalidateProcessedBlock();
+            trip.invalidateLookaheadCache();
             cart.setMaxSpeed(Math.min(CartConfig.DEFAULT_SPEED, line.speed()));
             return;
         }
-        Rail.Shape railShape = railShapeOpt.get();
+        Rail.Shape railShape = ((Rail) railData).getShape();
 
         Direction travelDirection = CartPhysics.resolveTravelDirection(velocity, railShape);
         if (travelDirection == null) {
@@ -842,13 +929,13 @@ public final class CartService implements TripCancelHook {
             updateSnapshotDirection(rider.getUniqueId(), travelDirection);
         }
 
-        BlockPos railPos = new BlockPos(world.getUID(), railBlock.getX(), railBlock.getY(), railBlock.getZ());
-
         // 4. Just-in-time router switching (scaled to current speed, strictly line-scoped).
         double effectiveSwitchSpeed = Math.max(speedMag, cart.getMaxSpeed());
         CartPhysics.switchUpcomingRouters(
                 world,
-                railPos,
+                railX,
+                railY,
+                railZ,
                 railShape,
                 travelDirection,
                 line.id(),
@@ -858,26 +945,38 @@ public final class CartService implements TripCancelHook {
                 blockCompat,
                 adopter);
 
-        // 5. Speed & acceleration (ONLY on active powered POWERED_RAIL, read-only lookahead).
+        // 5. Speed & acceleration (ONLY on active powered POWERED_RAIL, cached O(1)-frontier read-only lookahead).
         if (line.speed() <= CartConfig.DEFAULT_SPEED) {
+            trip.invalidateLookaheadCache();
+            trip.recordProcessedBlock(worldId, railX, railY, railZ, false, line.speed(), line.speed());
             cart.setMaxSpeed(line.speed());
             return;
         }
-        if (!blockCompat.isActivePoweredRail(railBlock)) {
+        boolean activePoweredRail = railBlock.getType() == Material.POWERED_RAIL
+                && railData instanceof RedstoneRail
+                && ((RedstoneRail) railData).isPowered();
+        if (!activePoweredRail) {
+            trip.invalidateLookaheadCache();
+            trip.recordProcessedBlock(worldId, railX, railY, railZ, false, CartConfig.DEFAULT_SPEED, line.speed());
             cart.setMaxSpeed(CartConfig.DEFAULT_SPEED);
             return;
         }
 
         int maxLookahead = config.cart().adjustLength() + config.cart().bufferLength();
-        int flatLength = CartPhysics.computeReadOnlyLookahead(
+        int flatLength = CartPhysics.computeIncrementalLookahead(
+                trip,
                 world,
-                railPos,
+                worldId,
+                railX,
+                railY,
+                railZ,
                 railShape,
                 travelDirection,
                 line.id(),
                 destination.id(),
                 destination.index(),
                 maxLookahead,
+                config.cart().bufferLength(),
                 registry,
                 blockCompat);
 
@@ -890,7 +989,9 @@ public final class CartService implements TripCancelHook {
                     > CartPhysics.computeLinearSwitchLookahead(effectiveSwitchSpeed)) {
                 CartPhysics.switchUpcomingRouters(
                         world,
-                        railPos,
+                        railX,
+                        railY,
+                        railZ,
                         railShape,
                         travelDirection,
                         line.id(),
@@ -900,9 +1001,57 @@ public final class CartService implements TripCancelHook {
                         blockCompat,
                         adopter);
             }
+            trip.recordProcessedBlock(worldId, railX, railY, railZ, true, targetSpeed, line.speed());
         } else {
+            trip.recordProcessedBlock(worldId, railX, railY, railZ, false, CartConfig.DEFAULT_SPEED, line.speed());
             cart.setMaxSpeed(CartConfig.DEFAULT_SPEED);
         }
+    }
+
+    /**
+     * Checks boundary access (when enabled) and station arrival/pass-through at {@code (x, y, z)}
+     * without allocating {@link BlockPos} or {@link Location} on normal non-station blocks.
+     *
+     * @return {@code true} if the trip terminated or arrived and {@link #onVehicleMove} must stop
+     */
+    private boolean checkBlockBoundaryAndStation(
+            World world,
+            UUID worldId,
+            int x,
+            int y,
+            int z,
+            boolean checkBoundary,
+            Location from,
+            Minecart cart,
+            ActiveTrip trip,
+            Player rider,
+            MetroLine line,
+            MetroStation destination,
+            CartConfig cartConfig) {
+        if (checkBoundary && !trip.matchesLastBoundaryBlock(worldId, x, y, z)) {
+            trip.setLastBoundaryBlock(worldId, x, y, z);
+            Location checkLoc = new Location(world, x + 0.5, y, z + 0.5);
+            if (!protectionGateway.canEnter(rider, checkLoc)) {
+                handleBoundaryBlocked(cart, trip, rider, from);
+                return true;
+            }
+        }
+        MetroPlatform platform = registry.platformAtRail(worldId, x, y, z);
+        if (platform == null) {
+            return false;
+        }
+        MetroStation station = registry.station(platform.stationId());
+        if (station == null || !line.id().equals(station.lineId())) {
+            return false;
+        }
+        if (station.id().equals(destination.id())) {
+            handleArrival(cart, trip, rider, line, station, platform, cartConfig);
+            return true;
+        }
+        if (!station.id().equals(trip.lastAnnouncedStationId())) {
+            handleIntermediateStation(trip, rider, line, station, destination, cartConfig);
+        }
+        return false;
     }
 
     private void handleArrival(

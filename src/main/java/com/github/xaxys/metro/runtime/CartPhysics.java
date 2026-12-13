@@ -8,7 +8,9 @@ import java.util.function.BiFunction;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.block.data.BlockData;
 import org.bukkit.block.data.Rail;
+import org.bukkit.block.data.type.RedstoneRail;
 import org.bukkit.util.Vector;
 
 import com.github.xaxys.metro.compat.BlockCompat;
@@ -103,6 +105,10 @@ public final class CartPhysics {
                 || lineId == null || destIndex < 0) {
             return;
         }
+        if (legacyRouterAdopter == null && registry.routers(lineId).isEmpty()) {
+            return;
+        }
+        UUID worldId = world.getUID();
         // Fallback horizontal direction derived from overall swept displacement in case the very
         // first DDA step on a slope is purely vertical (dx == 0, dz == 0, dy != 0).
         Direction fallbackHorizontal = null;
@@ -135,8 +141,40 @@ public final class CartPhysics {
             }
             if (stepDir != null && stepDir.isCardinal()) {
                 trySwitchRouterBlock(
-                        world, curr, stepDir.opposite(), lineId, destIndex, registry, blockCompat, legacyRouterAdopter);
+                        world, worldId, curr.x(), curr.y(), curr.z(),
+                        stepDir.opposite(), lineId, destIndex, registry, blockCompat, legacyRouterAdopter);
             }
+        }
+    }
+
+    /** Zero-allocation single cardinal block-step router check used by {@link CartService}. */
+    static void switchSingleStepRouter(
+            World world,
+            UUID worldId,
+            int toX,
+            int toY,
+            int toZ,
+            int dx,
+            int dz,
+            UUID lineId,
+            int destIndex,
+            MetroRegistry registry,
+            BlockCompat blockCompat,
+            BiFunction<Block, UUID, Optional<MetroRouter>> legacyRouterAdopter) {
+        if (world == null || worldId == null || lineId == null || destIndex < 0) {
+            return;
+        }
+        if (legacyRouterAdopter == null && registry.routers(lineId).isEmpty()) {
+            return;
+        }
+        if ((dx == 0 && dz == 0) || (dx != 0 && dz != 0)) {
+            return;
+        }
+        Direction stepDir = Direction.fromDelta(Integer.compare(dx, 0), 0, Integer.compare(dz, 0));
+        if (stepDir != null && stepDir.isCardinal()) {
+            trySwitchRouterBlock(
+                    world, worldId, toX, toY, toZ,
+                    stepDir.opposite(), lineId, destIndex, registry, blockCompat, legacyRouterAdopter);
         }
     }
 
@@ -192,20 +230,48 @@ public final class CartPhysics {
             MetroRegistry registry,
             BlockCompat blockCompat,
             BiFunction<Block, UUID, Optional<MetroRouter>> legacyRouterAdopter) {
-        if (world == null || railPos == null || railShape == null || travelDirection == null
+        if (railPos == null) {
+            return;
+        }
+        switchUpcomingRouters(
+                world, railPos.x(), railPos.y(), railPos.z(), railShape, travelDirection,
+                lineId, destIndex, currentSpeed, registry, blockCompat, legacyRouterAdopter);
+    }
+
+    /**
+     * Zero-allocation primitive-coordinate variant of {@link #switchUpcomingRouters}.
+     */
+    public static void switchUpcomingRouters(
+            World world,
+            int railX,
+            int railY,
+            int railZ,
+            Rail.Shape railShape,
+            Direction travelDirection,
+            UUID lineId,
+            int destIndex,
+            double currentSpeed,
+            MetroRegistry registry,
+            BlockCompat blockCompat,
+            BiFunction<Block, UUID, Optional<MetroRouter>> legacyRouterAdopter) {
+        if (world == null || railShape == null || travelDirection == null
                 || lineId == null || destIndex < 0) {
             return;
         }
+        if (legacyRouterAdopter == null && registry.routers(lineId).isEmpty()) {
+            return;
+        }
+        UUID worldId = world.getUID();
         int maxSteps = computeLinearSwitchLookahead(currentSpeed);
         if (travelDirection.isDiagonal()) {
             switchObliqueRouters(
-                    world, railPos, railShape, travelDirection, lineId, destIndex, maxSteps, registry, blockCompat,
-                    legacyRouterAdopter);
+                    world, worldId, railX, railY, railZ, railShape, travelDirection, lineId, destIndex, maxSteps,
+                    registry, blockCompat, legacyRouterAdopter);
             return;
         }
         switchLinearRouters(
-                world, railPos, railShape, travelDirection, lineId, destIndex, maxSteps, registry, blockCompat,
-                legacyRouterAdopter);
+                world, worldId, railX, railY, railZ, railShape, travelDirection, lineId, destIndex, maxSteps,
+                registry, blockCompat, legacyRouterAdopter);
     }
 
     static int computeLinearSwitchLookahead(double currentSpeed) {
@@ -219,7 +285,10 @@ public final class CartPhysics {
 
     private static void switchLinearRouters(
             World world,
-            BlockPos railPos,
+            UUID worldId,
+            int railX,
+            int railY,
+            int railZ,
             Rail.Shape railShape,
             Direction travelDirection,
             UUID lineId,
@@ -233,32 +302,43 @@ public final class CartPhysics {
             return;
         }
 
-        BlockPos cursor = railPos;
+        int dx = travelDirection.dx();
+        int dy = travelDirection.dy();
+        int dz = travelDirection.dz();
+        int cx = railX;
+        int cy = railY;
+        int cz = railZ;
         for (int step = 1; step <= maxSteps; step++) {
-            cursor = cursor.relative(travelDirection);
-            Optional<Block> opt = blockCompat.getBlockIfLoaded(world, cursor.x(), cursor.y(), cursor.z());
-            if (!opt.isPresent()) {
+            cx += dx;
+            cy += dy;
+            cz += dz;
+            if (!blockCompat.isChunkLoadedAt(world, cx, cz)) {
                 return;
             }
-            Block nextRail = opt.get();
+            Block nextRail = world.getBlockAt(cx, cy, cz);
             if (!blockCompat.isRail(nextRail)) {
                 // When travelling flat into a descending junction, the switch rail sits 1 block lower.
                 if (!travelDirection.isSloped()) {
                     trySwitchRouterBlock(
-                            world, cursor.down(1), incomingFacing, lineId, destIndex, registry, blockCompat,
+                            world, worldId, cx, cy - 1, cz, incomingFacing, lineId, destIndex, registry, blockCompat,
                             legacyRouterAdopter);
                 }
                 return;
             }
 
             Direction switched = trySwitchRouterBlock(
-                    world, cursor, incomingFacing, lineId, destIndex, registry, blockCompat, legacyRouterAdopter);
+                    world, worldId, cx, cy, cz, incomingFacing, lineId, destIndex, registry, blockCompat,
+                    legacyRouterAdopter);
             if (step == maxSteps) {
                 return;
             }
-            Rail.Shape effectiveShape = switched != null
-                    ? switched.toRailShape()
-                    : blockCompat.getRailShape(nextRail).orElse(null);
+            Rail.Shape effectiveShape;
+            if (switched != null) {
+                effectiveShape = switched.toRailShape();
+            } else {
+                BlockData nextData = nextRail.getBlockData();
+                effectiveShape = nextData instanceof Rail ? ((Rail) nextData).getShape() : null;
+            }
 
             // Stop scanning further if this rail redirects or changes slope.
             if (effectiveShape != railShape) {
@@ -269,7 +349,10 @@ public final class CartPhysics {
 
     private static void switchObliqueRouters(
             World world,
-            BlockPos railPos,
+            UUID worldId,
+            int railX,
+            int railY,
+            int railZ,
             Rail.Shape railShape,
             Direction travelDirection,
             UUID lineId,
@@ -301,16 +384,18 @@ public final class CartPhysics {
             }
             if (nearDir != null) {
                 // Hop 1: adjacent rail exited from the current curve
-                BlockPos nearPos = railPos.relative(nearDir);
                 trySwitchRouterBlock(
-                        world, nearPos, nearDir.opposite(), lineId, destIndex, registry, blockCompat,
+                        world, worldId,
+                        railX + nearDir.dx(), railY + nearDir.dy(), railZ + nearDir.dz(),
+                        nearDir.opposite(), lineId, destIndex, registry, blockCompat,
                         legacyRouterAdopter);
             }
             if (otherDir != null) {
                 // Hop 2: diagonally next rail entered after turning through nearPos
-                BlockPos nextPos = railPos.relative(travelDirection);
                 trySwitchRouterBlock(
-                        world, nextPos, otherDir.opposite(), lineId, destIndex, registry, blockCompat,
+                        world, worldId,
+                        railX + travelDirection.dx(), railY + travelDirection.dy(), railZ + travelDirection.dz(),
+                        otherDir.opposite(), lineId, destIndex, registry, blockCompat,
                         legacyRouterAdopter);
             }
             return;
@@ -319,27 +404,31 @@ public final class CartPhysics {
         // Safe fallback when cart velocity still has a diagonal component on a straight rail.
         if (railShape == Rail.Shape.EAST_WEST) {
             switchLinearRouters(
-                    world, railPos, railShape, velX, lineId, destIndex, maxSteps, registry, blockCompat,
-                    legacyRouterAdopter);
+                    world, worldId, railX, railY, railZ, railShape, velX, lineId, destIndex, maxSteps,
+                    registry, blockCompat, legacyRouterAdopter);
         } else if (railShape == Rail.Shape.NORTH_SOUTH) {
             switchLinearRouters(
-                    world, railPos, railShape, velZ, lineId, destIndex, maxSteps, registry, blockCompat,
-                    legacyRouterAdopter);
+                    world, worldId, railX, railY, railZ, railShape, velZ, lineId, destIndex, maxSteps,
+                    registry, blockCompat, legacyRouterAdopter);
         }
     }
 
     private static Direction trySwitchRouterBlock(
             World world,
-            BlockPos targetRailPos,
+            UUID worldId,
+            int railX,
+            int railY,
+            int railZ,
             Direction incomingFacing,
             UUID lineId,
             int destIndex,
             MetroRegistry registry,
             BlockCompat blockCompat,
             BiFunction<Block, UUID, Optional<MetroRouter>> legacyRouterAdopter) {
-        MetroRouter router = findLineRouter(registry, targetRailPos, incomingFacing, lineId);
+        MetroRouter router = findLineRouter(registry, worldId, railX, railY, railZ, incomingFacing, lineId);
         if (router == null && legacyRouterAdopter != null) {
-            router = tryAdoptRouterAt(world, targetRailPos, incomingFacing, lineId, blockCompat, legacyRouterAdopter);
+            router = tryAdoptRouterAt(world, railX, railY, railZ, incomingFacing, lineId, blockCompat,
+                    legacyRouterAdopter);
         }
         if (router == null) {
             return null;
@@ -348,12 +437,10 @@ public final class CartPhysics {
         if (matched == null) {
             return null;
         }
-        Optional<Block> optBlock = blockCompat.getBlockIfLoaded(
-                world, targetRailPos.x(), targetRailPos.y(), targetRailPos.z());
-        if (!optBlock.isPresent()) {
+        if (!blockCompat.isChunkLoadedAt(world, railX, railZ)) {
             return null;
         }
-        Block railBlock = optBlock.get();
+        Block railBlock = world.getBlockAt(railX, railY, railZ);
         if (railBlock.getType() != Material.RAIL) {
             return null;
         }
@@ -363,7 +450,9 @@ public final class CartPhysics {
 
     private static MetroRouter tryAdoptRouterAt(
             World world,
-            BlockPos targetRailPos,
+            int targetRailX,
+            int targetRailY,
+            int targetRailZ,
             Direction incomingFacing,
             UUID lineId,
             BlockCompat blockCompat,
@@ -372,8 +461,10 @@ public final class CartPhysics {
         if (flat == null || !flat.isCardinal()) {
             return null;
         }
-        BlockPos signPos = MetroRouter.signPosForRail(targetRailPos, flat);
-        Optional<Block> signBlock = blockCompat.getBlockIfLoaded(world, signPos.x(), signPos.y(), signPos.z());
+        int signX = targetRailX + flat.dx();
+        int signY = targetRailY - 2;
+        int signZ = targetRailZ + flat.dz();
+        Optional<Block> signBlock = blockCompat.getBlockIfLoaded(world, signX, signY, signZ);
         if (!signBlock.isPresent() || !blockCompat.isWallSign(signBlock.get())) {
             return null;
         }
@@ -406,7 +497,31 @@ public final class CartPhysics {
             int maxLookahead,
             MetroRegistry registry,
             BlockCompat blockCompat) {
-        if (world == null || railPos == null || currentShape == null || travelDirection == null
+        if (railPos == null) {
+            return 0;
+        }
+        return computeReadOnlyLookahead(
+                world, railPos.x(), railPos.y(), railPos.z(), currentShape, travelDirection,
+                lineId, destStationId, destIndex, maxLookahead, registry, blockCompat);
+    }
+
+    /**
+     * Zero-allocation primitive-coordinate read-only lookahead along {@code travelDirection}.
+     */
+    public static int computeReadOnlyLookahead(
+            World world,
+            int railX,
+            int railY,
+            int railZ,
+            Rail.Shape currentShape,
+            Direction travelDirection,
+            UUID lineId,
+            UUID destStationId,
+            int destIndex,
+            int maxLookahead,
+            MetroRegistry registry,
+            BlockCompat blockCompat) {
+        if (world == null || currentShape == null || travelDirection == null
                 || lineId == null || maxLookahead <= 0 || travelDirection.isDiagonal()) {
             return 0;
         }
@@ -414,57 +529,175 @@ public final class CartPhysics {
         if (incomingFacing == null || !incomingFacing.isCardinal()) {
             return 0;
         }
-
+        UUID worldId = world.getUID();
+        int dx = travelDirection.dx();
+        int dy = travelDirection.dy();
+        int dz = travelDirection.dz();
+        int cx = railX + dx;
+        int cy = railY + dy;
+        int cz = railZ + dz;
         int flatLength = 0;
-        BlockPos cursor = railPos.relative(travelDirection);
         while (flatLength < maxLookahead) {
-            // Ease down smoothly before reaching the destination station platform.
-            if (destStationId != null) {
-                MetroPlatform destPlatform = registry.platformAtRail(cursor);
-                if (destPlatform != null && destStationId.equals(destPlatform.stationId())) {
-                    break;
-                }
-            }
-
-            Optional<Block> optBlock = blockCompat.getBlockIfLoaded(world, cursor.x(), cursor.y(), cursor.z());
-            if (!optBlock.isPresent()) {
-                break;
-            }
-            Block block = optBlock.get();
-            Material type = block.getType();
-            if (type == Material.POWERED_RAIL) {
-                if (!blockCompat.isActivePoweredRail(block)) {
-                    // Never accelerate into an unpowered brake rail.
-                    break;
-                }
-            } else if (type != Material.RAIL) {
-                break;
-            }
-
-            Optional<Rail.Shape> shapeOpt = blockCompat.getRailShape(block);
-            if (!shapeOpt.isPresent()) {
-                break;
-            }
-            Rail.Shape effectiveShape = shapeOpt.get();
-
-            // Read-only router prediction: never mutates the block!
-            if (type == Material.RAIL && !travelDirection.isSloped()) {
-                MetroRouter router = findLineRouter(registry, cursor, incomingFacing, lineId);
-                if (router != null) {
-                    Direction matched = router.matchDirection(destIndex);
-                    if (matched != null) {
-                        effectiveShape = matched.toRailShape();
-                    }
-                }
-            }
-
-            if (effectiveShape != currentShape) {
+            if (!isLookaheadBlockValid(
+                    world, worldId, cx, cy, cz, currentShape, travelDirection, incomingFacing,
+                    lineId, destStationId, destIndex, registry, blockCompat)) {
                 break;
             }
             flatLength++;
-            cursor = cursor.relative(travelDirection);
+            cx += dx;
+            cy += dy;
+            cz += dz;
         }
         return flatLength;
+    }
+
+    /**
+     * Incremental O(1)-frontier read-only lookahead cached on {@link ActiveTrip}.
+     *
+     * <p>When the cart advances along the same straight direction and rail shape with unchanged
+     * registry topology, validates the contiguous critical braking band
+     * {@code d = 1..min(remaining, max(1, bufferLength) + max(0, steps - 1))} and probes the
+     * advancing frontier {@code d = remaining + 1..maxLookahead} instead of re-scanning all
+     * {@code maxLookahead} blocks. Falls back immediately to a full {@link #computeReadOnlyLookahead}
+     * on any critical-band mismatch or cache miss, guaranteeing zero missed obstacles across the
+     * braking buffer at any step size.</p>
+     */
+    static int computeIncrementalLookahead(
+            ActiveTrip trip,
+            World world,
+            UUID worldId,
+            int railX,
+            int railY,
+            int railZ,
+            Rail.Shape currentShape,
+            Direction travelDirection,
+            UUID lineId,
+            UUID destStationId,
+            int destIndex,
+            int maxLookahead,
+            int bufferLength,
+            MetroRegistry registry,
+            BlockCompat blockCompat) {
+        if (world == null || worldId == null || currentShape == null || travelDirection == null
+                || lineId == null || maxLookahead <= 0 || travelDirection.isDiagonal()) {
+            if (trip != null) {
+                trip.invalidateLookaheadCache();
+            }
+            return 0;
+        }
+        Direction incomingFacing = travelDirection.flat().opposite();
+        if (incomingFacing == null || !incomingFacing.isCardinal()) {
+            if (trip != null) {
+                trip.invalidateLookaheadCache();
+            }
+            return 0;
+        }
+
+        long topologyVersion = registry.topologyVersion();
+        int steps = trip != null
+                ? trip.tryComputeCachedLookaheadSteps(
+                        worldId, railX, railY, railZ, travelDirection, currentShape,
+                        maxLookahead, destIndex, topologyVersion)
+                : -1;
+        if (steps >= 1) {
+            int remaining = trip.cachedLookaheadFlatLength() - steps;
+            int dx = travelDirection.dx();
+            int dy = travelDirection.dy();
+            int dz = travelDirection.dz();
+
+            int criticalEnd = Math.min(remaining, Math.max(1, bufferLength) + Math.max(0, steps - 1));
+            boolean sentinelsValid = true;
+            for (int d = 1; d <= criticalEnd; d++) {
+                if (!isLookaheadBlockValid(
+                        world, worldId, railX + d * dx, railY + d * dy, railZ + d * dz,
+                        currentShape, travelDirection, incomingFacing,
+                        lineId, destStationId, destIndex, registry, blockCompat)) {
+                    sentinelsValid = false;
+                    break;
+                }
+            }
+
+            if (sentinelsValid) {
+                int extended = remaining;
+                for (int d = remaining + 1; d <= maxLookahead; d++) {
+                    if (!isLookaheadBlockValid(
+                            world, worldId, railX + d * dx, railY + d * dy, railZ + d * dz,
+                            currentShape, travelDirection, incomingFacing,
+                            lineId, destStationId, destIndex, registry, blockCompat)) {
+                        break;
+                    }
+                    extended = d;
+                }
+                trip.cacheLookahead(
+                        worldId, railX, railY, railZ, travelDirection, currentShape,
+                        extended, maxLookahead, destIndex, topologyVersion);
+                return extended;
+            }
+        }
+
+        int full = computeReadOnlyLookahead(
+                world, railX, railY, railZ, currentShape, travelDirection,
+                lineId, destStationId, destIndex, maxLookahead, registry, blockCompat);
+        if (trip != null) {
+            trip.cacheLookahead(
+                    worldId, railX, railY, railZ, travelDirection, currentShape,
+                    full, maxLookahead, destIndex, topologyVersion);
+        }
+        return full;
+    }
+
+    private static boolean isLookaheadBlockValid(
+            World world,
+            UUID worldId,
+            int cx,
+            int cy,
+            int cz,
+            Rail.Shape currentShape,
+            Direction travelDirection,
+            Direction incomingFacing,
+            UUID lineId,
+            UUID destStationId,
+            int destIndex,
+            MetroRegistry registry,
+            BlockCompat blockCompat) {
+        // Ease down smoothly before reaching the destination station platform.
+        if (destStationId != null) {
+            MetroPlatform destPlatform = registry.platformAtRail(worldId, cx, cy, cz);
+            if (destPlatform != null && destStationId.equals(destPlatform.stationId())) {
+                return false;
+            }
+        }
+        if (!blockCompat.isChunkLoadedAt(world, cx, cz)) {
+            return false;
+        }
+        Block block = world.getBlockAt(cx, cy, cz);
+        Material type = block.getType();
+        if (type != Material.POWERED_RAIL && type != Material.RAIL) {
+            return false;
+        }
+        BlockData data = block.getBlockData();
+        if (type == Material.POWERED_RAIL) {
+            if (!(data instanceof RedstoneRail) || !((RedstoneRail) data).isPowered()) {
+                // Never accelerate into an unpowered brake rail.
+                return false;
+            }
+        }
+        if (!(data instanceof Rail)) {
+            return false;
+        }
+        Rail.Shape effectiveShape = ((Rail) data).getShape();
+
+        // Read-only router prediction: never mutates the block!
+        if (type == Material.RAIL && !travelDirection.isSloped()) {
+            MetroRouter router = findLineRouter(registry, worldId, cx, cy, cz, incomingFacing, lineId);
+            if (router != null) {
+                Direction matched = router.matchDirection(destIndex);
+                if (matched != null) {
+                    effectiveShape = matched.toRailShape();
+                }
+            }
+        }
+        return effectiveShape == currentShape;
     }
 
     /**
@@ -539,10 +772,26 @@ public final class CartPhysics {
             BlockPos railPos,
             Direction incomingFacing,
             UUID lineId) {
-        if (registry == null || railPos == null || incomingFacing == null || lineId == null) {
+        if (railPos == null) {
             return null;
         }
-        MetroRouter router = registry.routerForRail(railPos, incomingFacing);
+        return findLineRouter(
+                registry, railPos.worldId(), railPos.x(), railPos.y(), railPos.z(), incomingFacing, lineId);
+    }
+
+    /** Zero-allocation primitive-coordinate variant of {@link #findLineRouter}. */
+    static MetroRouter findLineRouter(
+            MetroRegistry registry,
+            UUID worldId,
+            int railX,
+            int railY,
+            int railZ,
+            Direction incomingFacing,
+            UUID lineId) {
+        if (registry == null || worldId == null || incomingFacing == null || lineId == null) {
+            return null;
+        }
+        MetroRouter router = registry.routerForRail(worldId, railX, railY, railZ, incomingFacing);
         if (router == null || !lineId.equals(router.lineId())) {
             return null;
         }
