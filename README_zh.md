@@ -687,7 +687,7 @@ gradlew.bat clean build
 构建产物输出路径：
 
 ```text
-build/libs/Metro-2.0.0.jar
+build/libs/Metro-2.0.1.jar
 ```
 
 `build` 任务会自动执行：
