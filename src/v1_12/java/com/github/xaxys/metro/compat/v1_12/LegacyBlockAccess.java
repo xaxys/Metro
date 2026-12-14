@@ -13,6 +13,9 @@ import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.BlockState;
+import org.bukkit.block.Dispenser;
+import org.bukkit.block.Dropper;
+import org.bukkit.block.NoteBlock;
 
 /**
  * {@link BlockAccess} implementation for MC 1.11.2 - 1.12.x using pre-flattening material constants
@@ -302,6 +305,384 @@ public final class LegacyBlockAccess implements BlockAccess {
             notifyLeverSupportBlock(block, raw & LEVER_ORIENTATION_MASK);
         }
         return true;
+    }
+
+    @Override
+    public boolean isRedstoneLamp(Block block) {
+        if (block == null) {
+            return false;
+        }
+        Material type = block.getType();
+        return type == Material.REDSTONE_LAMP_OFF || type == Material.REDSTONE_LAMP_ON;
+    }
+
+    @Override
+    public boolean isRedstoneLampLit(Block block) {
+        return block != null && block.getType() == Material.REDSTONE_LAMP_ON;
+    }
+
+    @Override
+    public boolean setRedstoneLampLit(Block block, boolean lit) {
+        if (!isRedstoneLamp(block)) {
+            return false;
+        }
+        Material target = lit ? Material.REDSTONE_LAMP_ON : Material.REDSTONE_LAMP_OFF;
+        if (block.getType() != target) {
+            block.setType(target, true);
+        }
+        return true;
+    }
+
+    @Override
+    public boolean isRedstoneTorchAttachedTo(Block block, BlockFace fromSupportFace) {
+        if (block == null || fromSupportFace == null) {
+            return false;
+        }
+        Material type = block.getType();
+        if (type != Material.REDSTONE_TORCH_OFF && type != Material.REDSTONE_TORCH_ON) {
+            return false;
+        }
+        int data = block.getData() & 0xFF;
+        switch (fromSupportFace) {
+            case UP:
+                return data == 5;
+            case EAST:
+                return data == 1;
+            case WEST:
+                return data == 2;
+            case SOUTH:
+                return data == 3;
+            case NORTH:
+                return data == 4;
+            default:
+                return false;
+        }
+    }
+
+    @Override
+    public boolean setRedstoneTorchLit(Block block, boolean lit) {
+        if (block == null) {
+            return false;
+        }
+        Material type = block.getType();
+        if (type != Material.REDSTONE_TORCH_OFF && type != Material.REDSTONE_TORCH_ON) {
+            return false;
+        }
+        Material target = lit ? Material.REDSTONE_TORCH_ON : Material.REDSTONE_TORCH_OFF;
+        if (type != target) {
+            byte data = block.getData();
+            block.setType(target, false);
+            block.setData(data, true);
+            notifyLegacyBlockPhysics(block, BlockFace.UP);
+        }
+        return true;
+    }
+
+    @Override
+    public boolean isRedstoneWire(Block block) {
+        return block != null && block.getType() == Material.REDSTONE_WIRE;
+    }
+
+    @Override
+    public boolean setRedstoneWirePower(Block block, int power) {
+        if (!isRedstoneWire(block)) {
+            return false;
+        }
+        byte clamped = (byte) Math.max(0, Math.min(15, power));
+        if (block.getData() != clamped) {
+            block.setData(clamped, true);
+            notifyLegacyBlockPhysics(block, BlockFace.DOWN);
+        }
+        return true;
+    }
+
+    @Override
+    public boolean isRepeaterDrawingFrom(Block block, BlockFace fromSupportFace) {
+        if (block == null || fromSupportFace == null) {
+            return false;
+        }
+        Material type = block.getType();
+        if (type != Material.DIODE_BLOCK_OFF && type != Material.DIODE_BLOCK_ON) {
+            return false;
+        }
+        int orient = block.getData() & 0x03;
+        switch (fromSupportFace) {
+            case NORTH:
+                return orient == 0;
+            case EAST:
+                return orient == 1;
+            case SOUTH:
+                return orient == 2;
+            case WEST:
+                return orient == 3;
+            default:
+                return false;
+        }
+    }
+
+    @Override
+    public boolean setRepeaterPowered(Block block, boolean powered) {
+        if (block == null) {
+            return false;
+        }
+        Material type = block.getType();
+        if (type != Material.DIODE_BLOCK_OFF && type != Material.DIODE_BLOCK_ON) {
+            return false;
+        }
+        Material target = powered ? Material.DIODE_BLOCK_ON : Material.DIODE_BLOCK_OFF;
+        if (type != target) {
+            byte data = block.getData();
+            block.setType(target, false);
+            block.setData(data, true);
+            BlockFace outputFace = legacyRepeaterOutputFace(data & 0x03);
+            if (outputFace != null) {
+                notifyLegacyBlockPhysics(block, outputFace);
+            }
+        }
+        return true;
+    }
+
+    private static void notifyLegacyBlockPhysics(Block origin, BlockFace face) {
+        Optional<Block> targetOpt = getRelativeIfLoaded(origin, face);
+        if (!targetOpt.isPresent()) {
+            return;
+        }
+        Block target = targetOpt.get();
+        if (target.getType() == Material.AIR) {
+            return;
+        }
+        BlockState state = target.getState();
+        if (state != null) {
+            state.update(true, true);
+        }
+        target.setData(target.getData(), true);
+    }
+
+    private static BlockFace legacyRepeaterOutputFace(int orient) {
+        switch (orient & 0x03) {
+            case 0:
+                return BlockFace.NORTH;
+            case 1:
+                return BlockFace.EAST;
+            case 2:
+                return BlockFace.SOUTH;
+            case 3:
+                return BlockFace.WEST;
+            default:
+                return null;
+        }
+    }
+
+    @Override
+    public boolean isComparatorDrawingFrom(Block block, BlockFace fromSupportFace) {
+        if (block == null || fromSupportFace == null) {
+            return false;
+        }
+        Material type = block.getType();
+        if (type != Material.REDSTONE_COMPARATOR_OFF && type != Material.REDSTONE_COMPARATOR_ON) {
+            return false;
+        }
+        return legacyRepeaterOutputFace(block.getData() & 0x03) == fromSupportFace;
+    }
+
+    @Override
+    public boolean setComparatorOutput(Block block, boolean powered, int outputSignal) {
+        if (block == null) {
+            return false;
+        }
+        Material type = block.getType();
+        if (type != Material.REDSTONE_COMPARATOR_OFF && type != Material.REDSTONE_COMPARATOR_ON) {
+            return false;
+        }
+        Material target = powered ? Material.REDSTONE_COMPARATOR_ON : Material.REDSTONE_COMPARATOR_OFF;
+        byte data = block.getData();
+        byte nextData = (byte) (powered ? (data | POWERED_BIT) : (data & ~POWERED_BIT));
+        if (type != target || data != nextData) {
+            block.setType(target, false);
+            block.setData(nextData, true);
+            BlockFace outputFace = legacyRepeaterOutputFace(data & 0x03);
+            if (outputFace != null) {
+                notifyLegacyBlockPhysics(block, outputFace);
+            }
+        }
+        return true;
+    }
+
+    @Override
+    public boolean isCopperBulb(Block block) {
+        return false;
+    }
+
+    @Override
+    public boolean setCopperBulbPowered(Block block, boolean powered, boolean risingEdge) {
+        return false;
+    }
+
+    @Override
+    public boolean isActivableRedstoneRail(Block block) {
+        if (block == null) {
+            return false;
+        }
+        Material type = block.getType();
+        return type == Material.POWERED_RAIL || type == Material.ACTIVATOR_RAIL;
+    }
+
+    @Override
+    public boolean setActivableRedstoneRailPowered(Block block, boolean powered) {
+        if (!isActivableRedstoneRail(block)) {
+            return false;
+        }
+        int raw = block.getData() & 0xFF;
+        boolean cur = (raw & POWERED_BIT) != 0;
+        if (cur != powered) {
+            byte next = (byte) (powered ? (raw | POWERED_BIT) : (raw & ~POWERED_BIT));
+            block.setData(next, true);
+        }
+        return true;
+    }
+
+    @Override
+    public boolean isRedstoneOpenable(Block block) {
+        if (block == null) {
+            return false;
+        }
+        Material type = block.getType();
+        return isLegacyDoor(type) || isLegacyTrapDoor(type) || isLegacyFenceGate(type);
+    }
+
+    @Override
+    public Optional<Block> getDoorPartnerHalf(Block block) {
+        if (block == null || !isLegacyDoor(block.getType())) {
+            return Optional.empty();
+        }
+        boolean isTop = (block.getData() & 0x08) != 0;
+        Optional<Block> partner = getRelativeIfLoaded(block, isTop ? BlockFace.DOWN : BlockFace.UP);
+        if (partner.isPresent() && partner.get().getType() == block.getType()) {
+            return partner;
+        }
+        return Optional.empty();
+    }
+
+    @Override
+    public boolean setRedstoneOpenablePowered(Block block, boolean powered) {
+        if (!isRedstoneOpenable(block)) {
+            return false;
+        }
+        Material type = block.getType();
+        if (isLegacyDoor(type)) {
+            Block bottom = (block.getData() & 0x08) != 0
+                    ? getRelativeIfLoaded(block, BlockFace.DOWN).orElse(null)
+                    : block;
+            if (bottom != null && bottom.getType() == type) {
+                int raw = bottom.getData() & 0xFF;
+                int next = powered ? (raw | 0x04) : (raw & ~0x04);
+                if (raw != next) {
+                    bottom.setData((byte) next, true);
+                }
+            }
+            return true;
+        }
+        int raw = block.getData() & 0xFF;
+        int next = powered ? (raw | 0x04) : (raw & ~0x04);
+        if (raw != next) {
+            block.setData((byte) next, true);
+        }
+        return true;
+    }
+
+    @Override
+    public boolean isNoteBlock(Block block) {
+        return block != null && block.getType() == Material.NOTE_BLOCK;
+    }
+
+    @Override
+    public boolean setNoteBlockPowered(Block block, boolean powered, boolean risingEdge) {
+        if (!isNoteBlock(block)) {
+            return false;
+        }
+        if (powered && risingEdge) {
+            BlockState state = block.getState();
+            if (state instanceof NoteBlock) {
+                ((NoteBlock) state).play();
+            }
+        }
+        return true;
+    }
+
+    @Override
+    public boolean isBell(Block block) {
+        return false;
+    }
+
+    @Override
+    public boolean setBellPowered(Block block, boolean powered, boolean risingEdge) {
+        return false;
+    }
+
+    @Override
+    public boolean isDispenserOrDropper(Block block) {
+        if (block == null) {
+            return false;
+        }
+        Material type = block.getType();
+        return type == Material.DISPENSER || type == Material.DROPPER;
+    }
+
+    @Override
+    public boolean triggerDispenserOrDropper(Block block) {
+        if (!isDispenserOrDropper(block)) {
+            return false;
+        }
+        BlockState state = block.getState();
+        if (state instanceof Dispenser) {
+            return ((Dispenser) state).dispense();
+        }
+        if (state instanceof Dropper) {
+            ((Dropper) state).drop();
+            return true;
+        }
+        return false;
+    }
+
+    @Override
+    public boolean isHopper(Block block) {
+        return block != null && block.getType() == Material.HOPPER;
+    }
+
+    @Override
+    public boolean setHopperLocked(Block block, boolean locked) {
+        if (!isHopper(block)) {
+            return false;
+        }
+        int raw = block.getData() & 0xFF;
+        int next = locked ? (raw | POWERED_BIT) : (raw & ~POWERED_BIT);
+        if (raw != next) {
+            block.setData((byte) next, false);
+        }
+        return true;
+    }
+
+    private static boolean isLegacyDoor(Material type) {
+        return type == Material.WOODEN_DOOR
+                || type == Material.IRON_DOOR_BLOCK
+                || type == Material.SPRUCE_DOOR
+                || type == Material.BIRCH_DOOR
+                || type == Material.JUNGLE_DOOR
+                || type == Material.ACACIA_DOOR
+                || type == Material.DARK_OAK_DOOR;
+    }
+
+    private static boolean isLegacyTrapDoor(Material type) {
+        return type == Material.TRAP_DOOR || type == Material.IRON_TRAPDOOR;
+    }
+
+    private static boolean isLegacyFenceGate(Material type) {
+        return type == Material.FENCE_GATE
+                || type == Material.SPRUCE_FENCE_GATE
+                || type == Material.BIRCH_FENCE_GATE
+                || type == Material.JUNGLE_FENCE_GATE
+                || type == Material.DARK_OAK_FENCE_GATE
+                || type == Material.ACACIA_FENCE_GATE;
     }
 
     /**

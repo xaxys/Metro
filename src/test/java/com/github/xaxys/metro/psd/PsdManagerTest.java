@@ -1365,6 +1365,268 @@ class PsdManagerTest {
         assertEquals(Material.GLASS, blockMaterial(2, 65, 2));
     }
 
+    @Test
+    void signalSimulatesPoweredSupportBlockForLampsTorchesWireAndRepeatersWithRedstoneEventGuard() {
+        Player admin = mockPlayer("Admin", true, true, true);
+
+        // Support block at (5, 65, 2) is ITSELF a Redstone Lamp, shared by Alpha (SOUTH sign at z=3)
+        // and Beta (WEST sign at x=4) to also verify multi-signal ref-counting!
+        AtomicBoolean supportLampLit = new AtomicBoolean(false);
+        org.bukkit.block.data.Lightable supportLampData = mock(org.bukkit.block.data.Lightable.class);
+        when(supportLampData.getMaterial()).thenReturn(Material.REDSTONE_LAMP);
+        when(supportLampData.isLit()).thenAnswer(inv -> Boolean.valueOf(supportLampLit.get()));
+        doAnswer(inv -> {
+            supportLampLit.set(((Boolean) inv.getArgument(0)).booleanValue());
+            return null;
+        }).when(supportLampData).setLit(anyBoolean());
+        BlockPos supportPos = new BlockPos(WORLD_ID, 5, 65, 2);
+        BlockCell supportCell = new BlockCell(supportPos, Material.REDSTONE_LAMP, supportLampData);
+        worldBlocks.put(supportPos, supportCell);
+
+        // Adjacent Redstone Lamp below at (5, 64, 2)
+        AtomicBoolean belowLampLit = new AtomicBoolean(false);
+        org.bukkit.block.data.Lightable belowLampData = mock(org.bukkit.block.data.Lightable.class);
+        when(belowLampData.getMaterial()).thenReturn(Material.REDSTONE_LAMP);
+        when(belowLampData.isLit()).thenAnswer(inv -> Boolean.valueOf(belowLampLit.get()));
+        doAnswer(inv -> {
+            belowLampLit.set(((Boolean) inv.getArgument(0)).booleanValue());
+            return null;
+        }).when(belowLampData).setLit(anyBoolean());
+        BlockPos belowLampPos = new BlockPos(WORLD_ID, 5, 64, 2);
+        worldBlocks.put(belowLampPos, new BlockCell(belowLampPos, Material.REDSTONE_LAMP, belowLampData));
+
+        // Redstone Wire on top at (5, 66, 2)
+        AtomicInteger wirePower = new AtomicInteger(0);
+        org.bukkit.block.data.AnaloguePowerable wireData = mock(org.bukkit.block.data.AnaloguePowerable.class);
+        when(wireData.getMaterial()).thenReturn(Material.REDSTONE_WIRE);
+        when(wireData.getMaximumPower()).thenReturn(15);
+        when(wireData.getPower()).thenAnswer(inv -> Integer.valueOf(wirePower.get()));
+        doAnswer(inv -> {
+            wirePower.set(((Integer) inv.getArgument(0)).intValue());
+            return null;
+        }).when(wireData).setPower(anyInt());
+        BlockPos wirePos = new BlockPos(WORLD_ID, 5, 66, 2);
+        BlockCell wireCell = new BlockCell(wirePos, Material.REDSTONE_WIRE, wireData);
+        worldBlocks.put(wirePos, wireCell);
+
+        // Redstone Wall Torch attached to EAST face of support at (6, 65, 2) (facing EAST)
+        AtomicBoolean torchLit = new AtomicBoolean(true);
+        org.bukkit.block.data.type.RedstoneWallTorch torchData = mock(org.bukkit.block.data.type.RedstoneWallTorch.class);
+        when(torchData.getMaterial()).thenReturn(Material.REDSTONE_WALL_TORCH);
+        when(torchData.getFacing()).thenReturn(BlockFace.EAST);
+        when(torchData.isLit()).thenAnswer(inv -> Boolean.valueOf(torchLit.get()));
+        doAnswer(inv -> {
+            torchLit.set(((Boolean) inv.getArgument(0)).booleanValue());
+            return null;
+        }).when(torchData).setLit(anyBoolean());
+        BlockPos torchPos = new BlockPos(WORLD_ID, 6, 65, 2);
+        BlockCell torchCell = new BlockCell(torchPos, Material.REDSTONE_WALL_TORCH, torchData);
+        worldBlocks.put(torchPos, torchCell);
+
+        // Outgoing Repeater on NORTH face of support at (5, 65, 1): input is SOUTH (toward support)
+        AtomicBoolean repeaterPowered = new AtomicBoolean(false);
+        org.bukkit.block.data.type.Repeater repeaterData = mock(org.bukkit.block.data.type.Repeater.class);
+        when(repeaterData.getMaterial()).thenReturn(Material.REPEATER);
+        when(repeaterData.getFacing()).thenReturn(BlockFace.SOUTH);
+        when(repeaterData.isLocked()).thenReturn(false);
+        when(repeaterData.isPowered()).thenAnswer(inv -> Boolean.valueOf(repeaterPowered.get()));
+        doAnswer(inv -> {
+            repeaterPowered.set(((Boolean) inv.getArgument(0)).booleanValue());
+            return null;
+        }).when(repeaterData).setPowered(anyBoolean());
+        BlockPos repeaterPos = new BlockPos(WORLD_ID, 5, 65, 1);
+        BlockCell repeaterCell = new BlockCell(repeaterPos, Material.REPEATER, repeaterData);
+        worldBlocks.put(repeaterPos, repeaterCell);
+
+        // Register two signals on the shared support lamp: Alpha (SOUTH) & Beta (WEST)
+        Block sigAlpha = putWallSign(5, 65, 3, BlockFace.SOUTH);
+        Block sigBeta = putWallSign(4, 65, 2, BlockFace.WEST);
+        psdManager.listener().onSignChange(new SignChangeEvent(
+                sigAlpha, admin, new String[] {"[Metro:signal]", "Line1", "Alpha", ""}));
+        psdManager.listener().onSignChange(new SignChangeEvent(
+                sigBeta, admin, new String[] {"[Metro:signal]", "Line1", "Beta", ""}));
+
+        // 1. Activate Alpha -> lamps light, wire=15, torch inverts OFF, repeater powers ON!
+        psdManager.onCartWaiting(alphaPlatform.id());
+        assertTrue(supportLampLit.get(), "Support REDSTONE_LAMP must light up");
+        assertTrue(belowLampLit.get(), "Adjacent REDSTONE_LAMP must light up");
+        assertEquals(15, wirePower.get(), "Adjacent REDSTONE_WIRE must power to 15");
+        assertFalse(torchLit.get(), "Attached REDSTONE_WALL_TORCH must invert OFF");
+        assertTrue(repeaterPowered.get(), "Outgoing REPEATER must power ON");
+
+        // 2. Vanilla BlockRedstoneEvent trying to revert them MUST be overridden while signal is ON!
+        org.bukkit.event.block.BlockRedstoneEvent lampDecay =
+                new org.bukkit.event.block.BlockRedstoneEvent(supportCell.block, 15, 0);
+        psdManager.listener().onBlockRedstone(lampDecay);
+        assertEquals(15, lampDecay.getNewCurrent(), "Active signal lamp must stay lit on BlockRedstoneEvent");
+
+        org.bukkit.event.block.BlockRedstoneEvent wireDecay =
+                new org.bukkit.event.block.BlockRedstoneEvent(wireCell.block, 15, 0);
+        psdManager.listener().onBlockRedstone(wireDecay);
+        assertEquals(15, wireDecay.getNewCurrent(), "Active signal wire must stay at 15 on BlockRedstoneEvent");
+
+        org.bukkit.event.block.BlockRedstoneEvent torchRelight =
+                new org.bukkit.event.block.BlockRedstoneEvent(torchCell.block, 0, 15);
+        psdManager.listener().onBlockRedstone(torchRelight);
+        assertEquals(0, torchRelight.getNewCurrent(), "Active signal inverted torch must stay OFF on BlockRedstoneEvent");
+
+        org.bukkit.event.block.BlockRedstoneEvent repDecay =
+                new org.bukkit.event.block.BlockRedstoneEvent(repeaterCell.block, 15, 0);
+        psdManager.listener().onBlockRedstone(repDecay);
+        assertEquals(15, repDecay.getNewCurrent(), "Active signal repeater must stay ON on BlockRedstoneEvent");
+
+        // 3. Also activate Beta, then clear Alpha -> Beta keeps everything active (ref-count)!
+        psdManager.onCartWaiting(betaPlatform.id());
+        psdManager.onCartCleared(alphaPlatform.id());
+        scheduler.advanceTicks(10L);
+        assertTrue(supportLampLit.get());
+        assertEquals(15, wirePower.get());
+        assertFalse(torchLit.get());
+        assertTrue(repeaterPowered.get());
+
+        // 4. Clear Beta -> everything restores cleanly and BlockRedstoneEvent is no longer overridden!
+        psdManager.onCartCleared(betaPlatform.id());
+        scheduler.advanceTicks(10L);
+        assertFalse(supportLampLit.get());
+        assertFalse(belowLampLit.get());
+        assertEquals(0, wirePower.get());
+        assertTrue(torchLit.get());
+        assertFalse(repeaterPowered.get());
+        assertFalse(psdManager.signalService().hasActiveForcedOutputs());
+
+        org.bukkit.event.block.BlockRedstoneEvent afterOff =
+                new org.bukkit.event.block.BlockRedstoneEvent(supportCell.block, 15, 0);
+        psdManager.listener().onBlockRedstone(afterOff);
+        assertEquals(0, afterOff.getNewCurrent());
+    }
+
+    @Test
+    void signalSimulatesComparatorPoweredRailDoorNoteBlockDispenserAndHopperWithRisingEdgeOnce() {
+        Player admin = mockPlayer("Admin", true, true, true);
+
+        // Support block at (10, 65, 2) with [Metro:signal] on SOUTH face (10, 65, 3) bound to Beta
+        putBlock(10, 65, 2, Material.STONE, "minecraft:stone");
+        Block sigBeta = putWallSign(10, 65, 3, BlockFace.SOUTH);
+
+        // 1. Outgoing Comparator on NORTH face (10, 65, 1) facing SOUTH (toward support)
+        AtomicBoolean compPowered = new AtomicBoolean(false);
+        org.bukkit.block.data.type.Comparator compData = mock(org.bukkit.block.data.type.Comparator.class);
+        when(compData.getMaterial()).thenReturn(Material.COMPARATOR);
+        when(compData.getFacing()).thenReturn(BlockFace.SOUTH);
+        when(compData.isPowered()).thenAnswer(inv -> Boolean.valueOf(compPowered.get()));
+        doAnswer(inv -> {
+            compPowered.set(((Boolean) inv.getArgument(0)).booleanValue());
+            return null;
+        }).when(compData).setPowered(anyBoolean());
+        BlockPos compPos = new BlockPos(WORLD_ID, 10, 65, 1);
+        BlockCell compCell = new BlockCell(compPos, Material.COMPARATOR, compData);
+        worldBlocks.put(compPos, compCell);
+
+        // 2. Powered Rail on top (10, 66, 2)
+        AtomicBoolean railPowered = new AtomicBoolean(false);
+        org.bukkit.block.data.type.RedstoneRail railData = mock(org.bukkit.block.data.type.RedstoneRail.class);
+        when(railData.getMaterial()).thenReturn(Material.POWERED_RAIL);
+        when(railData.isPowered()).thenAnswer(inv -> Boolean.valueOf(railPowered.get()));
+        doAnswer(inv -> {
+            railPowered.set(((Boolean) inv.getArgument(0)).booleanValue());
+            return null;
+        }).when(railData).setPowered(anyBoolean());
+        BlockPos railPos = new BlockPos(WORLD_ID, 10, 66, 2);
+        worldBlocks.put(railPos, new BlockCell(railPos, Material.POWERED_RAIL, railData));
+
+        // 3. Two-block Iron Door on EAST face: BOTTOM (11, 65, 2) & TOP (11, 66, 2)
+        AtomicBoolean doorBottomOpen = new AtomicBoolean(false);
+        AtomicBoolean doorBottomPowered = new AtomicBoolean(false);
+        org.bukkit.block.data.type.Door bottomDoor = mock(org.bukkit.block.data.type.Door.class);
+        when(bottomDoor.getMaterial()).thenReturn(Material.IRON_DOOR);
+        when(bottomDoor.getHalf()).thenReturn(org.bukkit.block.data.Bisected.Half.BOTTOM);
+        when(bottomDoor.isOpen()).thenAnswer(inv -> Boolean.valueOf(doorBottomOpen.get()));
+        when(bottomDoor.isPowered()).thenAnswer(inv -> Boolean.valueOf(doorBottomPowered.get()));
+        doAnswer(inv -> {
+            doorBottomOpen.set(((Boolean) inv.getArgument(0)).booleanValue());
+            return null;
+        }).when(bottomDoor).setOpen(anyBoolean());
+        doAnswer(inv -> {
+            doorBottomPowered.set(((Boolean) inv.getArgument(0)).booleanValue());
+            return null;
+        }).when(bottomDoor).setPowered(anyBoolean());
+        BlockPos doorBottomPos = new BlockPos(WORLD_ID, 11, 65, 2);
+        worldBlocks.put(doorBottomPos, new BlockCell(doorBottomPos, Material.IRON_DOOR, bottomDoor));
+
+        AtomicBoolean doorTopOpen = new AtomicBoolean(false);
+        AtomicBoolean doorTopPowered = new AtomicBoolean(false);
+        org.bukkit.block.data.type.Door topDoor = mock(org.bukkit.block.data.type.Door.class);
+        when(topDoor.getMaterial()).thenReturn(Material.IRON_DOOR);
+        when(topDoor.getHalf()).thenReturn(org.bukkit.block.data.Bisected.Half.TOP);
+        when(topDoor.isOpen()).thenAnswer(inv -> Boolean.valueOf(doorTopOpen.get()));
+        when(topDoor.isPowered()).thenAnswer(inv -> Boolean.valueOf(doorTopPowered.get()));
+        doAnswer(inv -> {
+            doorTopOpen.set(((Boolean) inv.getArgument(0)).booleanValue());
+            return null;
+        }).when(topDoor).setOpen(anyBoolean());
+        doAnswer(inv -> {
+            doorTopPowered.set(((Boolean) inv.getArgument(0)).booleanValue());
+            return null;
+        }).when(topDoor).setPowered(anyBoolean());
+        BlockPos doorTopPos = new BlockPos(WORLD_ID, 11, 66, 2);
+        BlockCell doorTopCell = new BlockCell(doorTopPos, Material.IRON_DOOR, topDoor);
+        worldBlocks.put(doorTopPos, doorTopCell);
+
+        // 4. Dispenser on WEST face (9, 65, 2) -> edge-triggered once
+        AtomicInteger dispenseCalls = new AtomicInteger(0);
+        org.bukkit.block.Dispenser dispState = mock(org.bukkit.block.Dispenser.class);
+        when(dispState.dispense()).thenAnswer(inv -> {
+            dispenseCalls.incrementAndGet();
+            return true;
+        });
+        Block dispBlock = putBlock(9, 65, 2, Material.DISPENSER, "minecraft:dispenser");
+        when(dispBlock.getState()).thenReturn(dispState);
+
+        // 5. Hopper below (10, 64, 2) -> locked (enabled=false) while ON
+        AtomicBoolean hopperEnabled = new AtomicBoolean(true);
+        org.bukkit.block.data.type.Hopper hopperData = mock(org.bukkit.block.data.type.Hopper.class);
+        when(hopperData.getMaterial()).thenReturn(Material.HOPPER);
+        when(hopperData.isEnabled()).thenAnswer(inv -> Boolean.valueOf(hopperEnabled.get()));
+        doAnswer(inv -> {
+            hopperEnabled.set(((Boolean) inv.getArgument(0)).booleanValue());
+            return null;
+        }).when(hopperData).setEnabled(anyBoolean());
+        BlockPos hopperPos = new BlockPos(WORLD_ID, 10, 64, 2);
+        worldBlocks.put(hopperPos, new BlockCell(hopperPos, Material.HOPPER, hopperData));
+
+        psdManager.listener().onSignChange(new SignChangeEvent(
+                sigBeta, admin, new String[] {"[Metro:signal]", "Line1", "Beta", ""}));
+
+        // Activate Beta -> all components respond; duplicate activation must NOT re-fire rising-edge dispenser!
+        psdManager.onCartWaiting(betaPlatform.id());
+        psdManager.onCartArrived(betaPlatform.id());
+        assertTrue(compPowered.get(), "Outgoing COMPARATOR must power ON");
+        assertTrue(railPowered.get(), "Adjacent POWERED_RAIL must power ON");
+        assertTrue(doorBottomOpen.get() && doorTopOpen.get(), "Both halves of adjacent IRON_DOOR must open");
+        assertEquals(1, dispenseCalls.get(), "Dispenser must fire exactly once on rising edge");
+        assertFalse(hopperEnabled.get(), "Adjacent HOPPER must be locked while signal is ON");
+
+        // BlockRedstoneEvent guards hold Comparator and top Door half active!
+        org.bukkit.event.block.BlockRedstoneEvent compDecay =
+                new org.bukkit.event.block.BlockRedstoneEvent(compCell.block, 15, 0);
+        psdManager.listener().onBlockRedstone(compDecay);
+        assertEquals(15, compDecay.getNewCurrent());
+
+        org.bukkit.event.block.BlockRedstoneEvent topDoorDecay =
+                new org.bukkit.event.block.BlockRedstoneEvent(doorTopCell.block, 15, 0);
+        psdManager.listener().onBlockRedstone(topDoorDecay);
+        assertEquals(15, topDoorDecay.getNewCurrent());
+
+        // Deactivate Beta -> everything restores cleanly!
+        psdManager.onCartCleared(betaPlatform.id());
+        scheduler.advanceTicks(10L);
+        assertFalse(compPowered.get());
+        assertFalse(railPowered.get());
+        assertFalse(doorBottomOpen.get() || doorTopOpen.get());
+        assertTrue(hopperEnabled.get());
+        assertFalse(psdManager.signalService().hasActiveForcedOutputs());
+    }
+
     private MetroConfig configWithPsd(
             boolean enabled, int radius, int maxBlocks, int stepTicks, int closeDelay, int openTimeout) {
         return configWithPsd(

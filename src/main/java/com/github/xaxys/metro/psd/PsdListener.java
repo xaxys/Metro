@@ -22,6 +22,7 @@ import org.bukkit.event.block.BlockFromToEvent;
 import org.bukkit.event.block.BlockPistonExtendEvent;
 import org.bukkit.event.block.BlockPistonRetractEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
+import org.bukkit.event.block.BlockRedstoneEvent;
 import org.bukkit.event.block.SignChangeEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
@@ -487,6 +488,24 @@ public final class PsdListener implements Listener {
         }
         if (isProtectedBlock(toBlock)) {
             event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGH)
+    public void onBlockRedstone(BlockRedstoneEvent event) {
+        if (!signalService.hasActiveForcedOutputs()) {
+            return;
+        }
+        Block block = event.getBlock();
+        if (block == null || block.getWorld() == null) {
+            return;
+        }
+        int forced = signalService.forcedCurrentAt(toPos(block));
+        if (forced >= 0) {
+            event.setNewCurrent(forced);
+            if (forced > 0) {
+                blockCompat.reinforceComparatorOutput(block, forced);
+            }
         }
     }
 

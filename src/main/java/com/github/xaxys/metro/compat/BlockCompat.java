@@ -720,6 +720,114 @@ public final class BlockCompat {
         return blockAccess.setLeverPowered(block, powered);
     }
 
+    public boolean isRedstoneLamp(Block block) {
+        return blockAccess.isRedstoneLamp(block);
+    }
+
+    public boolean isRedstoneLampLit(Block block) {
+        return blockAccess.isRedstoneLampLit(block);
+    }
+
+    public boolean setRedstoneLampLit(Block block, boolean lit) {
+        return blockAccess.setRedstoneLampLit(block, lit);
+    }
+
+    public boolean isRedstoneTorchAttachedTo(Block block, BlockFace fromSupportFace) {
+        return blockAccess.isRedstoneTorchAttachedTo(block, fromSupportFace);
+    }
+
+    public boolean setRedstoneTorchLit(Block block, boolean lit) {
+        return blockAccess.setRedstoneTorchLit(block, lit);
+    }
+
+    public boolean isRedstoneWire(Block block) {
+        return blockAccess.isRedstoneWire(block);
+    }
+
+    public boolean setRedstoneWirePower(Block block, int power) {
+        return blockAccess.setRedstoneWirePower(block, power);
+    }
+
+    public boolean isRepeaterDrawingFrom(Block block, BlockFace fromSupportFace) {
+        return blockAccess.isRepeaterDrawingFrom(block, fromSupportFace);
+    }
+
+    public boolean setRepeaterPowered(Block block, boolean powered) {
+        return blockAccess.setRepeaterPowered(block, powered);
+    }
+
+    public boolean isComparatorDrawingFrom(Block block, BlockFace fromSupportFace) {
+        return blockAccess.isComparatorDrawingFrom(block, fromSupportFace);
+    }
+
+    public boolean setComparatorOutput(Block block, boolean powered, int outputSignal) {
+        return blockAccess.setComparatorOutput(block, powered, outputSignal);
+    }
+
+    public void reinforceComparatorOutput(Block block, int outputSignal) {
+        blockAccess.reinforceComparatorOutput(block, outputSignal);
+    }
+
+    public boolean isCopperBulb(Block block) {
+        return blockAccess.isCopperBulb(block);
+    }
+
+    public boolean setCopperBulbPowered(Block block, boolean powered, boolean risingEdge) {
+        return blockAccess.setCopperBulbPowered(block, powered, risingEdge);
+    }
+
+    public boolean isActivableRedstoneRail(Block block) {
+        return blockAccess.isActivableRedstoneRail(block);
+    }
+
+    public boolean setActivableRedstoneRailPowered(Block block, boolean powered) {
+        return blockAccess.setActivableRedstoneRailPowered(block, powered);
+    }
+
+    public boolean isRedstoneOpenable(Block block) {
+        return blockAccess.isRedstoneOpenable(block);
+    }
+
+    public Optional<Block> getDoorPartnerHalf(Block block) {
+        return blockAccess.getDoorPartnerHalf(block);
+    }
+
+    public boolean setRedstoneOpenablePowered(Block block, boolean powered) {
+        return blockAccess.setRedstoneOpenablePowered(block, powered);
+    }
+
+    public boolean isNoteBlock(Block block) {
+        return blockAccess.isNoteBlock(block);
+    }
+
+    public boolean setNoteBlockPowered(Block block, boolean powered, boolean risingEdge) {
+        return blockAccess.setNoteBlockPowered(block, powered, risingEdge);
+    }
+
+    public boolean isBell(Block block) {
+        return blockAccess.isBell(block);
+    }
+
+    public boolean setBellPowered(Block block, boolean powered, boolean risingEdge) {
+        return blockAccess.setBellPowered(block, powered, risingEdge);
+    }
+
+    public boolean isDispenserOrDropper(Block block) {
+        return blockAccess.isDispenserOrDropper(block);
+    }
+
+    public boolean triggerDispenserOrDropper(Block block) {
+        return blockAccess.triggerDispenserOrDropper(block);
+    }
+
+    public boolean isHopper(Block block) {
+        return blockAccess.isHopper(block);
+    }
+
+    public boolean setHopperLocked(Block block, boolean locked) {
+        return blockAccess.setHopperLocked(block, locked);
+    }
+
     // -------------------------------------------------------------------------
     // Block snapshot / restore (ScreenDoor)
     // -------------------------------------------------------------------------

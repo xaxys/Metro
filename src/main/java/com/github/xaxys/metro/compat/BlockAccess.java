@@ -101,6 +101,91 @@ public interface BlockAccess {
      */
     boolean setLeverPowered(Block block, boolean powered);
 
+    boolean isRedstoneLamp(Block block);
+
+    boolean isRedstoneLampLit(Block block);
+
+    /**
+     * Updates a redstone lamp's lit state directly, triggering neighbour updates so observers
+     * detect state transitions cleanly.
+     *
+     * @return {@code true} when {@code block} is a valid redstone lamp
+     */
+    boolean setRedstoneLampLit(Block block, boolean lit);
+
+    /** Returns {@code true} when {@code block} is a redstone torch mounted onto {@code supportFace} (where {@code supportFace} points from the support block toward the torch). */
+    boolean isRedstoneTorchAttachedTo(Block block, BlockFace fromSupportFace);
+
+    /** Updates a redstone torch's lit state with redstone physics updates. */
+    boolean setRedstoneTorchLit(Block block, boolean lit);
+
+    /** Returns {@code true} when {@code block} is redstone wire (dust). */
+    boolean isRedstoneWire(Block block);
+
+    /** Updates redstone wire signal power ({@code 0..15}) with redstone physics updates. */
+    boolean setRedstoneWirePower(Block block, int power);
+
+    /** Returns {@code true} when {@code block} is an unlocked redstone repeater whose input faces back toward the support block (output pointing in {@code fromSupportFace}). */
+    boolean isRepeaterDrawingFrom(Block block, BlockFace fromSupportFace);
+
+    /** Updates a redstone repeater's powered state and notifies the block in front of it. */
+    boolean setRepeaterPowered(Block block, boolean powered);
+
+    /** Returns {@code true} when {@code block} is a redstone comparator whose rear input faces back toward the support block (output pointing in {@code fromSupportFace}). */
+    boolean isComparatorDrawingFrom(Block block, BlockFace fromSupportFace);
+
+    /** Updates a redstone comparator's powered state and output signal (0..15) and notifies the block in front of it. */
+    boolean setComparatorOutput(Block block, boolean powered, int outputSignal);
+
+    /** Keeps a comparator's underlying tile-entity output signal at {@code outputSignal} during {@code BlockRedstoneEvent}. */
+    default void reinforceComparatorOutput(Block block, int outputSignal) {
+    }
+
+    /** Returns {@code true} when {@code block} is a copper bulb (MC 1.21+). */
+    boolean isCopperBulb(Block block);
+
+    /** Updates a copper bulb's powered state, toggling its lit state on a rising edge. */
+    boolean setCopperBulbPowered(Block block, boolean powered, boolean risingEdge);
+
+    /** Returns {@code true} when {@code block} is a powered rail or activator rail (excludes detector rail). */
+    boolean isActivableRedstoneRail(Block block);
+
+    /** Updates a powered/activator rail's powered state with physics updates. */
+    boolean setActivableRedstoneRailPowered(Block block, boolean powered);
+
+    /** Returns {@code true} when {@code block} is a door, trapdoor, or fence gate. */
+    boolean isRedstoneOpenable(Block block);
+
+    /** Returns the other half of a two-block door if {@code block} is a door, otherwise empty. */
+    Optional<Block> getDoorPartnerHalf(Block block);
+
+    /** Updates a door (both halves), trapdoor, or fence gate open & powered state with physics updates. */
+    boolean setRedstoneOpenablePowered(Block block, boolean powered);
+
+    /** Returns {@code true} when {@code block} is a note block. */
+    boolean isNoteBlock(Block block);
+
+    /** Updates a note block's powered state and plays its tuned note on a rising edge. */
+    boolean setNoteBlockPowered(Block block, boolean powered, boolean risingEdge);
+
+    /** Returns {@code true} when {@code block} is a bell (MC 1.14+). */
+    boolean isBell(Block block);
+
+    /** Updates a bell's powered state and rings it on a rising edge. */
+    boolean setBellPowered(Block block, boolean powered, boolean risingEdge);
+
+    /** Returns {@code true} when {@code block} is a dispenser or dropper. */
+    boolean isDispenserOrDropper(Block block);
+
+    /** Triggers a dispenser or dropper once on a rising edge. */
+    boolean triggerDispenserOrDropper(Block block);
+
+    /** Returns {@code true} when {@code block} is a hopper. */
+    boolean isHopper(Block block);
+
+    /** Locks ({@code locked=true}, enabled=false) or unlocks a hopper. */
+    boolean setHopperLocked(Block block, boolean locked);
+
     // -------------------------------------------------------------------------
     // Block snapshot / restore (ScreenDoor / OpenDoorRecord)
     // -------------------------------------------------------------------------

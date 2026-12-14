@@ -43,9 +43,11 @@ import com.github.xaxys.metro.storage.PersistenceExecutor;
 import com.github.xaxys.metro.storage.StorageOp;
 
 /**
- * Manages pure-redstone {@code [Metro:signal]} signs that toggle adjacent vanilla lever blocks via
- * {@link BlockCompat#setLeverPowered(Block, boolean)} when a cart is waiting at or stopped at the
- * bound platform (spec 8).
+ * Manages pure-redstone {@code [Metro:signal]} signs that toggle adjacent vanilla lever blocks and
+ * simulate direct powering of their support block (lighting support/adjacent redstone lamps,
+ * inverting attached redstone torches, powering adjacent redstone dust, and activating outgoing
+ * repeaters via {@code BlockRedstoneEvent}) when a cart is waiting or stopped at the bound
+ * platform (spec 8).
  */
 public final class SignalService {
 
@@ -57,6 +59,16 @@ public final class SignalService {
         BlockFace.UP,
         BlockFace.DOWN
     };
+
+    private static final BlockFace[] HORIZONTAL_FACES = {
+        BlockFace.NORTH,
+        BlockFace.SOUTH,
+        BlockFace.EAST,
+        BlockFace.WEST
+    };
+
+    private static final int FORCED_POWER_ON = 15;
+    private static final int FORCED_POWER_OFF = 0;
 
     private final MetroRegistry registry;
     private final MetroService metroService;
@@ -84,6 +96,8 @@ public final class SignalService {
     private final Map<UUID, SchedulerAdapter.ScheduledHandle> pendingOffBySignal =
             new HashMap<UUID, SchedulerAdapter.ScheduledHandle>();
     private final Map<BlockPos, SignalRecord> pendingOrphanClears = new LinkedHashMap<BlockPos, SignalRecord>();
+    private final Map<BlockPos, ForcedOutput> activeForcedByPos = new HashMap<BlockPos, ForcedOutput>();
+    private final Map<UUID, Set<BlockPos>> forcedPositionsBySignal = new HashMap<UUID, Set<BlockPos>>();
 
     SignalService(
             MetroRegistry registry,
@@ -135,6 +149,8 @@ public final class SignalService {
         signalsByPlatform.clear();
         poweredSignals.clear();
         pendingOrphanClears.clear();
+        activeForcedByPos.clear();
+        forcedPositionsBySignal.clear();
         if (records != null) {
             for (SignalRecord record : records) {
                 if (record != null) {
@@ -163,6 +179,24 @@ public final class SignalService {
 
     public boolean isPowered(UUID signalId) {
         return signalId != null && poweredSignals.contains(signalId);
+    }
+
+    /** Zero-allocation fast-path check for {@code BlockRedstoneEvent}. */
+    public boolean hasActiveForcedOutputs() {
+        return !activeForcedByPos.isEmpty();
+    }
+
+    /**
+     * Returns the forced redstone current ({@code 15} for lit lamps/wires/repeaters, {@code 0} for
+     * inverted torches) if {@code pos} is actively driven by a {@code [Metro:signal]}, or
+     * {@code -1} if unmanaged.
+     */
+    public int forcedCurrentAt(BlockPos pos) {
+        if (pos == null || activeForcedByPos.isEmpty()) {
+            return -1;
+        }
+        ForcedOutput output = activeForcedByPos.get(pos);
+        return output != null ? output.forcedCurrent : -1;
     }
 
     /**
@@ -317,6 +351,14 @@ public final class SignalService {
                 refreshSignalSign(record, false);
             }
         }
+        if (!activeForcedByPos.isEmpty()) {
+            List<ForcedOutput> leftovers = new ArrayList<ForcedOutput>(activeForcedByPos.values());
+            activeForcedByPos.clear();
+            forcedPositionsBySignal.clear();
+            for (ForcedOutput output : leftovers) {
+                deactivateForcedOutput(output, false);
+            }
+        }
         poweredSignals.clear();
     }
 
@@ -466,10 +508,334 @@ public final class SignalService {
         }
         Block signBlock = world.getBlockAt(pos.x(), pos.y(), pos.z());
         List<Block> levers = findAdjacentLevers(signBlock);
+        Optional<Block> supportOpt = resolveSupportBlock(signBlock, blockCompat.isCeilingHangingSign(signBlock));
+
+        if (powered) {
+            // Register forced redstone overrides BEFORE firing physics updates so BlockRedstoneEvent
+            // immediately preserves every simulated redstone component without flicker or reset.
+            List<PendingActivation> activations = supportOpt.isPresent()
+                    ? collectSimulatedOutputs(supportOpt.get())
+                    : Collections.<PendingActivation>emptyList();
+            boolean[] risingEdges = new boolean[activations.size()];
+            for (int i = 0; i < activations.size(); i++) {
+                risingEdges[i] = registerForcedOutput(record.id(), activations.get(i));
+            }
+            for (Block leverBlock : levers) {
+                blockCompat.setLeverPowered(leverBlock, true);
+            }
+            for (int i = 0; i < activations.size(); i++) {
+                activateOutputBlock(activations.get(i), risingEdges[i]);
+            }
+            return true;
+        }
+
+        // Unpower levers first so external-power checks on support/lamps see the updated state.
         for (Block leverBlock : levers) {
-            blockCompat.setLeverPowered(leverBlock, powered);
+            blockCompat.setLeverPowered(leverBlock, false);
+        }
+        Set<BlockPos> released = releaseForcedOutputsForSignal(record.id(), allowChunkLoad);
+        // Also reset any lamps/torches/wires/repeaters stuck from a previous crash when not in memory.
+        if (supportOpt.isPresent()) {
+            Block support = supportOpt.get();
+            List<PendingActivation> discovered = collectSimulatedOutputs(support);
+            for (PendingActivation item : discovered) {
+                if (!released.contains(item.pos) && !activeForcedByPos.containsKey(item.pos)) {
+                    deactivateDiscoveredOutput(item, support);
+                }
+            }
         }
         return true;
+    }
+
+    private Optional<Block> resolveSupportBlock(Block signBlock, boolean ceilingHanging) {
+        if (signBlock == null) {
+            return Optional.empty();
+        }
+        Optional<Block> supportOpt = blockCompat.getWallSignSupportBlock(signBlock);
+        if (!supportOpt.isPresent() && ceilingHanging) {
+            supportOpt = blockCompat.getRelativeIfLoaded(signBlock, BlockFace.UP);
+        }
+        return supportOpt;
+    }
+
+    private List<PendingActivation> collectSimulatedOutputs(Block support) {
+        List<PendingActivation> out = new ArrayList<PendingActivation>();
+        Set<BlockPos> seen = new HashSet<BlockPos>();
+        UUID worldId = support.getWorld().getUID();
+        BlockPos supportPos = new BlockPos(worldId, support.getX(), support.getY(), support.getZ());
+
+        // 1. Support block itself if it is a directly activatable solid redstone block
+        collectDirectComponent(support, supportPos, supportPos, out, seen);
+
+        // 2. Redstone components on all 6 faces of the support block
+        for (int i = 0; i < SIX_FACES.length; i++) {
+            BlockFace face = SIX_FACES[i];
+            Optional<Block> neighborOpt = blockCompat.getRelativeIfLoaded(support, face);
+            if (!neighborOpt.isPresent()) {
+                continue;
+            }
+            Block candidate = neighborOpt.get();
+            BlockPos candPos = new BlockPos(worldId, candidate.getX(), candidate.getY(), candidate.getZ());
+            if (collectDirectComponent(candidate, candPos, supportPos, out, seen)) {
+                continue;
+            }
+            if (blockCompat.isRedstoneTorchAttachedTo(candidate, face)) {
+                addActivation(out, seen, candPos, supportPos, candidate, OutputKind.TORCH, FORCED_POWER_OFF);
+            } else if (blockCompat.isRedstoneWire(candidate)) {
+                addActivation(out, seen, candPos, supportPos, candidate, OutputKind.WIRE, FORCED_POWER_ON);
+            } else if (blockCompat.isActivableRedstoneRail(candidate)) {
+                addActivation(out, seen, candPos, supportPos, candidate, OutputKind.REDSTONE_RAIL, FORCED_POWER_ON);
+            } else if (blockCompat.isRedstoneOpenable(candidate)) {
+                addActivation(out, seen, candPos, supportPos, candidate, OutputKind.OPENABLE, FORCED_POWER_ON);
+                Optional<Block> partnerOpt = blockCompat.getDoorPartnerHalf(candidate);
+                if (partnerOpt.isPresent()) {
+                    Block partner = partnerOpt.get();
+                    BlockPos partnerPos = new BlockPos(worldId, partner.getX(), partner.getY(), partner.getZ());
+                    addActivation(out, seen, partnerPos, supportPos, partner, OutputKind.OPENABLE, FORCED_POWER_ON);
+                }
+            } else if (blockCompat.isBell(candidate)) {
+                addActivation(out, seen, candPos, supportPos, candidate, OutputKind.BELL, FORCED_POWER_ON);
+            }
+        }
+
+        // 3. Outgoing Repeaters and Comparators on horizontal faces pulling signal away from support
+        for (int i = 0; i < HORIZONTAL_FACES.length; i++) {
+            BlockFace face = HORIZONTAL_FACES[i];
+            Optional<Block> neighborOpt = blockCompat.getRelativeIfLoaded(support, face);
+            if (!neighborOpt.isPresent()) {
+                continue;
+            }
+            Block candidate = neighborOpt.get();
+            BlockPos candPos = new BlockPos(worldId, candidate.getX(), candidate.getY(), candidate.getZ());
+            if (blockCompat.isRepeaterDrawingFrom(candidate, face)) {
+                addActivation(out, seen, candPos, supportPos, candidate, OutputKind.REPEATER, FORCED_POWER_ON);
+            } else if (blockCompat.isComparatorDrawingFrom(candidate, face)) {
+                addActivation(out, seen, candPos, supportPos, candidate, OutputKind.COMPARATOR, FORCED_POWER_ON);
+            }
+        }
+        return out;
+    }
+
+    private boolean collectDirectComponent(
+            Block candidate,
+            BlockPos candPos,
+            BlockPos supportPos,
+            List<PendingActivation> out,
+            Set<BlockPos> seen) {
+        if (blockCompat.isRedstoneLamp(candidate)) {
+            addActivation(out, seen, candPos, supportPos, candidate, OutputKind.LAMP, FORCED_POWER_ON);
+            return true;
+        }
+        if (blockCompat.isCopperBulb(candidate)) {
+            addActivation(out, seen, candPos, supportPos, candidate, OutputKind.COPPER_BULB, FORCED_POWER_ON);
+            return true;
+        }
+        if (blockCompat.isNoteBlock(candidate)) {
+            addActivation(out, seen, candPos, supportPos, candidate, OutputKind.NOTE_BLOCK, FORCED_POWER_ON);
+            return true;
+        }
+        if (blockCompat.isDispenserOrDropper(candidate)) {
+            addActivation(out, seen, candPos, supportPos, candidate, OutputKind.DISPENSER_DROPPER, FORCED_POWER_ON);
+            return true;
+        }
+        if (blockCompat.isHopper(candidate)) {
+            addActivation(out, seen, candPos, supportPos, candidate, OutputKind.HOPPER, FORCED_POWER_ON);
+            return true;
+        }
+        return false;
+    }
+
+    private static void addActivation(
+            List<PendingActivation> out,
+            Set<BlockPos> seen,
+            BlockPos pos,
+            BlockPos supportPos,
+            Block block,
+            OutputKind kind,
+            int forcedCurrent) {
+        if (seen.add(pos)) {
+            out.add(new PendingActivation(pos, supportPos, block, kind, forcedCurrent));
+        }
+    }
+
+    private boolean registerForcedOutput(UUID signalId, PendingActivation activation) {
+        ForcedOutput existing = activeForcedByPos.get(activation.pos);
+        boolean risingEdge = false;
+        if (existing == null) {
+            existing = new ForcedOutput(activation.pos, activation.supportPos, activation.kind, activation.forcedCurrent);
+            activeForcedByPos.put(activation.pos, existing);
+            risingEdge = true;
+        }
+        existing.signalIds.add(signalId);
+
+        Set<BlockPos> bySignal = forcedPositionsBySignal.get(signalId);
+        if (bySignal == null) {
+            bySignal = new HashSet<BlockPos>();
+            forcedPositionsBySignal.put(signalId, bySignal);
+        }
+        bySignal.add(activation.pos);
+        return risingEdge;
+    }
+
+    private void activateOutputBlock(PendingActivation activation, boolean risingEdge) {
+        switch (activation.kind) {
+            case LAMP:
+                blockCompat.setRedstoneLampLit(activation.block, true);
+                break;
+            case COPPER_BULB:
+                blockCompat.setCopperBulbPowered(activation.block, true, risingEdge);
+                break;
+            case TORCH:
+                blockCompat.setRedstoneTorchLit(activation.block, false);
+                break;
+            case WIRE:
+                blockCompat.setRedstoneWirePower(activation.block, FORCED_POWER_ON);
+                break;
+            case REPEATER:
+                blockCompat.setRepeaterPowered(activation.block, true);
+                break;
+            case COMPARATOR:
+                blockCompat.setComparatorOutput(activation.block, true, FORCED_POWER_ON);
+                break;
+            case REDSTONE_RAIL:
+                blockCompat.setActivableRedstoneRailPowered(activation.block, true);
+                break;
+            case OPENABLE:
+                blockCompat.setRedstoneOpenablePowered(activation.block, true);
+                break;
+            case NOTE_BLOCK:
+                blockCompat.setNoteBlockPowered(activation.block, true, risingEdge);
+                break;
+            case BELL:
+                blockCompat.setBellPowered(activation.block, true, risingEdge);
+                break;
+            case DISPENSER_DROPPER:
+                if (risingEdge) {
+                    blockCompat.triggerDispenserOrDropper(activation.block);
+                }
+                break;
+            case HOPPER:
+                blockCompat.setHopperLocked(activation.block, true);
+                break;
+            default:
+                break;
+        }
+    }
+
+    private Set<BlockPos> releaseForcedOutputsForSignal(UUID signalId, boolean allowChunkLoad) {
+        Set<BlockPos> tracked = forcedPositionsBySignal.remove(signalId);
+        if (tracked == null || tracked.isEmpty()) {
+            return Collections.emptySet();
+        }
+        Set<BlockPos> released = new HashSet<BlockPos>();
+        for (BlockPos outputPos : tracked) {
+            ForcedOutput entry = activeForcedByPos.get(outputPos);
+            if (entry == null) {
+                continue;
+            }
+            entry.signalIds.remove(signalId);
+            if (entry.signalIds.isEmpty()) {
+                activeForcedByPos.remove(outputPos);
+                released.add(outputPos);
+                deactivateForcedOutput(entry, allowChunkLoad);
+            }
+        }
+        return released;
+    }
+
+    private void deactivateForcedOutput(ForcedOutput output, boolean allowChunkLoad) {
+        World world = worlds.getWorld(output.pos.worldId());
+        if (world == null) {
+            return;
+        }
+        if (!allowChunkLoad && !blockCompat.isChunkLoadedAt(world, output.pos.x(), output.pos.z())) {
+            return;
+        }
+        Block target = world.getBlockAt(output.pos.x(), output.pos.y(), output.pos.z());
+        Block support = null;
+        if (output.supportPos != null
+                && (allowChunkLoad || blockCompat.isChunkLoadedAt(world, output.supportPos.x(), output.supportPos.z()))) {
+            support = world.getBlockAt(output.supportPos.x(), output.supportPos.y(), output.supportPos.z());
+        }
+        applyDeactivation(output.kind, target, support);
+    }
+
+    private void deactivateDiscoveredOutput(PendingActivation item, Block support) {
+        applyDeactivation(item.kind, item.block, support);
+    }
+
+    private void applyDeactivation(OutputKind kind, Block target, Block support) {
+        if (target == null) {
+            return;
+        }
+        boolean targetPoweredExternally = target.isBlockPowered() || target.isBlockIndirectlyPowered();
+        boolean supportPoweredExternally = support != null
+                && (support.isBlockPowered() || support.isBlockIndirectlyPowered());
+        switch (kind) {
+            case LAMP:
+                if (!targetPoweredExternally) {
+                    blockCompat.setRedstoneLampLit(target, false);
+                }
+                break;
+            case COPPER_BULB:
+                if (!targetPoweredExternally) {
+                    blockCompat.setCopperBulbPowered(target, false, false);
+                }
+                break;
+            case TORCH:
+                if (!supportPoweredExternally) {
+                    blockCompat.setRedstoneTorchLit(target, true);
+                }
+                break;
+            case WIRE:
+                if (!supportPoweredExternally) {
+                    blockCompat.setRedstoneWirePower(target, FORCED_POWER_OFF);
+                }
+                break;
+            case REPEATER:
+                if (!supportPoweredExternally) {
+                    blockCompat.setRepeaterPowered(target, false);
+                }
+                break;
+            case COMPARATOR:
+                if (!supportPoweredExternally) {
+                    blockCompat.setComparatorOutput(target, false, FORCED_POWER_OFF);
+                }
+                break;
+            case REDSTONE_RAIL:
+                if (!targetPoweredExternally) {
+                    blockCompat.setActivableRedstoneRailPowered(target, false);
+                }
+                break;
+            case OPENABLE:
+                if (!targetPoweredExternally) {
+                    Optional<Block> partner = blockCompat.getDoorPartnerHalf(target);
+                    boolean partnerPowered = partner.isPresent()
+                            && (partner.get().isBlockPowered() || partner.get().isBlockIndirectlyPowered());
+                    if (!partnerPowered) {
+                        blockCompat.setRedstoneOpenablePowered(target, false);
+                    }
+                }
+                break;
+            case NOTE_BLOCK:
+                if (!targetPoweredExternally) {
+                    blockCompat.setNoteBlockPowered(target, false, false);
+                }
+                break;
+            case BELL:
+                if (!targetPoweredExternally) {
+                    blockCompat.setBellPowered(target, false, false);
+                }
+                break;
+            case HOPPER:
+                if (!targetPoweredExternally) {
+                    blockCompat.setHopperLocked(target, false);
+                }
+                break;
+            case DISPENSER_DROPPER:
+            default:
+                break;
+        }
     }
 
     private List<Block> findAdjacentLevers(Block signBlock) {
@@ -561,6 +927,52 @@ public final class SignalService {
     private PsdConfig currentPsdConfig() {
         MetroConfig cfg = configSupplier.get();
         return cfg != null ? cfg.psd() : PsdConfig.defaults();
+    }
+
+    private enum OutputKind {
+        LAMP,
+        COPPER_BULB,
+        TORCH,
+        WIRE,
+        REPEATER,
+        COMPARATOR,
+        REDSTONE_RAIL,
+        OPENABLE,
+        NOTE_BLOCK,
+        BELL,
+        DISPENSER_DROPPER,
+        HOPPER
+    }
+
+    private static final class PendingActivation {
+        final BlockPos pos;
+        final BlockPos supportPos;
+        final Block block;
+        final OutputKind kind;
+        final int forcedCurrent;
+
+        PendingActivation(BlockPos pos, BlockPos supportPos, Block block, OutputKind kind, int forcedCurrent) {
+            this.pos = pos;
+            this.supportPos = supportPos;
+            this.block = block;
+            this.kind = kind;
+            this.forcedCurrent = forcedCurrent;
+        }
+    }
+
+    private static final class ForcedOutput {
+        final BlockPos pos;
+        final BlockPos supportPos;
+        final OutputKind kind;
+        final int forcedCurrent;
+        final Set<UUID> signalIds = new HashSet<UUID>();
+
+        ForcedOutput(BlockPos pos, BlockPos supportPos, OutputKind kind, int forcedCurrent) {
+            this.pos = pos;
+            this.supportPos = supportPos;
+            this.kind = kind;
+            this.forcedCurrent = forcedCurrent;
+        }
     }
 
     public static final class RegisterResult {
