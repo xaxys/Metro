@@ -51,6 +51,7 @@ public final class ActiveTrip {
     private int lastProcessedBlockY;
     private int lastProcessedBlockZ;
     private boolean cachedPoweredBoost;
+    private boolean cachedDiagonalBoost;
     private double cachedTargetSpeed;
     private double cachedLineSpeed;
 
@@ -288,18 +289,35 @@ public final class ActiveTrip {
             boolean poweredBoost,
             double targetSpeed,
             double lineSpeed) {
+        recordProcessedBlock(worldId, x, y, z, poweredBoost, false, targetSpeed, lineSpeed);
+    }
+
+    void recordProcessedBlock(
+            UUID worldId,
+            int x,
+            int y,
+            int z,
+            boolean poweredBoost,
+            boolean diagonalBoost,
+            double targetSpeed,
+            double lineSpeed) {
         this.hasProcessedBlock = worldId != null;
         this.lastProcessedWorldId = worldId;
         this.lastProcessedBlockX = x;
         this.lastProcessedBlockY = y;
         this.lastProcessedBlockZ = z;
         this.cachedPoweredBoost = poweredBoost;
+        this.cachedDiagonalBoost = poweredBoost && diagonalBoost;
         this.cachedTargetSpeed = targetSpeed;
         this.cachedLineSpeed = lineSpeed;
     }
 
     boolean hasCachedPoweredBoost() {
         return cachedPoweredBoost;
+    }
+
+    boolean hasCachedDiagonalBoost() {
+        return cachedDiagonalBoost;
     }
 
     double cachedTargetSpeed() {
@@ -313,6 +331,7 @@ public final class ActiveTrip {
     void invalidateProcessedBlock() {
         this.hasProcessedBlock = false;
         this.cachedPoweredBoost = false;
+        this.cachedDiagonalBoost = false;
     }
 
     /**

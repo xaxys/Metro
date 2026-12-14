@@ -106,6 +106,15 @@ class CartPhysicsTest {
         assertEquals(Direction.ASCENDING_EAST, CartPhysics.resolveTravelDirection(new Vector(0.4, 0.0, 0.0), RailShape.ASCENDING_EAST));
         assertEquals(Direction.DESCENDING_WEST, CartPhysics.resolveTravelDirection(new Vector(-0.4, 0.0, 0.0), RailShape.ASCENDING_EAST));
         assertEquals(Direction.SOUTH_EAST, CartPhysics.resolveTravelDirection(new Vector(0.3, -0.02, 0.3), RailShape.NORTH_EAST));
+        // Vanilla OldMinecartBehavior resets velocity to cardinal axis when entering a curved rail across a block face.
+        assertEquals(Direction.SOUTH_EAST, CartPhysics.resolveTravelDirection(new Vector(0.0, 0.0, 0.4), RailShape.NORTH_EAST));
+        assertEquals(Direction.SOUTH_EAST, CartPhysics.resolveTravelDirection(new Vector(0.4, 0.0, 0.0), RailShape.SOUTH_WEST));
+        assertEquals(Direction.NORTH_WEST, CartPhysics.resolveTravelDirection(new Vector(-0.4, 0.0, 0.0), RailShape.NORTH_EAST));
+        assertEquals(Direction.NORTH_WEST, CartPhysics.resolveTravelDirection(new Vector(0.0, 0.0, -0.4), RailShape.SOUTH_WEST));
+        assertEquals(Direction.NORTH_EAST, CartPhysics.resolveTravelDirection(new Vector(0.0, 0.0, -0.4), RailShape.SOUTH_EAST));
+        assertEquals(Direction.NORTH_EAST, CartPhysics.resolveTravelDirection(new Vector(0.4, 0.0, 0.0), RailShape.NORTH_WEST));
+        assertEquals(Direction.SOUTH_WEST, CartPhysics.resolveTravelDirection(new Vector(-0.4, 0.0, 0.0), RailShape.SOUTH_EAST));
+        assertEquals(Direction.SOUTH_WEST, CartPhysics.resolveTravelDirection(new Vector(0.0, 0.0, 0.4), RailShape.NORTH_WEST));
         assertNull(CartPhysics.resolveTravelDirection(new Vector(0.0, 0.0, 0.0), RailShape.EAST_WEST));
     }
 
@@ -261,6 +270,65 @@ class CartPhysicsTest {
                 world, new BlockPos(WORLD_ID, 20, 64, 20), RailShape.NORTH_WEST, Direction.SOUTH_EAST,
                 lineA.id(), st2.index(), registry, blockCompat));
         assertEquals(Rail.Shape.NORTH_EAST, ((Rail) cur.getBlockData()).getShape());
+    }
+
+    @Test
+    void diagonalLookaheadAndHighSpeedObliqueRouterSwitchingWorkAcrossZigzagTrack() {
+        // Verify zigzag shape classification across all 4 diagonal headings.
+        assertEquals(true, CartPhysics.isDiagonalZigzagRail(RailShape.NORTH_EAST, Direction.SOUTH_EAST));
+        assertEquals(true, CartPhysics.isDiagonalZigzagRail(RailShape.SOUTH_WEST, Direction.SOUTH_EAST));
+        assertEquals(false, CartPhysics.isDiagonalZigzagRail(RailShape.SOUTH_EAST, Direction.SOUTH_EAST));
+        assertEquals(false, CartPhysics.isDiagonalZigzagRail(RailShape.NORTH_WEST, Direction.SOUTH_EAST));
+        assertEquals(true, CartPhysics.isDiagonalZigzagRail(RailShape.SOUTH_EAST, Direction.NORTH_EAST));
+        assertEquals(true, CartPhysics.isDiagonalZigzagRail(RailShape.NORTH_WEST, Direction.NORTH_EAST));
+        assertEquals(true, CartPhysics.isDiagonalZigzagRail(RailShape.SOUTH_WEST, Direction.NORTH_WEST));
+        assertEquals(true, CartPhysics.isDiagonalZigzagRail(RailShape.NORTH_EAST, Direction.NORTH_WEST));
+        assertEquals(true, CartPhysics.isDiagonalZigzagRail(RailShape.NORTH_WEST, Direction.SOUTH_WEST));
+        assertEquals(true, CartPhysics.isDiagonalZigzagRail(RailShape.SOUTH_EAST, Direction.SOUTH_WEST));
+        assertEquals(false, CartPhysics.isDiagonalZigzagRail(RailShape.EAST_WEST, Direction.SOUTH_EAST));
+
+        // Build a 18-step SE diagonal zigzag track starting at (20, 64, 20):
+        // (20+k, 64, 20+k) = NORTH_EAST, (20+k+1, 64, 20+k) = SOUTH_WEST
+        for (int k = 0; k <= 18; k++) {
+            putNormalRail(20 + k, 64, 20 + k, Rail.Shape.NORTH_EAST);
+            putNormalRail(21 + k, 64, 20 + k, Rail.Shape.SOUTH_WEST);
+        }
+
+        int fullLookahead = CartPhysics.computeReadOnlyLookahead(
+                world, new BlockPos(WORLD_ID, 20, 64, 20), RailShape.NORTH_EAST, Direction.SOUTH_EAST,
+                lineA.id(), st2.id(), st2.index(), 15, registry, blockCompat);
+        assertEquals(15, fullLookahead, "Continuous 18-step diagonal zigzag must saturate maxLookahead=15");
+
+        int lookaheadFromComplement = CartPhysics.computeReadOnlyLookahead(
+                world, new BlockPos(WORLD_ID, 21, 64, 20), RailShape.SOUTH_WEST, Direction.SOUTH_EAST,
+                lineA.id(), st2.id(), st2.index(), 15, registry, blockCompat);
+        assertEquals(15, lookaheadFromComplement, "Lookahead from complementary SOUTH_WEST block must also saturate 15");
+
+        // Break the diagonal at step 7 by turning (27, 64, 27) straight -> lookahead must stop at 6.
+        putNormalRail(27, 64, 27, Rail.Shape.EAST_WEST);
+        int boundedLookahead = CartPhysics.computeReadOnlyLookahead(
+                world, new BlockPos(WORLD_ID, 20, 64, 20), RailShape.NORTH_EAST, Direction.SOUTH_EAST,
+                lineA.id(), st2.id(), st2.index(), 15, registry, blockCompat);
+        assertEquals(6, boundedLookahead, "Diagonal lookahead must stop before straight exit rail at step 7");
+
+        // Restore step 7 and place a router on step 5 intermediate rail (25, 64, 24) turning it straight EAST_WEST.
+        putNormalRail(27, 64, 27, Rail.Shape.NORTH_EAST);
+        Block routerNear = putNormalRail(25, 64, 24, Rail.Shape.SOUTH_WEST);
+        addRouter(lineA.id(), new BlockPos(WORLD_ID, 25, 64, 24), Direction.WEST, RouterRule.parse("2E"));
+        int routerLookahead = CartPhysics.computeReadOnlyLookahead(
+                world, new BlockPos(WORLD_ID, 20, 64, 20), RailShape.NORTH_EAST, Direction.SOUTH_EAST,
+                lineA.id(), st2.id(), st2.index(), 15, registry, blockCompat);
+        assertEquals(4, routerLookahead, "Diagonal lookahead must predict router exit without mutating block");
+        verify(routerNear, never()).setBlockData(any(BlockData.class), anyBoolean());
+
+        // High-speed oblique router switching (speed=2.0 -> maxSteps=3) switches router 2 diagonal hops ahead.
+        Block farRouterRail = putNormalRail(22, 64, 22, Rail.Shape.NORTH_EAST);
+        addRouter(lineA.id(), new BlockPos(WORLD_ID, 22, 64, 22), Direction.NORTH, RouterRule.parse("2S"));
+        CartPhysics.switchUpcomingRouters(
+                world, new BlockPos(WORLD_ID, 20, 64, 20), RailShape.NORTH_EAST, Direction.SOUTH_EAST,
+                lineA.id(), st2.index(), 2.0, registry, blockCompat, null);
+        assertEquals(Rail.Shape.NORTH_SOUTH, ((Rail) farRouterRail.getBlockData()).getShape(),
+                "High-speed diagonal cart must switch router 2 diagonal hops ahead");
     }
 
     @Test

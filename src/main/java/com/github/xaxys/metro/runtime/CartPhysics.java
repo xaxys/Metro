@@ -70,6 +70,20 @@ public final class CartPhysics {
             }
             return null;
         }
+        if (shapeDir != null && shapeDir.isDiagonal() && horizontal.isCardinal()) {
+            // Vanilla OldMinecartBehavior resets deltaMovement to a cardinal axis whenever a cart
+            // crosses a block boundary onto a curved rail. Infer the exact diagonal chord heading
+            // from the entry face so 45-degree zigzag tracks accelerate cleanly on tick 1.
+            Direction entryFace = horizontal.opposite();
+            Direction sX = shapeDir.xComponent();
+            Direction sZ = shapeDir.zComponent();
+            if (entryFace == sX) {
+                return Direction.fromDelta(horizontal.dx(), 0, sZ.dz());
+            }
+            if (entryFace == sZ) {
+                return Direction.fromDelta(sX.dx(), 0, horizontal.dz());
+            }
+        }
         return horizontal;
     }
 
@@ -365,32 +379,45 @@ public final class CartPhysics {
             return;
         }
         if (shapeDir.isDiagonal()) {
+            if (!isDiagonalZigzagRail(railShape, travelDirection)) {
+                return;
+            }
             Direction sX = shapeDir.xComponent();
-            Direction sZ = shapeDir.zComponent();
-            Direction nearDir = null;
-            Direction otherDir = null;
-            if (velX == sX) {
-                nearDir = velX;
-                otherDir = velZ;
-            } else if (velZ == sZ) {
-                nearDir = velZ;
-                otherDir = velX;
-            }
-            if (nearDir != null) {
-                // Hop 1: adjacent rail exited from the current curve
-                trySwitchRouterBlock(
-                        world, worldId,
-                        railX + nearDir.dx(), railY + nearDir.dy(), railZ + nearDir.dz(),
-                        nearDir.opposite(), lineId, destIndex, registry, blockCompat,
-                        legacyRouterAdopter);
-            }
-            if (otherDir != null) {
-                // Hop 2: diagonally next rail entered after turning through nearPos
-                trySwitchRouterBlock(
-                        world, worldId,
-                        railX + travelDirection.dx(), railY + travelDirection.dy(), railZ + travelDirection.dz(),
-                        otherDir.opposite(), lineId, destIndex, registry, blockCompat,
-                        legacyRouterAdopter);
+            Direction nearDir = (velX == sX) ? velX : velZ;
+            Direction otherDir = (velX == sX) ? velZ : velX;
+            RailShape complementaryShape = shapeDir.opposite().toRailShape();
+            Direction nearIncoming = nearDir.opposite();
+            Direction diagIncoming = otherDir.opposite();
+            int dx = travelDirection.dx();
+            int dz = travelDirection.dz();
+
+            int bx = railX;
+            int bz = railZ;
+            int steps = Math.max(1, maxSteps);
+            for (int step = 0; step < steps; step++) {
+                int nearX = bx + nearDir.dx();
+                int nearZ = bz + nearDir.dz();
+                int diagX = bx + dx;
+                int diagZ = bz + dz;
+
+                // Hop 1: adjacent rail exited from the current curve.
+                Direction switchedNear = trySwitchRouterBlock(
+                        world, worldId, nearX, railY, nearZ, nearIncoming,
+                        lineId, destIndex, registry, blockCompat, legacyRouterAdopter);
+                // Hop 2: diagonally next rail entered after turning through nearPos.
+                Direction switchedDiag = trySwitchRouterBlock(
+                        world, worldId, diagX, railY, diagZ, diagIncoming,
+                        lineId, destIndex, registry, blockCompat, legacyRouterAdopter);
+
+                if (step + 1 >= steps) {
+                    return;
+                }
+                if (!matchesEffectiveShape(world, nearX, railY, nearZ, switchedNear, complementaryShape, blockCompat)
+                        || !matchesEffectiveShape(world, diagX, railY, diagZ, switchedDiag, railShape, blockCompat)) {
+                    return;
+                }
+                bx = diagX;
+                bz = diagZ;
             }
             return;
         }
@@ -405,6 +432,44 @@ public final class CartPhysics {
                     world, worldId, railX, railY, railZ, railShape, velZ, lineId, destIndex, maxSteps,
                     registry, blockCompat, legacyRouterAdopter);
         }
+    }
+
+    private static boolean matchesEffectiveShape(
+            World world,
+            int x,
+            int y,
+            int z,
+            Direction switched,
+            RailShape expectedShape,
+            BlockCompat blockCompat) {
+        if (switched != null) {
+            return switched.toRailShape() == expectedShape;
+        }
+        if (!blockCompat.isChunkLoadedAt(world, x, z)) {
+            return false;
+        }
+        Block block = world.getBlockAt(x, y, z);
+        if (!blockCompat.isRail(block)) {
+            return false;
+        }
+        return blockCompat.getRailShape(block).orElse(null) == expectedShape;
+    }
+
+    /**
+     * Returns {@code true} when {@code railShape} is one of the two alternating curved rail shapes
+     * forming a 45-degree diagonal zigzag track along {@code travelDirection}.
+     */
+    public static boolean isDiagonalZigzagRail(RailShape railShape, Direction travelDirection) {
+        if (railShape == null || travelDirection == null || !travelDirection.isDiagonal()) {
+            return false;
+        }
+        Direction shapeDir = Direction.fromRailShape(railShape);
+        if (shapeDir == null || !shapeDir.isDiagonal()) {
+            return false;
+        }
+        Direction velX = travelDirection.xComponent();
+        Direction velZ = travelDirection.zComponent();
+        return (velX == shapeDir.xComponent()) ^ (velZ == shapeDir.zComponent());
     }
 
     private static Direction trySwitchRouterBlock(
@@ -500,7 +565,8 @@ public final class CartPhysics {
     }
 
     /**
-     * Zero-allocation primitive-coordinate read-only lookahead along {@code travelDirection}.
+     * Zero-allocation primitive-coordinate read-only lookahead along {@code travelDirection},
+     * supporting both linear (flat/sloped) tracks and 45-degree diagonal zigzag tracks.
      */
     public static int computeReadOnlyLookahead(
             World world,
@@ -516,14 +582,19 @@ public final class CartPhysics {
             MetroRegistry registry,
             BlockCompat blockCompat) {
         if (world == null || currentShape == null || travelDirection == null
-                || lineId == null || maxLookahead <= 0 || travelDirection.isDiagonal()) {
+                || lineId == null || maxLookahead <= 0) {
             return 0;
+        }
+        UUID worldId = world.getUID();
+        if (travelDirection.isDiagonal()) {
+            return computeDiagonalReadOnlyLookahead(
+                    world, worldId, railX, railY, railZ, currentShape, travelDirection,
+                    lineId, destStationId, destIndex, maxLookahead, registry, blockCompat);
         }
         Direction incomingFacing = travelDirection.flat().opposite();
         if (incomingFacing == null || !incomingFacing.isCardinal()) {
             return 0;
         }
-        UUID worldId = world.getUID();
         int dx = travelDirection.dx();
         int dy = travelDirection.dy();
         int dz = travelDirection.dz();
@@ -545,11 +616,55 @@ public final class CartPhysics {
         return flatLength;
     }
 
+    private static int computeDiagonalReadOnlyLookahead(
+            World world,
+            UUID worldId,
+            int railX,
+            int railY,
+            int railZ,
+            RailShape currentShape,
+            Direction travelDirection,
+            UUID lineId,
+            UUID destStationId,
+            int destIndex,
+            int maxLookahead,
+            MetroRegistry registry,
+            BlockCompat blockCompat) {
+        if (!isDiagonalZigzagRail(currentShape, travelDirection)) {
+            return 0;
+        }
+        Direction shapeDir = Direction.fromRailShape(currentShape);
+        Direction velX = travelDirection.xComponent();
+        Direction velZ = travelDirection.zComponent();
+        Direction nearDir = (velX == shapeDir.xComponent()) ? velX : velZ;
+        Direction otherDir = (velX == shapeDir.xComponent()) ? velZ : velX;
+        RailShape complementaryShape = shapeDir.opposite().toRailShape();
+        Direction nearIncoming = nearDir.opposite();
+        Direction diagIncoming = otherDir.opposite();
+        int dx = travelDirection.dx();
+        int dz = travelDirection.dz();
+
+        int flatLength = 0;
+        int bx = railX;
+        int bz = railZ;
+        while (flatLength < maxLookahead) {
+            if (!isDiagonalLookaheadStepValid(
+                    world, worldId, bx, railY, bz, dx, dz, nearDir, nearIncoming, diagIncoming,
+                    currentShape, complementaryShape, lineId, destStationId, destIndex, registry, blockCompat)) {
+                break;
+            }
+            flatLength++;
+            bx += dx;
+            bz += dz;
+        }
+        return flatLength;
+    }
+
     /**
      * Incremental O(1)-frontier read-only lookahead cached on {@link ActiveTrip}.
      *
-     * <p>When the cart advances along the same straight direction and rail shape with unchanged
-     * registry topology, validates the contiguous critical braking band
+     * <p>When the cart advances along the same straight or diagonal direction and rail shape with
+     * unchanged registry topology, validates the contiguous critical braking band
      * {@code d = 1..min(remaining, max(1, bufferLength) + max(0, steps - 1))} and probes the
      * advancing frontier {@code d = remaining + 1..maxLookahead} instead of re-scanning all
      * {@code maxLookahead} blocks. Falls back immediately to a full {@link #computeReadOnlyLookahead}
@@ -573,11 +688,16 @@ public final class CartPhysics {
             MetroRegistry registry,
             BlockCompat blockCompat) {
         if (world == null || worldId == null || currentShape == null || travelDirection == null
-                || lineId == null || maxLookahead <= 0 || travelDirection.isDiagonal()) {
+                || lineId == null || maxLookahead <= 0) {
             if (trip != null) {
                 trip.invalidateLookaheadCache();
             }
             return 0;
+        }
+        if (travelDirection.isDiagonal()) {
+            return computeIncrementalDiagonalLookahead(
+                    trip, world, worldId, railX, railY, railZ, currentShape, travelDirection,
+                    lineId, destStationId, destIndex, maxLookahead, bufferLength, registry, blockCompat);
         }
         Direction incomingFacing = travelDirection.flat().opposite();
         if (incomingFacing == null || !incomingFacing.isCardinal()) {
@@ -638,6 +758,156 @@ public final class CartPhysics {
                     full, maxLookahead, destIndex, topologyVersion);
         }
         return full;
+    }
+
+    private static int computeIncrementalDiagonalLookahead(
+            ActiveTrip trip,
+            World world,
+            UUID worldId,
+            int railX,
+            int railY,
+            int railZ,
+            RailShape currentShape,
+            Direction travelDirection,
+            UUID lineId,
+            UUID destStationId,
+            int destIndex,
+            int maxLookahead,
+            int bufferLength,
+            MetroRegistry registry,
+            BlockCompat blockCompat) {
+        if (!isDiagonalZigzagRail(currentShape, travelDirection)) {
+            if (trip != null) {
+                trip.invalidateLookaheadCache();
+            }
+            return 0;
+        }
+        Direction shapeDir = Direction.fromRailShape(currentShape);
+        Direction velX = travelDirection.xComponent();
+        Direction velZ = travelDirection.zComponent();
+        Direction nearDir = (velX == shapeDir.xComponent()) ? velX : velZ;
+        Direction otherDir = (velX == shapeDir.xComponent()) ? velZ : velX;
+        RailShape complementaryShape = shapeDir.opposite().toRailShape();
+        Direction nearIncoming = nearDir.opposite();
+        Direction diagIncoming = otherDir.opposite();
+        int dx = travelDirection.dx();
+        int dz = travelDirection.dz();
+
+        long topologyVersion = registry.topologyVersion();
+        int steps = trip != null
+                ? trip.tryComputeCachedLookaheadSteps(
+                        worldId, railX, railY, railZ, travelDirection, currentShape,
+                        maxLookahead, destIndex, topologyVersion)
+                : -1;
+        if (steps >= 1) {
+            int remaining = trip.cachedLookaheadFlatLength() - steps;
+            int criticalEnd = Math.min(remaining, Math.max(1, bufferLength) + Math.max(0, steps - 1));
+            boolean sentinelsValid = true;
+            for (int d = 1; d <= criticalEnd; d++) {
+                int bx = railX + (d - 1) * dx;
+                int bz = railZ + (d - 1) * dz;
+                if (!isDiagonalLookaheadStepValid(
+                        world, worldId, bx, railY, bz, dx, dz, nearDir, nearIncoming, diagIncoming,
+                        currentShape, complementaryShape, lineId, destStationId, destIndex, registry, blockCompat)) {
+                    sentinelsValid = false;
+                    break;
+                }
+            }
+
+            if (sentinelsValid) {
+                int extended = remaining;
+                for (int d = remaining + 1; d <= maxLookahead; d++) {
+                    int bx = railX + (d - 1) * dx;
+                    int bz = railZ + (d - 1) * dz;
+                    if (!isDiagonalLookaheadStepValid(
+                            world, worldId, bx, railY, bz, dx, dz, nearDir, nearIncoming, diagIncoming,
+                            currentShape, complementaryShape, lineId, destStationId, destIndex, registry, blockCompat)) {
+                        break;
+                    }
+                    extended = d;
+                }
+                trip.cacheLookahead(
+                        worldId, railX, railY, railZ, travelDirection, currentShape,
+                        extended, maxLookahead, destIndex, topologyVersion);
+                return extended;
+            }
+        }
+
+        int full = computeDiagonalReadOnlyLookahead(
+                world, worldId, railX, railY, railZ, currentShape, travelDirection,
+                lineId, destStationId, destIndex, maxLookahead, registry, blockCompat);
+        if (trip != null) {
+            trip.cacheLookahead(
+                    worldId, railX, railY, railZ, travelDirection, currentShape,
+                    full, maxLookahead, destIndex, topologyVersion);
+        }
+        return full;
+    }
+
+    private static boolean isDiagonalLookaheadStepValid(
+            World world,
+            UUID worldId,
+            int baseX,
+            int railY,
+            int baseZ,
+            int dx,
+            int dz,
+            Direction nearDir,
+            Direction nearIncoming,
+            Direction diagIncoming,
+            RailShape currentShape,
+            RailShape complementaryShape,
+            UUID lineId,
+            UUID destStationId,
+            int destIndex,
+            MetroRegistry registry,
+            BlockCompat blockCompat) {
+        return isDiagonalRailBlockValid(
+                world, worldId, baseX + nearDir.dx(), railY, baseZ + nearDir.dz(),
+                complementaryShape, nearIncoming, lineId, destStationId, destIndex, registry, blockCompat)
+                && isDiagonalRailBlockValid(
+                        world, worldId, baseX + dx, railY, baseZ + dz,
+                        currentShape, diagIncoming, lineId, destStationId, destIndex, registry, blockCompat);
+    }
+
+    private static boolean isDiagonalRailBlockValid(
+            World world,
+            UUID worldId,
+            int cx,
+            int cy,
+            int cz,
+            RailShape expectedShape,
+            Direction incomingFacing,
+            UUID lineId,
+            UUID destStationId,
+            int destIndex,
+            MetroRegistry registry,
+            BlockCompat blockCompat) {
+        if (destStationId != null) {
+            MetroPlatform destPlatform = registry.platformAtRail(worldId, cx, cy, cz);
+            if (destPlatform != null && destStationId.equals(destPlatform.stationId())) {
+                return false;
+            }
+        }
+        if (!blockCompat.isChunkLoadedAt(world, cx, cz)) {
+            return false;
+        }
+        Block block = world.getBlockAt(cx, cy, cz);
+        if (!blockCompat.isRegularRail(block.getType())) {
+            return false;
+        }
+        RailShape effectiveShape = blockCompat.getRailShape(block).orElse(null);
+        if (effectiveShape == null) {
+            return false;
+        }
+        MetroRouter router = findLineRouter(registry, worldId, cx, cy, cz, incomingFacing, lineId);
+        if (router != null) {
+            Direction matched = router.matchDirection(destIndex);
+            if (matched != null) {
+                effectiveShape = matched.toRailShape();
+            }
+        }
+        return effectiveShape == expectedShape;
     }
 
     private static boolean isLookaheadBlockValid(
@@ -754,6 +1024,23 @@ public final class CartPhysics {
             return null;
         }
         return new Vector(nx, ny, nz);
+    }
+
+    /**
+     * Returns a fresh 45-degree diagonal velocity vector aligned with {@code diagonalDirection} of
+     * length {@code targetSpeed}, ensuring curved zigzag tracks keep exact chord alignment even
+     * on block-boundary ticks where vanilla minecart physics resets velocity to a cardinal axis.
+     */
+    public static Vector computeDiagonalVelocity(Direction diagonalDirection, double targetSpeed) {
+        if (diagonalDirection == null || !diagonalDirection.isDiagonal()
+                || !Double.isFinite(targetSpeed) || targetSpeed <= 0.0) {
+            return null;
+        }
+        double component = targetSpeed / Math.sqrt(2.0);
+        if (!Double.isFinite(component)) {
+            return null;
+        }
+        return new Vector(diagonalDirection.dx() * component, 0.0, diagonalDirection.dz() * component);
     }
 
     /**

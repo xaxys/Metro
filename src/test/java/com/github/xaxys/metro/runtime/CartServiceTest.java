@@ -944,6 +944,71 @@ class CartServiceTest {
                 "steps=2 move x=2->4 must catch mid-run brake rail at x=6 via contiguous braking band");
     }
 
+    @Test
+    void diagonalZigzagRailAcceleratesToLineSpeedAndEasesBeforeExit() {
+        // Build a 19-step SE diagonal zigzag track of regular RAIL (no powered rails) from (30,64,30) to (49,64,49)
+        // followed by a straight EAST_WEST exit rail at (50,64,49).
+        for (int k = 0; k <= 19; k++) {
+            putSwitchableRail(30 + k, 64, 30 + k, Rail.Shape.NORTH_EAST);
+            putSwitchableRail(31 + k, 64, 30 + k, Rail.Shape.SOUTH_WEST);
+        }
+        putPoweredRail(50, 64, 49, Rail.Shape.EAST_WEST, true);
+
+        Player rider = mockPlayer("DiagRider", true);
+        MockCart cart = installSpawnedCart();
+        assertTrue(cartService.spawnAtPlatform(rider, platA));
+        cart.passengers.add(rider);
+        cartService.onVehicleEnter(new VehicleEnterEvent(cart.mock, rider));
+
+        // 1. Entering the long diagonal at (30,64,30) [NORTH_EAST] from North with vanilla cardinal SOUTH velocity
+        //    (simulating OldMinecartBehavior block-boundary velocity reset) -> MUST accelerate along 45-deg SE chord!
+        cart.velocity = new Vector(0.0, 0.0, 0.4);
+        cartService.onVehicleMove(new VehicleMoveEvent(
+                cart.mock, new Location(world, 30.5, 64.0, 29.9), new Location(world, 30.5, 64.0, 30.1)));
+        assertEquals(1.6, cart.maxSpeed, 1e-6, "Cardinal entry onto diagonal zigzag rail must accelerate to line speed");
+        assertEquals(1.6, cart.velocity.length(), 1e-6, "Cart velocity must be scaled to line speed on diagonal rail");
+        assertEquals(1.6 / Math.sqrt(2.0), cart.velocity.getX(), 1e-6, "Diagonal velocity X must align with SE chord");
+        assertEquals(1.6 / Math.sqrt(2.0), cart.velocity.getZ(), 1e-6, "Diagonal velocity Z must align with SE chord");
+
+        // 1b. Crossing into complementary (31,64,30) [SOUTH_WEST] with vanilla cardinal EAST velocity also holds 1.6 SE!
+        cart.velocity = new Vector(0.4, 0.0, 0.0);
+        cartService.onVehicleMove(new VehicleMoveEvent(
+                cart.mock, new Location(world, 30.9, 64.0, 30.5), new Location(world, 31.1, 64.0, 30.5)));
+        assertEquals(1.6, cart.maxSpeed, 1e-6);
+        assertEquals(1.6, cart.velocity.length(), 1e-6);
+        assertEquals(1.6 / Math.sqrt(2.0), cart.velocity.getX(), 1e-6);
+        assertEquals(1.6 / Math.sqrt(2.0), cart.velocity.getZ(), 1e-6);
+
+        // 2. Advancing diagonally onto (31,64,31) [NORTH_EAST] hits incremental diagonal cache and holds speed 1.6.
+        cartService.onVehicleMove(new VehicleMoveEvent(
+                cart.mock, new Location(world, 30.6, 64.0, 30.6), new Location(world, 31.6, 64.0, 31.6)));
+        assertEquals(1.6, cart.maxSpeed, 1e-6);
+        assertEquals(1.6, cart.velocity.length(), 1e-6);
+
+        // 3. Approaching exit at (42,64,42): 7 diagonal steps left (3 buffer + 4 adjust -> 0.4 + 1.2*(4/12) = 0.8).
+        cartService.onVehicleMove(new VehicleMoveEvent(
+                cart.mock, new Location(world, 41.6, 64.0, 41.6), new Location(world, 42.6, 64.0, 42.6)));
+        assertEquals(0.8, cart.maxSpeed, 1e-6, "Diagonal rail must ease down smoothly before exit");
+        assertEquals(0.8, cart.velocity.length(), 1e-6);
+
+        // 4. Inside final buffer at (48,64,48) (only 1 diagonal step left < buffer 3): brakes back to 0.4.
+        cartService.onVehicleMove(new VehicleMoveEvent(
+                cart.mock, new Location(world, 47.6, 64.0, 47.6), new Location(world, 48.6, 64.0, 48.6)));
+        assertEquals(CartConfig.DEFAULT_SPEED, cart.maxSpeed, 1e-6, "Diagonal exit buffer must clamp maxSpeed to 0.4");
+        assertEquals(CartConfig.DEFAULT_SPEED, cart.velocity.length(), 1e-6, "Overspeed cart must brake to 0.4 before exit");
+
+        // 5. A single 90-degree curve at (60,64,60) -> (61,64,60) [EAST_WEST] at slow speed 0.25 must NOT be pushed!
+        putSwitchableRail(60, 64, 60, Rail.Shape.NORTH_EAST);
+        putPoweredRail(61, 64, 60, Rail.Shape.EAST_WEST, false);
+        cart.velocity = new Vector(0.18, 0.0, 0.18);
+        double slowSpeed = cart.velocity.length();
+        cartService.onVehicleMove(new VehicleMoveEvent(
+                cart.mock, new Location(world, 60.1, 64.0, 60.1), new Location(world, 60.5, 64.0, 60.5)));
+        assertEquals(CartConfig.DEFAULT_SPEED, cart.maxSpeed, 1e-6);
+        assertEquals(slowSpeed, cart.velocity.length(), 1e-6,
+                "Slow cart on single 90-degree curve must not be artificially boosted");
+    }
+
     private void setCartConfig(CartConfig cartConfig) {
         MetroConfig base = configRef.get();
         configRef.set(new MetroConfig(

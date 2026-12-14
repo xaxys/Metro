@@ -803,7 +803,9 @@ public final class CartService implements TripCancelHook {
                 double targetSpeed = trip.cachedTargetSpeed();
                 if (Math.abs(cart.getMaxSpeed() - targetSpeed) > 1.0e-4
                         || Math.abs(speedMag - targetSpeed) > 1.0e-4) {
-                    Vector scaled = CartPhysics.computeScaledVelocity(velocity, targetSpeed);
+                    Vector scaled = trip.hasCachedDiagonalBoost()
+                            ? CartPhysics.computeDiagonalVelocity(trip.currentDirection(), targetSpeed)
+                            : CartPhysics.computeScaledVelocity(velocity, targetSpeed);
                     if (scaled != null) {
                         cart.setMaxSpeed(targetSpeed);
                         cart.setVelocity(scaled);
@@ -942,7 +944,7 @@ public final class CartService implements TripCancelHook {
                 blockCompat,
                 adopter);
 
-        // 5. Speed & acceleration (ONLY on active powered POWERED_RAIL, cached O(1)-frontier read-only lookahead).
+        // 5. Speed & acceleration (on active powered POWERED_RAIL, or continuous 45-degree diagonal curved RAIL).
         if (line.speed() <= CartConfig.DEFAULT_SPEED) {
             trip.invalidateLookaheadCache();
             trip.recordProcessedBlock(worldId, railX, railY, railZ, false, line.speed(), line.speed());
@@ -950,7 +952,11 @@ public final class CartService implements TripCancelHook {
             return;
         }
         boolean activePoweredRail = blockCompat.isPoweredRailLit(railBlock);
-        if (!activePoweredRail) {
+        boolean diagonalZigzagRail = !activePoweredRail
+                && travelDirection.isDiagonal()
+                && blockCompat.isRegularRail(railBlock)
+                && CartPhysics.isDiagonalZigzagRail(railShape, travelDirection);
+        if (!activePoweredRail && !diagonalZigzagRail) {
             trip.invalidateLookaheadCache();
             trip.recordProcessedBlock(worldId, railX, railY, railZ, false, CartConfig.DEFAULT_SPEED, line.speed());
             cart.setMaxSpeed(CartConfig.DEFAULT_SPEED);
@@ -975,8 +981,24 @@ public final class CartService implements TripCancelHook {
                 registry,
                 blockCompat);
 
+        if (diagonalZigzagRail && flatLength < config.cart().bufferLength()) {
+            // Single 90-degree curve or final braking band before diagonal exit: clamp maxSpeed
+            // (and ease down if still overspeed) without pushing slow carts into brake rails.
+            cart.setMaxSpeed(CartConfig.DEFAULT_SPEED);
+            if (speedMag > CartConfig.DEFAULT_SPEED + 1.0e-4) {
+                Vector braked = CartPhysics.computeScaledVelocity(velocity, CartConfig.DEFAULT_SPEED);
+                if (braked != null) {
+                    cart.setVelocity(braked);
+                }
+            }
+            trip.recordProcessedBlock(worldId, railX, railY, railZ, false, CartConfig.DEFAULT_SPEED, line.speed());
+            return;
+        }
+
         double targetSpeed = CartPhysics.computeTargetSpeed(flatLength, line.speed(), travelDirection, config.cart());
-        Vector scaled = CartPhysics.computeScaledVelocity(velocity, targetSpeed);
+        Vector scaled = diagonalZigzagRail
+                ? CartPhysics.computeDiagonalVelocity(travelDirection, targetSpeed)
+                : CartPhysics.computeScaledVelocity(velocity, targetSpeed);
         if (scaled != null) {
             cart.setMaxSpeed(targetSpeed);
             cart.setVelocity(scaled);
@@ -996,7 +1018,8 @@ public final class CartService implements TripCancelHook {
                         blockCompat,
                         adopter);
             }
-            trip.recordProcessedBlock(worldId, railX, railY, railZ, true, targetSpeed, line.speed());
+            trip.recordProcessedBlock(
+                    worldId, railX, railY, railZ, true, diagonalZigzagRail, targetSpeed, line.speed());
         } else {
             trip.recordProcessedBlock(worldId, railX, railY, railZ, false, CartConfig.DEFAULT_SPEED, line.speed());
             cart.setMaxSpeed(CartConfig.DEFAULT_SPEED);
