@@ -695,7 +695,7 @@ gradlew.bat clean build
 The built plugin JAR is written to:
 
 ```text
-build/libs/Metro-2.0.1.jar
+build/libs/Metro-2.0.2.jar
 ```
 
 The `build` lifecycle automatically runs:
