@@ -49,7 +49,7 @@ All Metro signs must be **wall signs** (or **hanging signs** on MC 1.20+ when `s
 | **Router** | 2 blocks below switch `RAIL`, shifted 1 block toward incoming cart, facing cart | `[Metro:router]` | `<LineName>` | `<rule 1>` (optional) | `<rule 2>` (optional) |
 | **Screen Door Gate** (`psd.enabled: true`) | Doorframe touching glass door, within `gate-search-radius` of `[Metro]` | `[Metro:gate]` | *(optional)* `<LineName>` | *(optional)* `<Station or #index>` | *(optional)* `+\|-\|P<n>` |
 | **Manual Door Release** (`psd.enabled: true`) | Track-side or platform-side doorframe touching glass door | `[Metro:door]` | *(leave blank)* | *(leave blank)* | *(leave blank)* |
-| **Redstone Signal** (`psd.enabled: true`) | Adjacent to a vanilla Lever, within `signal-search-radius` of `[Metro]` | `[Metro:signal]` | *(optional)* `<LineName>` | *(optional)* `<Station or #index>` | *(optional)* `+\|-\|P<n>` |
+| **Redstone Signal** (`psd.enabled: true`) | Mounted on a Redstone Lamp or solid wall/ceiling block with Lever/Dust/Torch/Repeater, within `signal-search-radius` of `[Metro]` | `[Metro:signal]` | *(optional)* `<LineName>` | *(optional)* `<Station or #index>` | *(optional)* `+\|-\|P<n>` |
 
 Copy-paste examples:
 
@@ -656,7 +656,7 @@ Simply write `[Metro:gate]` on line 1 and leave lines 2-4 blank! Metro automatic
 
 ### 10.3 Pure-Redstone Signals (`[Metro:signal]`)
 
-For builders who prefer custom vanilla redstone doors, arrival lamps, or note-block chimes, place a `[Metro:signal]` sign within `psd.signal-search-radius` (default `8` blocks) of a `[Metro]` platform sign, with a vanilla **Lever** immediately adjacent to the sign or attached to its support block:
+For builders who prefer custom vanilla redstone doors, arrival lamps, or note-block chimes, place a `[Metro:signal]` wall sign (or ceiling hanging sign on MC 1.20+) within `psd.signal-search-radius` (default `8` blocks) of a `[Metro]` platform sign:
 
 ```text
 [Metro:signal]
@@ -665,10 +665,18 @@ For builders who prefer custom vanilla redstone doors, arrival lamps, or note-bl
 [+ | - | P<n>]           (optional)
 ```
 
-- When a Metro cart is **waiting** or **arrived (stopped)** at the bound platform, Metro flips the adjacent vanilla Lever to `ON` (`Powerable#setPowered(true)` with redstone physics updates).
-- After the cart departs or clears (delayed by `psd.close-delay-ticks`), Metro flips the Lever back to `OFF`.
+- When a Metro cart is **waiting** or **arrived (stopped)** at the bound platform, Metro leaves the wall block itself untouched and simulates a strongly powered support block across vanilla redstone components (held via `BlockRedstoneEvent`):
+  - **Vanilla Lever**: Flips any adjacent Lever (on the sign or its support block) to `ON` (`Powerable#setPowered(true)`).
+  - **Redstone Lamp & Copper Bulb**: Directly lights up the support block or any adjacent `REDSTONE_LAMP` (Observers detect state transitions), and toggles `COPPER_BULB` (MC 1.21+) on rising edges just like a vanilla T-flip-flop.
+  - **Redstone Dust (`REDSTONE_WIRE`)**: Powers dust on top of or adjacent to the support block to signal strength `15`.
+  - **Redstone Torch**: Inverts any standing or wall Redstone Torch mounted onto the support block to `OFF` (and re-lights it when `OFF`, notifying blocks above for torch towers).
+  - **Redstone Repeater & Comparator**: Powers unlocked Repeaters and Comparators pulling signal away from the support block (driving full output strength `15` on Comparators as well).
+  - **Powered / Activator Rails**: Powers adjacent `POWERED_RAIL` and `ACTIVATOR_RAIL` blocks.
+  - **Doors, Trapdoors, Fence Gates & Hoppers**: Opens adjacent doors (both halves), trapdoors, and fence gates while active; locks adjacent hoppers while active.
+  - **Note Blocks, Bells, Dispensers & Droppers**: Plays tuned Note Blocks, rings Bells (MC 1.14+), and fires Dispensers/Droppers once on the rising edge when a cart waits or arrives.
+- After the cart departs or clears (delayed by `psd.close-delay-ticks`), Metro restores all levers and simulated components cleanly without overriding unrelated external redstone sources.
 - Passing express carts **never** trigger `[Metro:signal]`.
-- On startup or chunk load after a crash, any lever left stuck `ON` is automatically reset to `OFF`. Removing a bound line, station, or platform automatically cleans up and clears any orphaned `[Metro:gate]` and `[Metro:signal]` signs.
+- On startup or chunk load after a crash, any lever or simulated redstone output left stuck active is automatically reset. Removing a bound line, station, or platform automatically cleans up and clears any orphaned `[Metro:gate]` and `[Metro:signal]` signs.
 
 ---
 
