@@ -55,6 +55,7 @@ public final class PsdListener implements Listener {
     private final PsdManager manager;
     private final GateService gateService;
     private final SignalService signalService;
+    private final DoorService doorService;
     private final ScreenDoor screenDoor;
     private final PsdSignWriter signWriter;
     private final MetroService metroService;
@@ -69,6 +70,7 @@ public final class PsdListener implements Listener {
             PsdManager manager,
             GateService gateService,
             SignalService signalService,
+            DoorService doorService,
             ScreenDoor screenDoor,
             PsdSignWriter signWriter,
             MetroService metroService,
@@ -81,6 +83,7 @@ public final class PsdListener implements Listener {
         this.manager = Objects.requireNonNull(manager, "manager");
         this.gateService = Objects.requireNonNull(gateService, "gateService");
         this.signalService = Objects.requireNonNull(signalService, "signalService");
+        this.doorService = Objects.requireNonNull(doorService, "doorService");
         this.screenDoor = Objects.requireNonNull(screenDoor, "screenDoor");
         this.signWriter = Objects.requireNonNull(signWriter, "signWriter");
         this.metroService = Objects.requireNonNull(metroService, "metroService");
@@ -156,24 +159,43 @@ public final class PsdListener implements Listener {
             return;
         }
 
-        MetroLine existingLine = registry.lineByName(parsed.value().lineName());
-        if (existingLine != null && !permissions.canEditLine(player, existingLine)) {
-            event.setCancelled(true);
-            messages.send(player, "service.line.not-owner", existingLine.name());
-            return;
+        if (parsed.value().hasLineName()) {
+            MetroLine existingLine = registry.lineByName(parsed.value().lineName());
+            if (existingLine != null && !permissions.canEditLine(player, existingLine)) {
+                event.setCancelled(true);
+                messages.send(player, "service.line.not-owner", existingLine.name());
+                return;
+            }
         }
 
         if (kind == PsdSignParser.Kind.GATE) {
             GateService.RegisterResult res = gateService.registerGate(player, block, parsed.value());
             if (!res.isSuccess()) {
-                applyLines(event, renderer.renderErrorLines());
+                if (res.cancelEvent()) {
+                    event.setCancelled(true);
+                } else {
+                    applyLines(event, renderer.renderErrorLines());
+                }
+                messages.send(player, res.error());
+                return;
+            }
+            applyLines(event, res.renderedLines());
+            scheduleWax(signPos);
+        } else if (kind == PsdSignParser.Kind.SIGNAL) {
+            SignalService.RegisterResult res = signalService.registerSignal(player, block, parsed.value());
+            if (!res.isSuccess()) {
+                if (res.cancelEvent()) {
+                    event.setCancelled(true);
+                } else {
+                    applyLines(event, renderer.renderErrorLines());
+                }
                 messages.send(player, res.error());
                 return;
             }
             applyLines(event, res.renderedLines());
             scheduleWax(signPos);
         } else {
-            SignalService.RegisterResult res = signalService.registerSignal(player, block, parsed.value());
+            DoorService.RegisterResult res = doorService.registerDoor(player, block);
             if (!res.isSuccess()) {
                 applyLines(event, renderer.renderErrorLines());
                 messages.send(player, res.error());
@@ -202,6 +224,18 @@ public final class PsdListener implements Listener {
         // Always prevent MC 1.20+ edit screens and off-hand dye/wax/block actions on registered PSD signs.
         if (signalService.signalAt(pos) != null) {
             event.setCancelled(true);
+            return;
+        }
+
+        if (doorService.doorAt(pos) != null) {
+            event.setCancelled(true);
+            if (event.getHand() != EquipmentSlot.HAND) {
+                return;
+            }
+            if (!currentConfig().psd().enabled()) {
+                return;
+            }
+            doorService.handleInteract(event.getPlayer(), clicked);
             return;
         }
 
@@ -384,6 +418,8 @@ public final class PsdListener implements Listener {
                 gateService.removeGateAt(player, pos, false, false);
             } else if (signalService.signalAt(pos) != null) {
                 signalService.removeSignalAt(player, pos, false, false);
+            } else if (doorService.doorAt(pos) != null) {
+                doorService.removeDoorAt(player, pos, false, false);
             }
         }
     }

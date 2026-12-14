@@ -200,7 +200,7 @@ creation:
     max-stations-per-line: 0
 
 # ------------------------------------------------------------------------------
-# Phase 2: Platform screen doors [Metro:gate] and signals [Metro:signal] (disabled by default)
+# Phase 2: Platform screen doors [Metro:gate], manual [Metro:door], and [Metro:signal] (disabled by default)
 # ------------------------------------------------------------------------------
 psd:
   enabled: false
@@ -214,8 +214,10 @@ psd:
   open-step-ticks: 2
   # Ticks to wait before closing the screen door after a cart departs or clears (0..1200).
   close-delay-ticks: 50
-  # Maximum seconds a screen door stays open before closing automatically (1..300).
+  # Maximum seconds a gate-opened screen door stays open before closing automatically (1..300).
   open-timeout-seconds: 15
+  # Seconds a manually opened [Metro:door] stays open before closing automatically (1..300).
+  manual-door-close-seconds: 5
   # Allowed block materials (supports * wildcard prefix/suffix) for flood-fill screen doors.
   door-materials:
     - GLASS

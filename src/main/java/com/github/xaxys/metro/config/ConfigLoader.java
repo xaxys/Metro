@@ -305,9 +305,19 @@ public final class ConfigLoader {
         int stepTicks = readInt("psd.open-step-ticks", PsdConfig.DEFAULT_OPEN_STEP_TICKS, 1, 20);
         int closeDelay = readInt("psd.close-delay-ticks", PsdConfig.DEFAULT_CLOSE_DELAY_TICKS, 0, 1200);
         int openTimeout = readInt("psd.open-timeout-seconds", PsdConfig.DEFAULT_OPEN_TIMEOUT_SECONDS, 1, 300);
+        int manualDoorClose = readInt(
+                "psd.manual-door-close-seconds", PsdConfig.DEFAULT_MANUAL_DOOR_CLOSE_SECONDS, 1, 300);
         List<String> doorMaterials = readUpperStringList("psd.door-materials", PsdConfig.DEFAULT_DOOR_MATERIALS);
         return new PsdConfig(
-                enabled, gateRadius, signalRadius, maxBlocks, stepTicks, closeDelay, openTimeout, doorMaterials);
+                enabled,
+                gateRadius,
+                signalRadius,
+                maxBlocks,
+                stepTicks,
+                closeDelay,
+                openTimeout,
+                manualDoorClose,
+                doorMaterials);
     }
 
     private GuiConfig readGui() {

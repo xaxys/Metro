@@ -292,16 +292,27 @@ creation:
 psd:
   disabled: '&c配置文件中未启用屏蔽门与信号功能。'
   invalid-binding: '&c无效的站台绑定 &f%1$s&c，应为 &e+&c、&e-&c、&eP<数字>&c 或留空。'
+  other-platforms-hint: '&e提示：在 %2$d 格范围内还有另外 %1$d 个可选站台；若绑定结果与预期不符，请在第 2-4 行补充线路名、站点名或站台编号（+ / - / P<n>）。'
   gate:
     created: '&a已创建闸机牌并绑定至 &b%1$s &f%2$s &7[%3$s]&a。'
     no-platform: '&c在 %3$d 格范围内未找到 &b%1$s &f%2$s&c 的站台。'
+    no-line-platform: '&c在 %2$d 格范围内未找到线路 &b%1$s&c 的站台。'
+    no-nearby-platform: '&c在 %1$d 格范围内未找到任何地铁站台。'
+    ambiguous-platform: '&c在 %1$d 格范围内存在多个等距站台，请在第 2-4 行补充线路名、站点名或站台编号（+ / - / P<n>）。'
     door-too-large: '&c屏蔽门面积超过最大限制（%1$d 格）。'
     removed: '&e已移除 &b%1$s &f%2$s&e 的闸机牌。'
     place-blocked: '&c无法在打开的屏蔽门内放置方块。'
   signal:
     created: '&a已创建信号牌并绑定至 &b%1$s &f%2$s &7[%3$s]&a。'
     no-platform: '&c在 %3$d 格范围内未找到 &b%1$s &f%2$s&c 的站台。'
+    no-line-platform: '&c在 %2$d 格范围内未找到线路 &b%1$s&c 的站台。'
+    no-nearby-platform: '&c在 %1$d 格范围内未找到任何地铁站台。'
+    ambiguous-platform: '&c在 %1$d 格范围内存在多个等距站台，请在第 2-4 行补充线路名、站点名或站台编号（+ / - / P<n>）。'
     removed: '&e已移除 &b%1$s &f%2$s&e 的信号牌。'
+  door:
+    created: '&a已创建屏蔽门手动开关牌。'
+    no-glass: '&c未在告示牌附近找到可识别的玻璃或铁栏杆屏蔽门方块。'
+    removed: '&e已移除屏蔽门手动开关牌。'
   doors-restored: '已从上次会话恢复 %1$d 块未关闭的屏蔽门方块。'
   door-restore-failed: '无法解析位于 %1$s (%2$d, %3$d, %4$d) 的屏蔽门方块数据：%5$s'
   orphans-cleaned: '已自动清理 %1$d 块失效闸机牌与 %2$d 块失效信号牌。'

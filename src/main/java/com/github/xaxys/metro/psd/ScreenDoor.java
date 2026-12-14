@@ -21,6 +21,7 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
 
 import com.github.xaxys.metro.compat.BlockAccess;
 import com.github.xaxys.metro.compat.BlockCompat;
@@ -49,6 +50,27 @@ public final class ScreenDoor {
 
     private static final float DOOR_SOUND_VOLUME = 0.6f;
     private static final float DOOR_SOUND_PITCH = 1.2f;
+    private static final BlockFace[] SIX_FACES = {
+        BlockFace.NORTH,
+        BlockFace.SOUTH,
+        BlockFace.EAST,
+        BlockFace.WEST,
+        BlockFace.UP,
+        BlockFace.DOWN
+    };
+    private static final BlockFace[] HORIZONTAL_FACES = {
+        BlockFace.NORTH,
+        BlockFace.SOUTH,
+        BlockFace.EAST,
+        BlockFace.WEST
+    };
+
+    public enum ToggleResult {
+        OPENED,
+        CLOSED,
+        NO_GLASS,
+        TOO_LARGE
+    }
 
     private final PersistenceExecutor persistence;
     private final BlockCompat blockCompat;
@@ -60,6 +82,7 @@ public final class ScreenDoor {
     private final LongSupplier clockMillis;
 
     private final Map<UUID, DoorSession> activeSessionsByGate = new HashMap<UUID, DoorSession>();
+    private final Map<UUID, UUID> sessionAliases = new HashMap<UUID, UUID>();
     private final Map<BlockPos, OpenDoorRecord> openDoorBlocks = new HashMap<BlockPos, OpenDoorRecord>();
     private final Map<BlockPos, OpenDoorRecord> pendingRestoreBlocks = new HashMap<BlockPos, OpenDoorRecord>();
     private final Map<BlockPos, UUID> claimedDoorBlocks = new HashMap<BlockPos, UUID>();
@@ -128,7 +151,74 @@ public final class ScreenDoor {
 
     /** Returns {@code true} if {@code gateId} currently has an open or animating door session. */
     public boolean isDoorActive(UUID gateId) {
-        return gateId != null && activeSessionsByGate.containsKey(gateId);
+        return resolveSession(gateId) != null;
+    }
+
+    /** Returns {@code true} if an active screen door session owns any block adjacent to {@code signBlock}. */
+    public boolean hasAdjacentActiveSession(Block signBlock) {
+        return findAdjacentActiveSession(signBlock) != null;
+    }
+
+    /**
+     * Manually toggles (opens if closed/closing, closes if open/opening) the sliding glass screen
+     * door adjacent to a {@code [Metro:door]} sign, coordinating cleanly with any active gate
+     * session sharing the same doorway.
+     */
+    public ToggleResult toggleForDoor(DoorRecord door) {
+        if (door == null) {
+            return ToggleResult.NO_GLASS;
+        }
+        PsdConfig psd = currentPsdConfig();
+        if (!psd.enabled()) {
+            return ToggleResult.NO_GLASS;
+        }
+
+        BlockPos signPos = door.signPos();
+        World world = worlds.getWorld(signPos.worldId());
+        if (world == null) {
+            return ToggleResult.NO_GLASS;
+        }
+        Optional<Block> signBlockOpt = blockCompat.getBlockIfLoaded(world, signPos.x(), signPos.y(), signPos.z());
+        if (!signBlockOpt.isPresent()) {
+            return ToggleResult.NO_GLASS;
+        }
+        Block signBlock = signBlockOpt.get();
+
+        DoorSession existing = activeSessionsByGate.get(door.id());
+        if (existing == null) {
+            existing = findAdjacentActiveSession(signBlock);
+        }
+        if (existing != null) {
+            if (existing.state == DoorState.OPEN || existing.state == DoorState.OPENING) {
+                startClosingSession(existing);
+                return ToggleResult.CLOSED;
+            }
+            reopenExistingSession(existing, psd, psd.manualDoorCloseSeconds());
+            return ToggleResult.OPENED;
+        }
+
+        Set<BlockPos> excluded = new HashSet<BlockPos>(
+                openDoorBlocks.size() + pendingRestoreBlocks.size() + claimedDoorBlocks.size());
+        excluded.addAll(openDoorBlocks.keySet());
+        excluded.addAll(pendingRestoreBlocks.keySet());
+        excluded.addAll(claimedDoorBlocks.keySet());
+
+        DoorMaterialMatcher matcher = new DoorMaterialMatcher(psd.doorMaterials());
+        GlassDoorScanner.ScanResult scan = GlassDoorScanner.scan(
+                signBlock,
+                blockCompat,
+                matcher,
+                psd.maxDoorBlocks(),
+                excluded);
+        if (scan.status() == GlassDoorScanner.Status.TOO_LARGE) {
+            return ToggleResult.TOO_LARGE;
+        }
+        if (scan.status() != GlassDoorScanner.Status.FOUND || scan.blocks().isEmpty()) {
+            return ToggleResult.NO_GLASS;
+        }
+
+        DoorSession session = startNewSession(door.id(), null, world, scan, matcher, psd);
+        return session != null ? ToggleResult.OPENED : ToggleResult.NO_GLASS;
     }
 
     /**
@@ -146,9 +236,9 @@ public final class ScreenDoor {
             return false;
         }
 
-        DoorSession existing = activeSessionsByGate.get(gate.id());
+        DoorSession existing = resolveSession(gate.id());
         if (existing != null) {
-            reopenExistingSession(existing, psd);
+            reopenExistingSession(existing, psd, psd.openTimeoutSeconds());
             return true;
         }
 
@@ -160,6 +250,15 @@ public final class ScreenDoor {
         Optional<Block> signBlockOpt = blockCompat.getBlockIfLoaded(world, signPos.x(), signPos.y(), signPos.z());
         if (!signBlockOpt.isPresent()) {
             return false;
+        }
+
+        // If a manual [Metro:door] session currently holds this exact doorway open, keep it open
+        // for the arriving/waiting cart and alias this gate so departure closes it cleanly.
+        DoorSession sharedManual = findAdjacentActiveSession(signBlockOpt.get());
+        if (sharedManual != null && sharedManual.platformId == null) {
+            sessionAliases.put(gate.id(), sharedManual.gateId);
+            reopenExistingSession(sharedManual, psd, psd.openTimeoutSeconds());
+            return true;
         }
 
         Set<BlockPos> excluded = new HashSet<BlockPos>(
@@ -179,6 +278,16 @@ public final class ScreenDoor {
             return false;
         }
 
+        return startNewSession(gate.id(), gate.platformId(), world, scan, matcher, psd) != null;
+    }
+
+    private DoorSession startNewSession(
+            UUID ownerId,
+            UUID platformId,
+            World world,
+            GlassDoorScanner.ScanResult scan,
+            DoorMaterialMatcher matcher,
+            PsdConfig psd) {
         long now = clockMillis.getAsLong();
         Map<BlockPos, OpenDoorRecord> captured = new LinkedHashMap<BlockPos, OpenDoorRecord>(scan.blocks().size());
         List<StorageOp> putOps = new ArrayList<StorageOp>(scan.blocks().size());
@@ -205,29 +314,30 @@ public final class ScreenDoor {
         }
 
         if (captured.isEmpty()) {
-            return false;
+            return null;
         }
 
         // Persist original block data BEFORE removing any door blocks for SIGKILL crash safety.
         persistence.submit(putOps);
         openDoorBlocks.putAll(captured);
         for (BlockPos pos : captured.keySet()) {
-            claimedDoorBlocks.put(pos, gate.id());
+            claimedDoorBlocks.put(pos, ownerId);
         }
 
         DoorSession session = new DoorSession(
-                gate.id(),
-                gate.platformId(),
+                ownerId,
+                platformId,
                 scan.openWaves(),
                 scan.closeWaves(),
                 scan.centerPos(),
                 captured);
-        activeSessionsByGate.put(gate.id(), session);
+        activeSessionsByGate.put(ownerId, session);
 
         playDoorSound(world, scan.centerPos(), SOUND_DOOR_OPEN);
         animateOpenWaves(session, psd.openStepTicks());
-        scheduleOpenTimeout(session, psd.openTimeoutSeconds());
-        return true;
+        int timeoutSeconds = platformId == null ? psd.manualDoorCloseSeconds() : psd.openTimeoutSeconds();
+        scheduleOpenTimeout(session, timeoutSeconds);
+        return session;
     }
 
     /**
@@ -237,10 +347,11 @@ public final class ScreenDoor {
         if (gateId == null) {
             return;
         }
-        final DoorSession session = activeSessionsByGate.get(gateId);
+        final DoorSession session = resolveSession(gateId);
         if (session == null || session.state == DoorState.CLOSING || session.state == DoorState.CLOSED) {
             return;
         }
+        final UUID sessionKey = session.gateId;
         session.cancelCloseDelay();
         int delayTicks = currentPsdConfig().closeDelayTicks();
         if (delayTicks <= 0 || !scheduler.isEnabled()) {
@@ -250,7 +361,7 @@ public final class ScreenDoor {
         session.closeDelayHandle = scheduler.runLater(delayTicks, new Runnable() {
             @Override
             public void run() {
-                DoorSession live = activeSessionsByGate.get(gateId);
+                DoorSession live = activeSessionsByGate.get(sessionKey);
                 if (live == session && live.state != DoorState.CLOSING && live.state != DoorState.CLOSED) {
                     startClosingSession(live);
                 }
@@ -266,10 +377,12 @@ public final class ScreenDoor {
         if (gateId == null) {
             return;
         }
+        sessionAliases.remove(gateId);
         DoorSession session = activeSessionsByGate.remove(gateId);
         if (session == null) {
             return;
         }
+        clearAliasesTo(gateId);
         session.cancelAllTasks();
         session.state = DoorState.CLOSED;
         releaseClaimedBlocks(session);
@@ -326,6 +439,7 @@ public final class ScreenDoor {
     public void shutdown() {
         List<DoorSession> snapshot = new ArrayList<DoorSession>(activeSessionsByGate.values());
         activeSessionsByGate.clear();
+        sessionAliases.clear();
         claimedDoorBlocks.clear();
         for (DoorSession session : snapshot) {
             session.cancelAllTasks();
@@ -338,7 +452,83 @@ public final class ScreenDoor {
         }
     }
 
-    private void reopenExistingSession(DoorSession session, PsdConfig psd) {
+    private DoorSession resolveSession(UUID id) {
+        if (id == null) {
+            return null;
+        }
+        DoorSession direct = activeSessionsByGate.get(id);
+        if (direct != null) {
+            return direct;
+        }
+        UUID aliasTarget = sessionAliases.get(id);
+        if (aliasTarget != null) {
+            DoorSession aliased = activeSessionsByGate.get(aliasTarget);
+            if (aliased != null) {
+                return aliased;
+            }
+            sessionAliases.remove(id);
+        }
+        return null;
+    }
+
+    private void clearAliasesTo(UUID targetId) {
+        if (sessionAliases.isEmpty() || targetId == null) {
+            return;
+        }
+        Iterator<Map.Entry<UUID, UUID>> it = sessionAliases.entrySet().iterator();
+        while (it.hasNext()) {
+            if (targetId.equals(it.next().getValue())) {
+                it.remove();
+            }
+        }
+    }
+
+    private DoorSession findAdjacentActiveSession(Block signBlock) {
+        if (signBlock == null || signBlock.getWorld() == null || claimedDoorBlocks.isEmpty()) {
+            return null;
+        }
+        Optional<Block> supportOpt = blockCompat.getWallSignSupportBlock(signBlock);
+        if (!supportOpt.isPresent() && blockCompat.isCeilingHangingSign(signBlock)) {
+            supportOpt = blockCompat.getRelativeIfLoaded(signBlock, BlockFace.UP);
+        }
+        if (supportOpt.isPresent()) {
+            Block support = supportOpt.get();
+            DoorSession hit = findClaimedNeighborSession(support, SIX_FACES);
+            if (hit != null) {
+                return hit;
+            }
+            Optional<Block> belowSupport = blockCompat.getRelativeIfLoaded(support, BlockFace.DOWN);
+            if (belowSupport.isPresent()) {
+                hit = findClaimedNeighborSession(belowSupport.get(), HORIZONTAL_FACES);
+                if (hit != null) {
+                    return hit;
+                }
+            }
+        }
+        return findClaimedNeighborSession(signBlock, SIX_FACES);
+    }
+
+    private DoorSession findClaimedNeighborSession(Block origin, BlockFace[] faces) {
+        UUID worldId = origin.getWorld().getUID();
+        for (int i = 0; i < faces.length; i++) {
+            BlockFace f = faces[i];
+            BlockPos pos = new BlockPos(
+                    worldId,
+                    origin.getX() + f.getModX(),
+                    origin.getY() + f.getModY(),
+                    origin.getZ() + f.getModZ());
+            UUID ownerId = claimedDoorBlocks.get(pos);
+            if (ownerId != null) {
+                DoorSession session = activeSessionsByGate.get(ownerId);
+                if (session != null) {
+                    return session;
+                }
+            }
+        }
+        return null;
+    }
+
+    private void reopenExistingSession(DoorSession session, PsdConfig psd, int timeoutSeconds) {
         session.cancelCloseDelay();
         session.cancelCloseWaves();
         session.cancelOpenTimeout();
@@ -363,7 +553,7 @@ public final class ScreenDoor {
             }
             animateOpenWaves(session, psd.openStepTicks());
         }
-        scheduleOpenTimeout(session, psd.openTimeoutSeconds());
+        scheduleOpenTimeout(session, timeoutSeconds);
     }
 
     private void animateOpenWaves(final DoorSession session, int stepTicks) {
@@ -446,6 +636,7 @@ public final class ScreenDoor {
                 session.cancelAllTasks();
                 session.state = DoorState.CLOSED;
                 activeSessionsByGate.remove(session.gateId);
+                clearAliasesTo(session.gateId);
                 releaseClaimedBlocks(session);
             }
             return;
@@ -484,6 +675,7 @@ public final class ScreenDoor {
             session.cancelAllTasks();
             session.state = DoorState.CLOSED;
             activeSessionsByGate.remove(session.gateId);
+            clearAliasesTo(session.gateId);
             releaseClaimedBlocks(session);
         }
     }

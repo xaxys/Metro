@@ -180,21 +180,18 @@ public final class GateService {
             return RegisterResult.failure(LocalizedMessage.of("service.sign.duplicate-position"));
         }
 
-        MetroLine line = registry.lineByName(parsed.lineName());
-        if (line == null) {
-            return RegisterResult.failure(LocalizedMessage.of("common.line-not-found", parsed.lineName()));
-        }
-        MetroStation station = metroService.resolveStation(line.id(), parsed.stationSelector());
-        if (station == null) {
-            return RegisterResult.failure(
-                    LocalizedMessage.of("common.station-not-found", parsed.stationSelector(), line.name()));
-        }
-
         int radius = psd.gateSearchRadius();
-        MetroPlatform platform = signWriter.resolveBoundPlatform(station, signPos, parsed, radius);
-        if (platform == null) {
-            return RegisterResult.failure(LocalizedMessage.of(
-                    "psd.gate.no-platform", line.name(), station.name(), Integer.valueOf(radius)));
+        PsdSignWriter.PlatformResolution resolved = signWriter.resolveTargetPlatform(
+                signPos, parsed, radius, metroService, "psd.gate");
+        if (!resolved.isSuccess()) {
+            return RegisterResult.failure(resolved.error());
+        }
+        MetroLine line = resolved.line();
+        MetroStation station = resolved.station();
+        MetroPlatform platform = resolved.platform();
+
+        if (actor instanceof Player && !metroService.permissionService().canEditLine(actor, line)) {
+            return RegisterResult.cancelledFailure(LocalizedMessage.of("service.line.not-owner", line.name()));
         }
 
         DoorMaterialMatcher matcher = new DoorMaterialMatcher(psd.doorMaterials());
@@ -216,6 +213,13 @@ public final class GateService {
         OperationReport.success("psd.gate.created", line.name(), station.name(), badge)
                 .build()
                 .emit(messages, actor, resolveActorName(actor), false);
+        if (actor != null && resolved.otherCandidatesInRange() > 0) {
+            messages.send(
+                    actor,
+                    "psd.other-platforms-hint",
+                    Integer.valueOf(resolved.otherCandidatesInRange()),
+                    Integer.valueOf(radius));
+        }
         return RegisterResult.success(record, lines);
     }
 
@@ -519,23 +523,37 @@ public final class GateService {
         private final GateRecord record;
         private final String[] renderedLines;
         private final LocalizedMessage error;
+        private final boolean cancelEvent;
 
-        private RegisterResult(GateRecord record, String[] renderedLines, LocalizedMessage error) {
+        private RegisterResult(
+                GateRecord record,
+                String[] renderedLines,
+                LocalizedMessage error,
+                boolean cancelEvent) {
             this.record = record;
             this.renderedLines = renderedLines;
             this.error = error;
+            this.cancelEvent = cancelEvent;
         }
 
         public static RegisterResult success(GateRecord record, String[] renderedLines) {
-            return new RegisterResult(record, renderedLines, null);
+            return new RegisterResult(record, renderedLines, null, false);
         }
 
         public static RegisterResult failure(LocalizedMessage error) {
-            return new RegisterResult(null, null, error);
+            return new RegisterResult(null, null, error, false);
+        }
+
+        public static RegisterResult cancelledFailure(LocalizedMessage error) {
+            return new RegisterResult(null, null, error, true);
         }
 
         public boolean isSuccess() {
             return record != null;
+        }
+
+        public boolean cancelEvent() {
+            return cancelEvent;
         }
 
         public GateRecord record() {

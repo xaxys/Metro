@@ -12,15 +12,20 @@ import com.github.xaxys.metro.model.PlatformBound;
  * Pure parser for {@code [Metro:gate]} and {@code [Metro:signal]} signs (spec 8):
  * <pre>
  * line 0: [Metro:gate]   or   [Metro:signal]   (case-insensitive)
- * line 1: &lt;LineName&gt;
- * line 2: &lt;StationName&gt;  or   #&lt;index&gt;
+ * line 1: (optional) &lt;LineName&gt;
+ * line 2: (optional) &lt;StationName&gt;  or  #&lt;index&gt;
  * line 3: (optional) + | - | P&lt;n&gt;
  * </pre>
+ *
+ * <p>When lines 1-3 are omitted (for example a single-line {@code [Metro:gate]} sign), registration
+ * automatically binds to the strictly closest unambiguous platform within the configured search
+ * radius. Any populated filter lines narrow candidate platforms accordingly.</p>
  */
 public final class PsdSignParser {
 
     public static final String GATE_HEADER = "[Metro:gate]";
     public static final String SIGNAL_HEADER = "[Metro:signal]";
+    public static final String DOOR_HEADER = "[Metro:door]";
 
     private PsdSignParser() {
     }
@@ -28,7 +33,8 @@ public final class PsdSignParser {
     public enum Kind {
         NONE,
         GATE,
-        SIGNAL
+        SIGNAL,
+        DOOR
     }
 
     public enum BindingMode {
@@ -37,7 +43,7 @@ public final class PsdSignParser {
         TAG
     }
 
-    /** Detects whether {@code lines} begins with a {@code [Metro:gate]} or {@code [Metro:signal]} header. */
+    /** Detects whether {@code lines} begins with a {@code [Metro:gate]}, {@code [Metro:signal]}, or {@code [Metro:door]} header. */
     public static Kind detectKind(String[] lines) {
         if (lines == null || lines.length == 0 || lines[0] == null) {
             return Kind.NONE;
@@ -49,29 +55,39 @@ public final class PsdSignParser {
         if (SIGNAL_HEADER.equalsIgnoreCase(header)) {
             return Kind.SIGNAL;
         }
+        if (DOOR_HEADER.equalsIgnoreCase(header)) {
+            return Kind.DOOR;
+        }
         return Kind.NONE;
     }
 
-    /** Parses a {@code [Metro:gate]} or {@code [Metro:signal]} sign into a typed result. */
+    /** Parses a {@code [Metro:gate]}, {@code [Metro:signal]}, or {@code [Metro:door]} sign into a typed result. */
     public static ParseResult parse(String[] lines) {
-        if (lines == null || lines.length < 3) {
+        if (lines == null || lines.length < 1) {
             return ParseResult.failure(LocalizedMessage.of("service.sign.invalid-format"));
         }
         Kind kind = detectKind(lines);
         if (kind == Kind.NONE) {
             return ParseResult.failure(LocalizedMessage.of("service.sign.invalid-format"));
         }
-
-        String lineName = safeTrim(lines[1]);
-        ErrorCode lineErr = NameRules.checkLineName(lineName);
-        if (lineErr != null) {
-            return ParseResult.failure(LocalizedMessage.of("common.invalid-line-name", lineName));
+        if (kind == Kind.DOOR) {
+            return ParseResult.success(new ParsedPsdSign(Kind.DOOR, null, null, BindingMode.NEAREST, null, 0));
         }
 
-        String stationSelector = NameRules.normalizeStationName(lines[2] == null ? "" : lines[2]);
-        if (stationSelector.isEmpty()) {
-            return ParseResult.failure(LocalizedMessage.of("common.invalid-station-name", stationSelector));
+        String rawLineName = lines.length >= 2 ? safeTrim(lines[1]) : "";
+        String lineName = null;
+        if (!rawLineName.isEmpty()) {
+            ErrorCode lineErr = NameRules.checkLineName(rawLineName);
+            if (lineErr != null) {
+                return ParseResult.failure(LocalizedMessage.of("common.invalid-line-name", rawLineName));
+            }
+            lineName = rawLineName;
         }
+
+        String rawStation = lines.length >= 3 && lines[2] != null
+                ? NameRules.normalizeStationName(lines[2])
+                : "";
+        String stationSelector = rawStation.isEmpty() ? null : rawStation;
 
         String rawBinding = lines.length >= 4 ? safeTrim(lines[3]) : "";
         if (rawBinding.isEmpty()) {
@@ -144,8 +160,8 @@ public final class PsdSignParser {
                 PlatformBound boundFilter,
                 int platformTagNumber) {
             this.kind = Objects.requireNonNull(kind, "kind");
-            this.lineName = Objects.requireNonNull(lineName, "lineName");
-            this.stationSelector = Objects.requireNonNull(stationSelector, "stationSelector");
+            this.lineName = lineName;
+            this.stationSelector = stationSelector;
             this.bindingMode = Objects.requireNonNull(bindingMode, "bindingMode");
             this.boundFilter = boundFilter;
             this.platformTagNumber = platformTagNumber;
@@ -155,8 +171,16 @@ public final class PsdSignParser {
             return kind;
         }
 
+        public boolean hasLineName() {
+            return lineName != null && !lineName.isEmpty();
+        }
+
         public String lineName() {
             return lineName;
+        }
+
+        public boolean hasStationSelector() {
+            return stationSelector != null && !stationSelector.isEmpty();
         }
 
         public String stationSelector() {

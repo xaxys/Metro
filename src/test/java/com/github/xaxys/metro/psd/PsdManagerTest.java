@@ -1161,12 +1161,229 @@ class PsdManagerTest {
         assertEquals(0, psdManager.gateService().gateCount());
     }
 
+    @Test
+    void zeroConfigGateAndSignalAutoBindNearestPlatformRejectEquidistantTiesAndPreserveOwnershipGuard() {
+        Player admin = mockPlayer("Admin", true, true, true);
+        List<String> adminChat = new ArrayList<String>();
+        doAnswer(inv -> {
+            adminChat.add(inv.getArgument(0));
+            return null;
+        }).when(admin).sendMessage(anyString());
+
+        // 1. Single-line [Metro:gate] and [Metro:signal] near Alpha (0,65,0) bind automatically!
+        Block autoGate = putWallSign(0, 65, 3, BlockFace.SOUTH);
+        SignChangeEvent autoGateEvt = new SignChangeEvent(
+                autoGate, admin, new String[] {"[Metro:gate]", "", "", ""});
+        psdManager.listener().onSignChange(autoGateEvt);
+        assertFalse(autoGateEvt.isCancelled());
+        assertEquals(alphaPlatform.id(),
+                psdManager.gateService().gateAt(new BlockPos(WORLD_ID, 0, 65, 3)).platformId());
+        assertTrue(autoGateEvt.getLine(1).contains("Line1"));
+        assertEquals("Alpha", autoGateEvt.getLine(3));
+
+        Block autoSig = putWallSign(0, 65, -3, BlockFace.NORTH);
+        SignChangeEvent autoSigEvt = new SignChangeEvent(
+                autoSig, admin, new String[] {"[Metro:signal]", "", "", ""});
+        psdManager.listener().onSignChange(autoSigEvt);
+        assertFalse(autoSigEvt.isCancelled());
+        assertEquals(alphaPlatform.id(),
+                psdManager.signalService().signalAt(new BlockPos(WORLD_ID, 0, 65, -3)).platformId());
+
+        // 2. Two platforms at Beta: P1 (+) at (10,65,0) and P2 (-) at (10,65,4)
+        putRail(10, 64, 4);
+        putWallSign(10, 65, 4, BlockFace.SOUTH);
+        metroService.createOrAttachPlatform(
+                null, new BlockPos(WORLD_ID, 10, 65, 4), Direction.SOUTH,
+                "Line1", Integer.valueOf(1), Direction.WEST, PlatformBound.BACKWARD, "Beta");
+        MetroPlatform betaP2 = registry.platformAtSign(new BlockPos(WORLD_ID, 10, 65, 4));
+
+        // Strictly closer to betaP2 (z=3 -> dist 1 vs dist 3) -> single-line [Metro:gate] binds to betaP2
+        // AND sends a hint noting 1 other candidate platform also exists within search radius!
+        adminChat.clear();
+        Block nearP2Gate = putWallSign(10, 65, 3, BlockFace.SOUTH);
+        SignChangeEvent nearP2Evt = new SignChangeEvent(
+                nearP2Gate, admin, new String[] {"[Metro:gate]", "", "", ""});
+        psdManager.listener().onSignChange(nearP2Evt);
+        assertFalse(nearP2Evt.isCancelled());
+        assertEquals(betaP2.id(),
+                psdManager.gateService().gateAt(new BlockPos(WORLD_ID, 10, 65, 3)).platformId());
+        assertTrue(adminChat.stream().anyMatch(m -> m.contains("1 other platform(s)")),
+                "Auto-binding with another platform in range must hint lines 2-4 disambiguation");
+
+        // Exact equidistant midpoint (10,65,2 -> dist 2 to both P1 and P2) -> ambiguous!
+        adminChat.clear();
+        Block tieGate = putWallSign(10, 65, 2, BlockFace.SOUTH);
+        SignChangeEvent tieEvt = new SignChangeEvent(
+                tieGate, admin, new String[] {"[Metro:gate]", "", "", ""});
+        psdManager.listener().onSignChange(tieEvt);
+        assertTrue(tieEvt.getLine(0).contains("Wrong Metro Format"));
+        assertEquals(null, psdManager.gateService().gateAt(new BlockPos(WORLD_ID, 10, 65, 2)));
+        assertTrue(adminChat.stream().anyMatch(m -> m.contains("Multiple equidistant platforms")));
+
+        // Refining line 4 to "-" resolves the equidistant tie cleanly!
+        SignChangeEvent disambigEvt = new SignChangeEvent(
+                tieGate, admin, new String[] {"[Metro:gate]", "", "", "-"});
+        psdManager.listener().onSignChange(disambigEvt);
+        assertFalse(disambigEvt.isCancelled());
+        assertEquals(betaP2.id(),
+                psdManager.gateService().gateAt(new BlockPos(WORLD_ID, 10, 65, 2)).platformId());
+
+        // 3. Out-of-radius 1-line [Metro:gate] reports no nearby platform.
+        adminChat.clear();
+        Block lonelyGate = putWallSign(100, 65, 100, BlockFace.SOUTH);
+        SignChangeEvent lonelyEvt = new SignChangeEvent(
+                lonelyGate, admin, new String[] {"[Metro:gate]", "", "", ""});
+        psdManager.listener().onSignChange(lonelyEvt);
+        assertTrue(lonelyEvt.getLine(0).contains("Wrong Metro Format"));
+        assertTrue(adminChat.stream().anyMatch(m -> m.contains("No Metro platform found")));
+
+        // 4. Anti-hijack guard still blocks a stranger placing a 1-line [Metro:gate] near a private line!
+        Player owner = mockPlayer("Owner", true, true, true, false);
+        Player stranger = mockPlayer("Stranger", true, true, true, false);
+        putRail(40, 64, 0);
+        putWallSign(40, 65, 0, BlockFace.NORTH);
+        metroService.createOrAttachPlatform(
+                owner, new BlockPos(WORLD_ID, 40, 65, 0), Direction.NORTH,
+                "PrivAuto", Integer.valueOf(0), Direction.EAST, PlatformBound.BOTH, "Home");
+
+        Block privGate = putWallSign(40, 65, 2, BlockFace.SOUTH);
+        SignChangeEvent strangerAutoEvt = new SignChangeEvent(
+                privGate, stranger, new String[] {"[Metro:gate]", "", "", ""});
+        psdManager.listener().onSignChange(strangerAutoEvt);
+        assertTrue(strangerAutoEvt.isCancelled(), "Stranger must not hijack private line via 1-line [Metro:gate]");
+        assertEquals(null, psdManager.gateService().gateAt(new BlockPos(WORLD_ID, 40, 65, 2)));
+
+        // Owner CAN place a 1-line [Metro:gate] on their own line!
+        SignChangeEvent ownerAutoEvt = new SignChangeEvent(
+                privGate, owner, new String[] {"[Metro:gate]", "", "", ""});
+        psdManager.listener().onSignChange(ownerAutoEvt);
+        assertFalse(ownerAutoEvt.isCancelled());
+        assertTrue(psdManager.gateService().gateAt(new BlockPos(WORLD_ID, 40, 65, 2)) != null);
+    }
+
+    @Test
+    void manualDoorSignTogglesOpenCloseAutoClosesAndCoordinatesWithGateOnOppositeSide() throws Exception {
+        // Doorframe pillar at (0, 65, 2): [Metro:gate] on SOUTH (platform side, z=3),
+        // [Metro:door] on NORTH (track side, z=1), and 4-wide glass door at x=1..4, y=65, z=2.
+        putBlock(0, 65, 2, Material.STONE, "minecraft:stone");
+        Block gateSign = putWallSign(0, 65, 3, BlockFace.SOUTH);
+        Block doorSign = putWallSign(0, 65, 1, BlockFace.NORTH);
+        for (int x = 1; x <= 4; x++) {
+            putBlock(x, 65, 2, Material.GLASS, "minecraft:glass");
+        }
+
+        Player admin = mockPlayer("Admin", true, true, true);
+        // Reject [Metro:door] when no adjacent glass exists
+        Block orphanDoorSign = putWallSign(50, 65, 50, BlockFace.NORTH);
+        SignChangeEvent noGlassEvt = new SignChangeEvent(
+                orphanDoorSign, admin, new String[] {"[Metro:door]", "", "", ""});
+        psdManager.listener().onSignChange(noGlassEvt);
+        assertTrue(noGlassEvt.getLine(0).contains("Wrong Metro Format"));
+        assertEquals(0, psdManager.doorService().doorCount());
+
+        // Create [Metro:gate] (1-line auto-bind!) and track-side [Metro:door]
+        psdManager.listener().onSignChange(new SignChangeEvent(
+                gateSign, admin, new String[] {"[Metro:gate]", "", "", ""}));
+        SignChangeEvent doorCreateEvt = new SignChangeEvent(
+                doorSign, admin, new String[] {"[Metro:door]", "", "", ""});
+        psdManager.listener().onSignChange(doorCreateEvt);
+        assertFalse(doorCreateEvt.isCancelled());
+        assertEquals(1, psdManager.doorService().doorCount());
+        assertTrue(doorCreateEvt.getLine(1).contains("[Door]"));
+        assertTrue(doorCreateEvt.getLine(3).contains("Open / Close"));
+
+        // 1. Trapped rider right-clicks [Metro:door] on track side -> door slides open!
+        Player rider = mockPlayer("Rider", false, false, true);
+        PlayerInteractEvent openClick = new PlayerInteractEvent(
+                rider, Action.RIGHT_CLICK_BLOCK, null, doorSign, BlockFace.NORTH, EquipmentSlot.HAND);
+        psdManager.listener().onPlayerInteract(openClick);
+        assertTrue(openClick.isCancelled());
+        scheduler.advanceTicks(2L);
+        persistence.flush();
+        for (int x = 1; x <= 4; x++) {
+            assertEquals(Material.AIR, blockMaterial(x, 65, 2));
+        }
+        assertEquals(4, storage.openDoors.size());
+
+        // 2. Clicking [Metro:door] again while OPEN closes it immediately!
+        PlayerInteractEvent closeClick = new PlayerInteractEvent(
+                rider, Action.RIGHT_CLICK_BLOCK, null, doorSign, BlockFace.NORTH, EquipmentSlot.HAND);
+        psdManager.listener().onPlayerInteract(closeClick);
+        scheduler.advanceTicks(2L);
+        persistence.flush();
+        for (int x = 1; x <= 4; x++) {
+            assertEquals(Material.GLASS, blockMaterial(x, 65, 2));
+        }
+        assertTrue(storage.openDoors.isEmpty());
+
+        // 3. Open manually via [Metro:door], do not click again -> auto-closes on psd.manual-door-close-seconds (default 5s = 100 ticks)!
+        psdManager.listener().onPlayerInteract(new PlayerInteractEvent(
+                rider, Action.RIGHT_CLICK_BLOCK, null, doorSign, BlockFace.NORTH, EquipmentSlot.HAND));
+        scheduler.advanceTicks(2L);
+        assertEquals(Material.AIR, blockMaterial(1, 65, 2));
+        scheduler.advanceTicks(90L);
+        assertEquals(Material.AIR, blockMaterial(1, 65, 2), "Door must remain open until psd.manual-door-close-seconds");
+        scheduler.advanceTicks(12L);
+        assertEquals(Material.GLASS, blockMaterial(1, 65, 2));
+        assertEquals(Material.GLASS, blockMaterial(2, 65, 2));
+
+        // 3b. Custom psd.manual-door-close-seconds (e.g. 20s > open-timeout-seconds 15s) is honored independently!
+        configRef.set(configWithPsd(true, 8, 24, 2, 10, 15, 20));
+        psdManager.listener().onPlayerInteract(new PlayerInteractEvent(
+                rider, Action.RIGHT_CLICK_BLOCK, null, doorSign, BlockFace.NORTH, EquipmentSlot.HAND));
+        scheduler.advanceTicks(2L);
+        assertEquals(Material.AIR, blockMaterial(1, 65, 2));
+        scheduler.advanceTicks(310L); // Past 15s gate timeout (300 ticks), still below 20s manual close (400 ticks)
+        assertEquals(Material.AIR, blockMaterial(1, 65, 2),
+                "Custom manual-door-close-seconds must not be cut short by open-timeout-seconds");
+        scheduler.advanceTicks(92L);
+        assertEquals(Material.GLASS, blockMaterial(1, 65, 2));
+        assertEquals(Material.GLASS, blockMaterial(2, 65, 2));
+        configRef.set(configWithPsd(true, 8, 24, 2, 10, 15));
+
+        // 4. Open via [Metro:door] (5s timer), then a cart arrives at [Metro:gate] -> gate takes over timeout (15s), stays open past 5s, closes after departure!
+        psdManager.listener().onPlayerInteract(new PlayerInteractEvent(
+                rider, Action.RIGHT_CLICK_BLOCK, null, doorSign, BlockFace.NORTH, EquipmentSlot.HAND));
+        scheduler.advanceTicks(2L);
+        psdManager.onCartArrived(alphaPlatform.id());
+        scheduler.advanceTicks(120L); // Past 5s manual close timer; gate takeover keeps door open!
+        assertEquals(Material.AIR, blockMaterial(1, 65, 2));
+        // Cart departs -> closes cleanly after closeDelayTicks (10) + waves (2)!
+        psdManager.onCartDeparted(alphaPlatform.id());
+        scheduler.advanceTicks(12L);
+        for (int x = 1; x <= 4; x++) {
+            assertEquals(Material.GLASS, blockMaterial(x, 65, 2));
+        }
+
+        // 5. Gate opens door; clicking [Metro:door] can manually close the gate-opened door too!
+        psdManager.onCartWaiting(alphaPlatform.id());
+        scheduler.advanceTicks(2L);
+        assertEquals(Material.AIR, blockMaterial(2, 65, 2));
+        psdManager.listener().onPlayerInteract(new PlayerInteractEvent(
+                rider, Action.RIGHT_CLICK_BLOCK, null, doorSign, BlockFace.NORTH, EquipmentSlot.HAND));
+        scheduler.advanceTicks(2L);
+        assertEquals(Material.GLASS, blockMaterial(2, 65, 2));
+    }
+
     private MetroConfig configWithPsd(
             boolean enabled, int radius, int maxBlocks, int stepTicks, int closeDelay, int openTimeout) {
+        return configWithPsd(
+                enabled, radius, maxBlocks, stepTicks, closeDelay, openTimeout,
+                PsdConfig.DEFAULT_MANUAL_DOOR_CLOSE_SECONDS);
+    }
+
+    private MetroConfig configWithPsd(
+            boolean enabled,
+            int radius,
+            int maxBlocks,
+            int stepTicks,
+            int closeDelay,
+            int openTimeout,
+            int manualDoorCloseSeconds) {
         MetroConfig base = MetroConfig.defaults();
         PsdConfig psd = new PsdConfig(
                 enabled, radius, radius, maxBlocks, stepTicks, closeDelay, openTimeout,
-                PsdConfig.DEFAULT_DOOR_MATERIALS);
+                manualDoorCloseSeconds, PsdConfig.DEFAULT_DOOR_MATERIALS);
         return new MetroConfig(
                 base.debug(), base.locale(), base.storage(), base.cart(), base.sign(),
                 base.disabledWorlds(), base.migration(), base.integration(), base.fare(), psd);

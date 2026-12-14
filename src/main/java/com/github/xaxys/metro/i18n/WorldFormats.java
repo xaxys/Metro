@@ -53,6 +53,11 @@ public final class WorldFormats {
     private static final String SIGNAL_STATE_ON = colorize("&a[ON]");
     private static final String SIGNAL_STATE_OFF = colorize("&7[OFF]");
 
+    private static final String DOOR_TITLE = colorize("&a[&3&lMetro&a]");
+    private static final String DOOR_HEADER = colorize("&b[Door]");
+    private static final String DOOR_HINT = colorize("&7Right-click");
+    private static final String DOOR_ACTION = colorize("&eOpen / Close");
+
     private static final String CART_CUSTOM_NAME = colorize("%1$s -> %2$s");
     private static final String FARE_SUMMARY_ITEM = colorize("%1$d %2$s");
 
@@ -173,6 +178,22 @@ public final class WorldFormats {
 
     public static String signalStateOff() {
         return SIGNAL_STATE_OFF;
+    }
+
+    public static String doorTitle() {
+        return DOOR_TITLE;
+    }
+
+    public static String doorHeader() {
+        return DOOR_HEADER;
+    }
+
+    public static String doorHint() {
+        return DOOR_HINT;
+    }
+
+    public static String doorAction() {
+        return DOOR_ACTION;
     }
 
     public static String cartCustomName(String originStationName, String destinationStationName) {

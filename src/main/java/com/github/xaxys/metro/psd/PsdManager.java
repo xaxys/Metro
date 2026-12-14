@@ -52,6 +52,7 @@ public final class PsdManager implements PlatformActivityListener, TripCancelHoo
     private final ScreenDoor screenDoor;
     private final GateService gateService;
     private final SignalService signalService;
+    private final DoorService doorService;
     private final PsdListener listener;
     private final MessageService messages;
     private final Map<BlockPos, BlockPos> cachedSupportBySignPos = new HashMap<BlockPos, BlockPos>();
@@ -161,8 +162,24 @@ public final class PsdManager implements PlatformActivityListener, TripCancelHoo
                 messages,
                 idGenerator);
 
-        this.gateService.setExtraPositionGuard(pos -> this.signalService.signalAt(pos) != null);
-        this.signalService.setExtraPositionGuard(pos -> this.gateService.gateAt(pos) != null);
+        this.doorService = new DoorService(
+                registry,
+                metroService,
+                screenDoor,
+                persistence,
+                signRenderer,
+                signWriter,
+                blockCompat,
+                configSupplier,
+                messages,
+                idGenerator);
+
+        this.gateService.setExtraPositionGuard(
+                pos -> this.signalService.signalAt(pos) != null || this.doorService.doorAt(pos) != null);
+        this.signalService.setExtraPositionGuard(
+                pos -> this.gateService.gateAt(pos) != null || this.doorService.doorAt(pos) != null);
+        this.doorService.setExtraPositionGuard(
+                pos -> this.gateService.gateAt(pos) != null || this.signalService.signalAt(pos) != null);
         Runnable syncSnapshot = new Runnable() {
             @Override
             public void run() {
@@ -171,11 +188,13 @@ public final class PsdManager implements PlatformActivityListener, TripCancelHoo
         };
         this.gateService.setOnPositionsChanged(syncSnapshot);
         this.signalService.setOnPositionsChanged(syncSnapshot);
+        this.doorService.setOnPositionsChanged(syncSnapshot);
 
         this.listener = new PsdListener(
                 this,
                 gateService,
                 signalService,
+                doorService,
                 screenDoor,
                 signWriter,
                 metroService,
@@ -199,6 +218,10 @@ public final class PsdManager implements PlatformActivityListener, TripCancelHoo
         return signalService;
     }
 
+    public DoorService doorService() {
+        return doorService;
+    }
+
     public PsdListener listener() {
         return listener;
     }
@@ -218,6 +241,7 @@ public final class PsdManager implements PlatformActivityListener, TripCancelHoo
         }
         List<GateRecord> gates = new ArrayList<GateRecord>();
         List<SignalRecord> signals = new ArrayList<SignalRecord>();
+        List<DoorRecord> doors = new ArrayList<DoorRecord>();
 
         for (Map.Entry<String, String> entry : snapshot.meta().entrySet()) {
             String key = entry.getKey();
@@ -232,11 +256,17 @@ public final class PsdManager implements PlatformActivityListener, TripCancelHoo
                 if (signal != null) {
                     signals.add(signal);
                 }
+            } else if (key.startsWith(DoorRecord.META_PREFIX)) {
+                DoorRecord door = DoorRecord.fromMeta(key, value);
+                if (door != null) {
+                    doors.add(door);
+                }
             }
         }
 
         gateService.loadRecords(gates);
         signalService.loadRecords(signals);
+        doorService.loadRecords(doors);
 
         // Always restore crash-interrupted open doors even if psd.enabled was later toggled off.
         screenDoor.restorePersistedOpenDoors(snapshot.openDoors());
@@ -252,12 +282,14 @@ public final class PsdManager implements PlatformActivityListener, TripCancelHoo
         signalService.shutdown();
     }
 
-    /** Returns {@code true} if {@code pos} is a registered {@code [Metro:gate]} or {@code [Metro:signal]} sign. */
+    /** Returns {@code true} if {@code pos} is a registered {@code [Metro:gate]}, {@code [Metro:signal]}, or {@code [Metro:door]} sign. */
     public boolean isPsdSignPosition(BlockPos pos) {
         if (pos == null) {
             return false;
         }
-        return gateService.gateAt(pos) != null || signalService.signalAt(pos) != null;
+        return gateService.gateAt(pos) != null
+                || signalService.signalAt(pos) != null
+                || doorService.doorAt(pos) != null;
     }
 
     /** Returns {@code true} if {@code pos} belongs to a currently open or pending-restore screen door. */
@@ -265,10 +297,11 @@ public final class PsdManager implements PlatformActivityListener, TripCancelHoo
         return screenDoor.isOpenDoorPosition(pos);
     }
 
-    /** Refreshes all loaded gate and signal signs (e.g. after {@code /metro reload} or {@code /metro update}). */
+    /** Refreshes all loaded gate, signal, and manual door signs (e.g. after {@code /metro reload} or {@code /metro update}). */
     public void refreshAllSigns(boolean allowChunkLoad) {
         gateService.refreshAllSigns(allowChunkLoad);
         signalService.refreshAllSigns(allowChunkLoad);
+        doorService.refreshAllSigns(allowChunkLoad);
     }
 
     /** Handles chunk load: restores any pending crash-recovery door blocks and refreshes loaded PSD signs. */
@@ -276,13 +309,14 @@ public final class PsdManager implements PlatformActivityListener, TripCancelHoo
         screenDoor.restorePendingDoorsInChunk(worldId, chunkX, chunkZ);
         gateService.refreshSignsInChunk(worldId, chunkX, chunkZ);
         signalService.refreshSignsInChunk(worldId, chunkX, chunkZ);
+        doorService.refreshSignsInChunk(worldId, chunkX, chunkZ);
         publishPsdSnapshot();
     }
 
     /**
      * Reconciles PSD signs touched by an external edit (such as WorldEdit/FAWE): any registered
-     * gate or signal in {@code touchedPositions} whose block in a loaded chunk is no longer a sign
-     * is unregistered (closing active doors / unpowering levers).
+     * gate, signal, or manual door sign in {@code touchedPositions} whose block in a loaded chunk
+     * is no longer a sign is unregistered (closing active doors / unpowering levers).
      *
      * @return number of destroyed PSD signs removed
      */
@@ -297,7 +331,8 @@ public final class PsdManager implements PlatformActivityListener, TripCancelHoo
             }
             boolean isGate = gateService.gateAt(pos) != null;
             boolean isSignal = !isGate && signalService.signalAt(pos) != null;
-            if (!isGate && !isSignal) {
+            boolean isDoor = !isGate && !isSignal && doorService.doorAt(pos) != null;
+            if (!isGate && !isSignal && !isDoor) {
                 continue;
             }
             World world = worlds.getWorld(pos.worldId());
@@ -312,8 +347,12 @@ public final class PsdManager implements PlatformActivityListener, TripCancelHoo
                 if (gateService.removeGateAt(null, pos, false, false)) {
                     removed++;
                 }
-            } else {
+            } else if (isSignal) {
                 if (signalService.removeSignalAt(null, pos, false, false)) {
+                    removed++;
+                }
+            } else {
+                if (doorService.removeDoorAt(null, pos, false, false)) {
                     removed++;
                 }
             }
@@ -332,6 +371,9 @@ public final class PsdManager implements PlatformActivityListener, TripCancelHoo
         }
         for (SignalRecord signal : signalService.allSignals()) {
             recordPsdPosition(signal.signPos(), liveSignPos, signPositions, supportPositions);
+        }
+        for (DoorRecord door : doorService.allDoors()) {
+            recordPsdPosition(door.signPos(), liveSignPos, signPositions, supportPositions);
         }
         cachedSupportBySignPos.keySet().retainAll(liveSignPos);
         registry.asyncSnapshot().publishExternalPositions(signPositions, supportPositions);

@@ -293,16 +293,27 @@ creation:
 psd:
   disabled: '&cPlatform screen doors and signals are disabled in config.yml.'
   invalid-binding: '&cInvalid platform binding &f%1$s&c. Expected &e+&c, &e-&c, &eP<number>&c, or empty.'
+  other-platforms-hint: '&eNote: %1$d other platform(s) also exist within %2$d blocks; if this is not the intended one, specify line, station, or platform (+ / - / P<n>) on lines 2-4.'
   gate:
     created: '&aCreated gate sign bound to &b%1$s &f%2$s &7[%3$s]&a.'
     no-platform: '&cNo platform for &b%1$s &f%2$s&c found within %3$d blocks.'
+    no-line-platform: '&cNo platform for line &b%1$s&c found within %2$d blocks.'
+    no-nearby-platform: '&cNo Metro platform found within %1$d blocks.'
+    ambiguous-platform: '&cMultiple equidistant platforms found within %1$d blocks; specify line, station, or platform (+ / - / P<n>) on lines 2-4.'
     door-too-large: '&cScreen door exceeds the maximum size of %1$d blocks.'
     removed: '&eRemoved gate sign for &b%1$s &f%2$s&e.'
     place-blocked: '&cYou cannot place blocks inside an open screen door.'
   signal:
     created: '&aCreated signal sign bound to &b%1$s &f%2$s &7[%3$s]&a.'
     no-platform: '&cNo platform for &b%1$s &f%2$s&c found within %3$d blocks.'
+    no-line-platform: '&cNo platform for line &b%1$s&c found within %2$d blocks.'
+    no-nearby-platform: '&cNo Metro platform found within %1$d blocks.'
+    ambiguous-platform: '&cMultiple equidistant platforms found within %1$d blocks; specify line, station, or platform (+ / - / P<n>) on lines 2-4.'
     removed: '&eRemoved signal sign for &b%1$s &f%2$s&e.'
+  door:
+    created: '&aCreated manual screen door sign.'
+    no-glass: '&cNo matching screen door glass or bar blocks found adjacent to this sign.'
+    removed: '&eRemoved manual screen door sign.'
   doors-restored: 'Restored %1$d open screen door block(s) from previous session.'
   door-restore-failed: 'Failed to parse saved screen door block data at %1$s (%2$d, %3$d, %4$d): %5$s'
   orphans-cleaned: 'Cleaned up %1$d orphaned gate sign(s) and %2$d orphaned signal sign(s).'

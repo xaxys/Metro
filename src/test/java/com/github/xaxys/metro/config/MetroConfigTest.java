@@ -104,6 +104,8 @@ class MetroConfigTest {
         assertFalse(cfg.psd().enabled());
         assertEquals(8, cfg.psd().gateSearchRadius());
         assertEquals(24, cfg.psd().maxDoorBlocks());
+        assertEquals(15, cfg.psd().openTimeoutSeconds());
+        assertEquals(5, cfg.psd().manualDoorCloseSeconds());
 
         // Admin edits config.yml with a minimal file and custom comments.
         String adminYaml = "# Admin custom config\nlocale:\n  default: zh_CN\ndisabled-worlds:\n  - World_Nether\n";
@@ -151,7 +153,8 @@ class MetroConfigTest {
                         + "    GoodLine: 2.5\n"
                         + "    BadLine: -1.0\n"
                         + "psd:\n"
-                        + "  max-door-blocks: 999\n");
+                        + "  max-door-blocks: 999\n"
+                        + "  manual-door-close-seconds: 0\n");
 
         List<String> logged = new ArrayList<String>();
         Logger logger = capturingLogger("metro-config-warn-test", logged);
@@ -179,9 +182,10 @@ class MetroConfigTest {
         assertEquals(2.5, cfg.fare().priceForLine("GoodLine"), 1e-9);
         assertEquals(0.0, cfg.fare().priceForLine("BadLine"), 1e-9);
         assertEquals(24, cfg.psd().maxDoorBlocks());
+        assertEquals(5, cfg.psd().manualDoorCloseSeconds());
 
-        // Exactly 15 invalid entries -> 15 warnings via MessageService.
-        assertEquals(15, logged.size(), "Expected exactly one warning per invalid config value: " + logged);
+        // Exactly 16 invalid entries -> 16 warnings via MessageService.
+        assertEquals(16, logged.size(), "Expected exactly one warning per invalid config value: " + logged);
         for (String line : logged) {
             assertTrue(line.startsWith("WARNING:Invalid config value at "), "Unexpected warning: " + line);
         }
@@ -197,11 +201,12 @@ class MetroConfigTest {
         assertEquals(GuiConfig.Mode.CHEST, chestRes.config().gui().mode());
 
         YamlConfiguration dialogYaml = new YamlConfiguration();
-        dialogYaml.loadFromString("gui:\n  enabled: true\n  mode: DIALOG\n");
+        dialogYaml.loadFromString("gui:\n  enabled: true\n  mode: DIALOG\npsd:\n  manual-door-close-seconds: 12\n");
         MetroConfig.LoadResult dialogRes = MetroConfig.fromSection(dialogYaml);
         assertEquals(Collections.emptyList(), dialogRes.warnings());
         assertTrue(dialogRes.config().gui().enabled());
         assertEquals(GuiConfig.Mode.DIALOG, dialogRes.config().gui().mode());
+        assertEquals(12, dialogRes.config().psd().manualDoorCloseSeconds());
     }
 
     @Test
