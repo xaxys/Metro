@@ -33,11 +33,35 @@ Metro v2.0 is designed around low learning cost and vanilla rail gameplay: place
 - **Franchise ownership, managers, and creator fare revenue**: Anti-hijack line ownership guard, optional line/station/router creation costs and quotas, Residence `metro-admin` delegation plus built-in `/metro trust` / `/metro untrust` collaborators, and optional 100% creator-revenue per-line fares (`/metro fare`, no tax).
 - **Per-player localization**: Ships with `en_us` and `zh_cn`, detects each player's Minecraft client locale automatically, and lets server admins add custom language files (localizes prompt, notification, and log messages only; in-world signs and entity/item NBT stay fixed in English).
 - **Optional third-party integrations**: Thread-safe PlaceholderAPI (17 placeholders), Residence, WorldGuard 7, GriefPrevention, Towny, Lands, PlotSquared, CoreProtect, and WorldEdit / FastAsyncWorldEdit.
-- **Optional gameplay extensions**: Configurable boarding fares (Vault economy with automatic physical item fallback and spawn-failure refunds), platform-side `[Metro:gate]` sliding glass screen doors with crash-safe block recovery, and pure-redstone `[Metro:signal]` lever outputs.
+- **Optional gameplay extensions**: Configurable boarding fares (Vault economy with automatic physical item fallback and spawn-failure refunds), platform-side `[Metro:gate]` sliding glass screen doors with crash-safe block recovery, track-side `[Metro:door]` manual open/close release signs, and pure-redstone `[Metro:signal]` lever outputs.
 
 ---
 
 ## 2. Quick Start and Bidirectional / Multi-Platform Stations
+
+### 2.0 Sign Format Quick Reference (All 5 Sign Types)
+
+All Metro signs must be **wall signs** (or **hanging signs** on MC 1.20+ when `sign.allow-hanging-signs: true`), written on the **front** side. Headers on line 1 are case-insensitive.
+
+| Sign Type | Where to Place | Line 1 | Line 2 | Line 3 | Line 4 |
+|---|---|---|---|---|---|
+| **Platform / Station** | 1 block directly above a rail | `[Metro]` | `<LineName>` | `[index]<N\|S\|E\|W>[+\|-]` | `<StationName>` |
+| **Router** | 2 blocks below switch `RAIL`, shifted 1 block toward incoming cart, facing cart | `[Metro:router]` | `<LineName>` | `<rule 1>` (optional) | `<rule 2>` (optional) |
+| **Screen Door Gate** (`psd.enabled: true`) | Doorframe touching glass door, within `gate-search-radius` of `[Metro]` | `[Metro:gate]` | *(optional)* `<LineName>` | *(optional)* `<Station or #index>` | *(optional)* `+\|-\|P<n>` |
+| **Manual Door Release** (`psd.enabled: true`) | Track-side or platform-side doorframe touching glass door | `[Metro:door]` | *(leave blank)* | *(leave blank)* | *(leave blank)* |
+| **Redstone Signal** (`psd.enabled: true`) | Adjacent to a vanilla Lever, within `signal-search-radius` of `[Metro]` | `[Metro:signal]` | *(optional)* `<LineName>` | *(optional)* `<Station or #index>` | *(optional)* `+\|-\|P<n>` |
+
+Copy-paste examples:
+
+```text
+Classic Station:     Dual-Track Upbound:  Router:              Auto Gate (1 line):  Manual Door:         Auto Signal (1 line):
+[Metro]              [Metro]              [Metro:router]       [Metro:gate]         [Metro:door]         [Metro:signal]
+Line1                Line1                Line1
+0E                   1E+                  1-3,9-SW
+West Gate            Central Street       SE
+```
+
+> **Tip**: For `[Metro:gate]` and `[Metro:signal]`, writing only line 1 automatically binds to the nearest unambiguous platform within search radius. Only fill lines 2-4 if two platforms are equidistant or you want to target a specific line/station/platform (for classic single-track `BOTH` platforms, leave line 4 blank or write `P1` instead of `+`/`-`).
 
 ### 2.1 Creating a Station / Platform (`[Metro]`)
 
@@ -302,7 +326,7 @@ Running `/metro` as a player opens the interactive management panel (when `gui.e
 | `metro.use` | `true` | Select destinations, spawn and ride Metro carts, and use gates. |
 | `metro.info` | `true` | Use `/metro list`, `/metro info`, and view line mode/speed. |
 | `metro.info.verbose` | `op` | View coordinates and routers via `/metro info <line> verbose`. |
-| `metro.create` | `op` | Create `[Metro]`, `[Metro:router]`, `[Metro:gate]`, and `[Metro:signal]` signs. |
+| `metro.create` | `op` | Create `[Metro]`, `[Metro:router]`, `[Metro:gate]`, `[Metro:door]`, and `[Metro:signal]` signs. |
 | `metro.create.free` | `op` | Waive optional creation fees and bypass line/station creation quotas (`creation.*`). |
 | `metro.destroy` | `op` | Physically break Metro signs (and bypass `integration.worldedit.protect: true`). |
 | `metro.line.edit.any` | `op` | Physically edit or destroy signs on any existing Metro line regardless of creator/manager ownership. |
@@ -483,7 +507,8 @@ Invalid values in `config.yml` automatically fall back to their defaults with a 
 | `psd.max-door-blocks` | `24` | Maximum connected glass/bar blocks in one sliding screen door (`1..128`). |
 | `psd.open-step-ticks` | `2` | Ticks between column waves during door open/close animations (`1..20`). |
 | `psd.close-delay-ticks` | `50` | Ticks after cart departure/clearing before closing doors and unpowering signals (`0..1200`). |
-| `psd.open-timeout-seconds` | `15` | Safety auto-close timeout in seconds for open screen doors (`1..300`). |
+| `psd.open-timeout-seconds` | `15` | Safety auto-close timeout in seconds for gate-opened screen doors (`1..300`). |
+| `psd.manual-door-close-seconds` | `5` | Seconds a manually opened `[Metro:door]` stays open before closing automatically (`1..300`). |
 | `psd.door-materials` | `GLASS`, `GLASS_PANE`, `*_STAINED_GLASS`, `*_STAINED_GLASS_PANE`, `TINTED_GLASS`, `IRON_BARS` | Wildcard whitelist of allowed screen door block materials. |
 
 ---
@@ -577,39 +602,57 @@ Set `fare.enabled: true` in `config.yml` to charge riders when spawning a Metro 
   - If cart spawning or `cart.auto-board` fails (for example due to region riding denial), Metro refunds the Vault money or returns the physical items automatically (dropping overflow at the player's feet only if their inventory is full).
   - Players with `metro.fare.free` ride for free without being charged.
 
-### 10.2 Platform Screen Doors (`[Metro:gate]`)
+### 10.2 Platform Screen Doors (`[Metro:gate]`) and Manual Release (`[Metro:door]`)
 
 Set `psd.enabled: true` in `config.yml` to build modern platform-side glass screen doors without touching your existing `[Metro]` signs above the rails:
 
 ```text
   [Platform Area]               [Glass Screen Door Wall]        [Track Area]
                             +------------------------------+
-   Rider -> [Metro:gate]    | Glass | Glass | Glass | Glass |    [Metro] sign
-            (on frame)      | Glass | Glass | Glass | Glass |    === Rail ===
-                            | Glass | Glass | Glass | Glass |    (cart spawns here)
-                            +------------------------------+
+   Rider -> [Metro:gate]    | Glass | Glass | Glass | Glass |   [Metro:door] (optional)
+            (platform side) | Glass | Glass | Glass | Glass |    [Metro] sign
+                            | Glass | Glass | Glass | Glass |    === Rail ===
+                            +------------------------------+     (cart spawns here)
 ```
 
 1. Keep your normal `[Metro]` platform sign above the rail.
 2. Build a flat, 1-block-thick glass/iron-bar doorway bounded by solid non-door frame blocks.
 3. Place a wall sign (or hanging sign on MC 1.20+) on the platform-side doorframe within `psd.gate-search-radius` (default `8` blocks) of the `[Metro]` sign:
 
+**Zero-config auto-binding (recommended):**
+
 ```text
 [Metro:gate]
-<LineName>
-<StationName or #index>
-[+ | - | P<n>]
 ```
 
-- **Line 4 is optional**: Leave it blank to auto-bind to the nearest platform of that station within `psd.gate-search-radius`, or write `+`, `-`, or `P<n>` to bind explicitly.
+Simply write `[Metro:gate]` on line 1 and leave lines 2-4 blank! Metro automatically binds to the strictly closest platform within `psd.gate-search-radius` (and still enforces line ownership). If other candidate platforms also exist within range, Metro still binds to the nearest one and prints a hint reminding you that lines 2-4 can be filled if a different platform was intended; if two platforms are at the exact same distance, Metro reports an ambiguity error and asks you to refine lines 2-4.
+
+**Optional explicit binding (when disambiguating nearby lines or platforms):**
+
+```text
+[Metro:gate]
+<LineName>               (optional)
+<StationName or #index>  (optional)
+[+ | - | P<n>]           (optional; leave blank or use P1 for classic BOTH platforms)
+```
+
 - **Door scanning**: Flood-fills connected blocks matching `psd.door-materials` strictly within a 1-block-thick vertical plane, strictly capped at `psd.max-door-blocks` (default `24`). The gate sign and its support block are always excluded so the sign can never detach.
 - **Controls & animation**:
   - **Right-click holding an item (not sneaking)**: Cycles the bound platform's destination and updates both the `[Metro]` sign and the `[Metro:gate]` sign (displaying the calculated fare when fares are enabled).
   - **Right-click empty hand OR sneaking**: Runs fare checks, spawns the cart under the `[Metro]` sign behind the glass, and **slides the glass door open from the center columns outward** (`block.iron_door.open`, zero item drops, zero CoreProtect pollution).
   - **Auto-open & auto-close**: Arriving carts automatically open linked screen doors; after departure or cart clearing, doors slide shut from outer columns toward the center after `psd.close-delay-ticks` (default `50` ticks / 2.5s), backed by a safety `psd.open-timeout-seconds` auto-close timer. Passing express carts never open the door.
+- **Manual / Emergency Door Release (`[Metro:door]`)**:
+  - To ensure players who linger on the track side are never trapped behind closed screen doors, place a wall or hanging sign on the track-side doorframe (touching the glass door or sharing the pillar behind `[Metro:gate]`) with just:
+
+```text
+[Metro:door]
+```
+
+  - Any player with `metro.use` can right-click `[Metro:door]` to manually **open** a closed door (automatically re-closing after `psd.manual-door-close-seconds`, default `5` seconds) or **close** an already open door immediately.
+  - Shares live door state cleanly with `[Metro:gate]`: if a train arrives while a door was opened manually, the door stays open until the train departs and then closes normally.
 - **Crash safety & anti-grief**:
   - Every door block's exact `BlockData` is persisted (`OpenDoorRecord`) **before** being cleared to air. Even after a hard `SIGKILL` crash while doors are open, Metro restores every door block automatically on next startup (even if `psd.enabled` was later toggled off).
-  - Block placement, mid-animation block breaking, pistons, explosions, and fluid flow are blocked inside open doorways. Breaking `[Metro:gate]` or its support block requires `metro.destroy` + region protection `DESTROY`.
+  - Block placement, mid-animation block breaking, pistons, explosions, and fluid flow are blocked inside open doorways. Breaking `[Metro:gate]`, `[Metro:door]`, or their support blocks requires `metro.destroy` + region protection `DESTROY`.
 
 ### 10.3 Pure-Redstone Signals (`[Metro:signal]`)
 
@@ -617,9 +660,9 @@ For builders who prefer custom vanilla redstone doors, arrival lamps, or note-bl
 
 ```text
 [Metro:signal]
-<LineName>
-<StationName or #index>
-[+ | - | P<n>]
+<LineName>               (optional - leave lines 2-4 blank to auto-bind nearest platform)
+<StationName or #index>  (optional)
+[+ | - | P<n>]           (optional)
 ```
 
 - When a Metro cart is **waiting** or **arrived (stopped)** at the bound platform, Metro flips the adjacent vanilla Lever to `ON` (`Powerable#setPowered(true)` with redstone physics updates).
