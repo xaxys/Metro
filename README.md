@@ -279,8 +279,9 @@ Running `/metro` as a player opens the interactive management panel (when `gui.e
   - `chest`: Forces the universal Chest GUI on every server version.
   - `dialog`: Prefers native Dialogs with automatic Chest GUI fallback when unavailable.
 - **Screens & controls**:
-  - **Line Browser**: Paginated line cards with mode, speed, effective fare, station/platform/router counts, `[Own]` / `[Mgr]` tags, and `Manageable` / `All` filter toggle.
-  - **Line Detail**: Per-control permission-gated controls for Mode (cycle or `SingleOption`), Speed (`-0.1`/`+0.1` or `NumberRange` slider), Fare (`-1`/`+1`/`Reset Default` or `Text` input + `Public`/`Private` toggle), Refresh Signs, paginated Stations view, Managers view (click-to-remove + online quick-add / `Text` input), and Remove Line -> 2-step `ConfirmRemove` confirmation screen.
+  - **Line Browser**: Paginated line cards with mode, speed, effective fare, station/platform/router counts, `[Own]` / `[Mgr]` tags, `Manageable` / `All` filter toggle, and (when `metro.config` is held) a **Plugin Settings** button.
+  - **Line Detail**: Per-control permission-gated controls for Mode (cycle or `SingleOption`), Speed (`-0.1`/`+0.1` or `NumberRange` slider), Fare (`-1`/`+1`/`Reset Default` or `Text` input), Transfer Creator (with OP-only `Server (Public)` transfer), Refresh Signs, paginated Stations view, Managers view (click-to-remove + online quick-add / `Text` input), and Remove Line -> 2-step `ConfirmRemove` confirmation screen.
+  - **Plugin Settings** (strictly gated by `metro.config`): Live 3-tab global config editor (**Fare**, **Cart & General**, **PSD & Creation**) showing live Vault availability and active payment mode; saving takes effect immediately in memory and updates `config.yml` atomically while preserving comments and formatting (no `/metro reload` required).
   - Every click and dialog submission re-validates permissions through `PermissionService` and cryptographically random per-player session nonces (in native Dialogs) or anti-dupe click/drag cancellation (in Chest GUI). Inspect the active backend via `/metro debug compat`.
 
 ### 4.2 Commands
@@ -294,7 +295,8 @@ Running `/metro` as a player opens the interactive management panel (when `gui.e
 | `/metro info <line> [verbose]` | Show all stations and platforms (`P1`, `P2`, ...) of `<line>` with their active destinations. Add `verbose` to show world coordinates and all routers (`R1`, `R2`, ...) with their rules. | `metro.info` (+ `metro.info.verbose` for `verbose`) |
 | `/metro mode <line> [normal\|loop\|oneway]` | View current mode, or change mode and refresh affected platform signs. | View: `metro.info` or line `mode` perm. Change: `metro.mode` / `metro.mode.<line>` / `metro.edit.<line>` / `metro.own.mode` (stakeholder) |
 | `/metro speed <line> [value]` | View current speed, or set cruising speed (`0.1` .. `cart.max-speed`). | View: `metro.info` or line `speed` perm. Change: `metro.speed` / `metro.speed.<line>` / `metro.edit.<line>` / `metro.own.speed` (stakeholder) |
-| `/metro fare <line> [price\|default\|public\|private]` | View or set a per-line fare override (plain decimal up to 4 decimal places), reset to `default`, or toggle `public`/`private` revenue mode. | View: `metro.info` or line `fare` perm. Price: `metro.fare` / `metro.fare.<line>` / `metro.edit.<line>` / stakeholder with `metro.own.fare` or `fare.allow-owner-pricing`. Public/private: creator/Residence-admin/global/per-line only (not trusted managers). |
+| `/metro fare <line> [price\|default]` | View or set a per-line fare override (plain decimal up to 4 decimal places) or reset to `default`. | View: `metro.info` or line `fare` perm. Price: `metro.fare` / `metro.fare.<line>` / `metro.edit.<line>` / stakeholder with `metro.own.fare` or `fare.allow-owner-pricing`. |
+| `/metro owner <line> [player\|server]` | View current line creator, transfer `creator` to another online/known-offline player or UUID, or (OP/admin) transfer to `server` (creatorless public line whose revenue always goes to the server) while keeping existing managers and admins unchanged. | View: `metro.info` or `owner` perm. Player transfer: `metro.owner` / `metro.owner.<line>` / `metro.edit.<line>` / current creator with `metro.own.owner`. Transfer to `server` or from `server`: `metro.owner` / `metro.owner.<line>` / `metro.edit.<line>` only. |
 | `/metro trust <line> <player>` | Add an online player, known offline player, or UUID as a trusted manager of `<line>`. | `metro.trust` / `metro.trust.<line>` / `metro.edit.<line>` / creator or Residence-delegated admin with `metro.own.trust` |
 | `/metro untrust <line> <player>` | Remove a trusted manager from `<line>`. | Same as `/metro trust` |
 | `/metro update [line] [verbose]` | Reconcile and refresh signs non-destructively. Omit `<line>` to update all lines; `/metro update verbose` updates all lines with per-sign details (unless a line is literally named `verbose`). | All lines: `metro.update`. Single line: `metro.update` / `metro.update.<line>` / `metro.edit.<line>` / `metro.own.update` |
@@ -302,6 +304,7 @@ Running `/metro` as a player opens the interactive management panel (when `gui.e
 | `/metro remove station <line> <station> [platform] [verbose]` | Remove a station (and all its platforms), or remove one specific `<platform>` (`P<n>`). Deleting the last station on a line also deletes the empty line and its routers. | `metro.remove` / `metro.remove.<line>` / `metro.edit.<line>` / `metro.own.remove` |
 | `/metro remove platform <line> <station> <platform> [verbose]` | Remove a specific platform (`P<n>`) from `<station>`. Refused if it is the station's last platform (use `remove station` instead). | `metro.remove` / `metro.remove.<line>` / `metro.edit.<line>` / `metro.own.remove` |
 | `/metro remove router <line> <router> [verbose]` | Remove a specific router (`R<n>`) from `<line>`. | `metro.remove` / `metro.remove.<line>` / `metro.edit.<line>` / `metro.own.remove` |
+| `/metro config [list [category]\|get <key>\|set <key> <value>]` | View or modify runtime-safe global plugin settings (fare mode, Vault/item switches, cart, PSD, creation, etc.) live in-game, syncing straight to `config.yml` without reloading. | `metro.config` |
 | `/metro reload` | Reload `config.yml` and `plugins/Metro/messages/*.yml` without overwriting admin files, refresh integrations, and update GUI mode live. | `metro.reload` |
 | `/metro debug [on\|off\|compat\|storage]` | Show/toggle live debug logging (`on`/`off`), inspect server compatibility adapters and active GUI backend (`compat`), or inspect storage backend and entity counts (`storage`). | `metro.reload` |
 
@@ -334,8 +337,9 @@ Running `/metro` as a player opens the interactive management panel (when `gui.e
 | `metro.remove` | `op` | Remove any line, station, platform, or router via `/metro remove`. |
 | `metro.speed` | `op` | Change the speed of any line. |
 | `metro.mode` | `op` | Change the mode of any line. |
-| `metro.fare` | `op` | Configure per-line fares and `public`/`private` status of any line (bypasses `fare.min-price`/`max-price`). |
+| `metro.fare` | `op` | Configure per-line fares of any line (bypasses `fare.min-price`/`max-price`). |
 | `metro.trust` | `op` | Add or remove trusted managers on any line via `/metro trust` / `/metro untrust`. |
+| `metro.owner` | `op` | Transfer the creator of any line (to a player or `server` public line) via `/metro owner` or the GUI panel while keeping existing managers and admins unchanged. |
 | `metro.update` | `op` | Update and reconcile any line (or all lines). |
 | `metro.speed.<lineName>` | `false` | Change the speed of `<lineName>` only (dynamic node, case-insensitive). |
 | `metro.mode.<lineName>` | `false` | Change the mode of `<lineName>` only (dynamic node, case-insensitive). |
@@ -347,9 +351,11 @@ Running `/metro` as a player opens the interactive management panel (when `gui.e
 | `metro.own.mode` | `false` | Change the mode of lines you created, manage, or hold Residence delegation for. |
 | `metro.own.fare` | `false` | Configure per-line fares on lines you created, manage, or hold Residence delegation for (also enabled globally by `fare.allow-owner-pricing: true`). |
 | `metro.own.trust` | `false` | Add or remove trusted managers on lines you created or hold Residence delegation for. |
+| `metro.own.owner` | `true` | Transfer the creator of lines you created to another player (trusted managers cannot transfer ownership). |
 | `metro.own.update` | `false` | Update and reconcile lines you created, manage, or hold Residence delegation for. |
 | `metro.own.remove` | `false` | Remove lines, stations, platforms, and routers on lines you created, manage, or hold Residence delegation for. |
 | `metro.fare.free` | `false` | Ride without paying boarding fares (when enabled). |
+| `metro.config` | `op` | View and modify global Metro settings live in-game via `/metro config` and the GUI Settings screen. |
 | `metro.reload` | `op` | Use `/metro reload` and `/metro debug`. |
 | `metro.admin` | `op` | Parent permission granting every node above. |
 
@@ -362,7 +368,7 @@ Running `/metro` as a player opens the interactive management panel (when `gui.e
 metro.admin  OR  metro.<action>  OR  metro.<action>.<lineName>  OR  metro.edit.<lineName>  OR  (stakeholder AND metro.own.<action>)
 ```
 
-Because line names cannot contain `.`, `*`, or spaces, `metro.<action>.<lineName>` is always a 3-segment node under the action namespace (and `metro.fare.<lineName>` explicitly excludes `free` so `metro.fare.free` can never grant management over a line named `free`). Trusted managers are also excluded from `trust`/`untrust` and `public`/`private` revenue toggling.
+Because line names cannot contain `.`, `*`, or spaces, `metro.<action>.<lineName>` is always a 3-segment node under the action namespace (and `metro.fare.<lineName>` explicitly excludes `free` so `metro.fare.free` can never grant management over a line named `free`). Trusted managers are also excluded from `trust`/`untrust` and `owner` transfers.
 
 ---
 
@@ -488,15 +494,17 @@ Invalid values in `config.yml` automatically fall back to their defaults with a 
 | `fare.mode` | `fixed` | Pricing mode: `fixed` (per ride) or `per-station` (price * stops). |
 | `fare.default-price` | `0.0` | Default fare amount (`0.0` = free). |
 | `fare.line-prices` | `{}` | Optional per-line price overrides (e.g. `Line1: 5.0`, `Shuttle: 0.0`). |
-| `fare.use-vault` | `true` | Charge via Vault economy when available; falls back to items otherwise. |
+| `fare.use-vault` | `true` | Enable Vault economy charging (preferred over physical items when both are `true`). |
+| `fare.use-item` | `false` | Enable physical item charging (used when `fare.use-vault: false`, or as fallback when Vault is unavailable). When `false` and Vault is absent/disabled, no physical item fallback occurs. |
 | `fare.revenue-mode` | `server` | Vault fare revenue destination: `server` (default) or `creator` (100% full-revenue payout to private-line creator, no tax). |
 | `fare.allow-owner-pricing` | `false` | Allow line creators and trusted managers to set per-line fares via `/metro fare` or the panel without `metro.fare`. |
 | `fare.min-price` | `0.0` | Minimum allowed per-line fare for non-admin pricing. |
 | `fare.max-price` | `0.0` | Maximum allowed per-line fare for non-admin pricing (`0.0` = unlimited). |
-| `fare.item.material` | `EMERALD` | Vanilla Bukkit material used when Vault is disabled or unavailable. |
+| `fare.item.material` | `EMERALD` | Vanilla Bukkit material used when physical item payment is active. |
 | `fare.item.amount` | `1` | Items charged per unit fare (`1..2304`). |
 | `creation.enabled` | `false` | Enable optional creation costs and player/line quotas (`creation.*`). |
-| `creation.use-vault` | `true` | Charge creation fees via Vault economy; falls back to `creation.item.*` otherwise. |
+| `creation.use-vault` | `true` | Enable Vault economy creation fees (preferred over physical items when both are `true`). |
+| `creation.use-item` | `false` | Enable physical item creation fees (`creation.item.*`). When `false` and Vault is absent/disabled, no item fallback occurs. |
 | `creation.cost.line` / `station` / `router` | `0.0` | Vault fees charged when creating a new line, adding a station, or placing a router. |
 | `creation.item.material` / `*-amount` | `EMERALD` / `0` | Item fallback material and quantities for creation fees (`0` = free). |
 | `creation.limits.max-lines-per-player` | `0` | Max lines a non-admin player may own (`0` = unlimited). |
@@ -593,11 +601,13 @@ Set `fare.enabled: true` in `config.yml` to charge riders when spawning a Metro 
   - `fare.mode: fixed`: Charges the line's price once per ride.
   - `fare.mode: per-station`: Charges `price * stops` travelled. On `LOOP` lines, `stops` follows the directed wrap-around hop count of the platform bound (`+` / `BOTH` forward, `-` backward).
 - **Global and per-line pricing**: Set `fare.default-price` globally, configure static overrides under `fare.line-prices`, or set live per-line overrides with `/metro fare <line> <price|default>` (or the `/metro` panel).
-- **Full-revenue creator payout (no tax)**: Set `fare.revenue-mode: creator` to pay **100%** of Vault boarding fares on private lines directly to the line creator (line creators ride their own lines for free). Lines marked `public` (`/metro fare <line> public`) or console-created lines send revenue to the server. Enable `fare.allow-owner-pricing: true` with `fare.min-price` / `fare.max-price` to let line owners set their own fares safely.
+- **Full-revenue creator payout (no tax)**: Set `fare.revenue-mode: creator` to pay **100%** of Vault boarding fares on player-owned lines directly to the line creator (line creators ride their own lines for free). Server/creatorless lines (created from console or transferred via `/metro owner <line> server`) are public lines whose revenue always goes to the server. Enable `fare.allow-owner-pricing: true` with `fare.min-price` / `fare.max-price` to let line owners set their own fares safely.
 - **Optional creation costs and quotas (`creation.*`)**: Set `creation.enabled: true` to charge Vault money or vanilla items when creating new lines, adding stations, or placing routers, and cap lines per player (`max-lines-per-player`) or stations per line (`max-stations-per-line`). Creation fees refund automatically if placement fails; players with `metro.create.free` or `metro.admin` are exempt.
-- **Payment priority (Vault -> physical item fallback)**:
-  1. If `fare.use-vault: true` and **Vault** is enabled with an active economy provider, Metro checks balance and withdraws currency via Vault.
-  2. If Vault is absent, disabled, or unavailable, Metro automatically falls back to exact vanilla stacks of `fare.item.material` (default `EMERALD`), charging `ceil(totalPrice * fare.item.amount)` items across multiple inventory slots. Renamed, enchanted, or custom-meta items are never consumed.
+- **Independent payment toggles (`fare.use-vault` & `fare.use-item`)**:
+  1. When `fare.use-vault: true` and **Vault** is enabled with an active economy provider, Metro prefers Vault (even if `fare.use-item: true`), checks balance, and withdraws currency via Vault.
+  2. When `fare.use-item: true` and Vault is disabled (`fare.use-vault: false`) or unavailable, Metro charges exact vanilla stacks of `fare.item.material` (default `EMERALD`), charging `ceil(totalPrice * fare.item.amount)` items across multiple inventory slots. Renamed, enchanted, or custom-meta items are never consumed.
+  3. When `fare.use-item: false` (default) and Vault is unavailable or disabled, Metro does **not** fall back to physical items — it logs a one-time warning and allows boarding free.
+  4. All of these switches (plus `fare.mode`, prices, cart, PSD, and creation toggles) can be changed live in-game via `/metro config` or the **Plugin Settings** panel (`metro.config`), taking effect immediately and syncing to `config.yml`.
 - **Automatic refunds & free pass**:
   - If cart spawning or `cart.auto-board` fails (for example due to region riding denial), Metro refunds the Vault money or returns the physical items automatically (dropping overflow at the player's feet only if their inventory is full).
   - Players with `metro.fare.free` ride for free without being charged.

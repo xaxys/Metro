@@ -279,8 +279,9 @@ SE
   - `chest`：在所有版本上强制使用通用箱子 GUI。
   - `dialog`：优先尝试原生 Dialog，不可用时自动回退箱子 GUI。
 - **界面与安全保障**：
-  - **线路列表**：分页展示模式、速度、生效票价、站点/站台/路由器数及 `[自有]`/`[协管]` 标识，支持在「可管理」与「全部线路」之间切换。
-  - **线路详情**：按 `PermissionService` 逐项控制交互权限，包括模式切换（循环或原生单选）、速度调整（`-0.1`/`+0.1` 或原生数值滑块）、票价配置（`-1`/`+1`/`恢复默认` 或原生文本框 + 公共/私人切换）、刷新告示牌、分页站点详情、协管管理（点击移除 + 在线玩家快捷添加或原生文本框添加），以及移除线路 -> 二次确认界面。
+  - **线路列表**：分页展示模式、速度、生效票价、站点/站台/路由器数及 `[自有]`/`[协管]` 标识，支持在「可管理」与「全部线路」之间切换；拥有 `metro.config` 权限时还会显示**插件全局设置**入口。
+  - **线路详情**：按 `PermissionService` 逐项控制交互权限，包括模式切换（循环或原生单选）、速度调整（`-0.1`/`+0.1` 或原生数值滑块）、票价配置（`-1`/`+1`/`恢复默认` 或原生文本框）、转移创建者（OP 可一键转为服务器公共线路）、刷新告示牌、分页站点详情、协管管理（点击移除 + 在线玩家快捷添加或原生文本框添加），以及移除线路 -> 二次确认界面。
+  - **插件全局设置**（仅对持有 `metro.config` 权限的玩家显示并可修改）：内置**计费设置**、**矿车与通用**、**屏蔽门与创建**三分页，实时显示 Vault 可用状态与当前生效支付方式；保存后立即生效并保留注释同步写回 `config.yml`，无需重载插件。
   - 每次点击与提交都会重新校验权限；原生 Dialog 附带每玩家随机加密会话 Nonce 防伪造包，箱子 GUI 全量拦截点击与拖拽事件杜绝刷物品。可通过 `/metro debug compat` 查看当前激活的 GUI 后端。
 
 ### 4.2 命令列表
@@ -294,7 +295,8 @@ SE
 | `/metro info <线路> [verbose]` | 查看线路的站点、站台（`P1`、`P2` ...）及当前目的地。加 `verbose` 可查看各站台坐标与全部路由器（`R1`、`R2` ...）及规则。 | `metro.info`（加 `verbose` 另需 `metro.info.verbose`） |
 | `/metro mode <线路> [normal\|loop\|oneway]` | 查看线路当前模式，或修改模式并自动刷新受影响的站台牌。 | 查看：`metro.info` 或对应 `mode` 权限；修改：`metro.mode` / `metro.mode.<线路>` / `metro.edit.<线路>` / `metro.own.mode`（线路归属方） |
 | `/metro speed <线路> [速度]` | 查看线路当前速度，或修改巡航速度（范围 `0.1` .. `cart.max-speed`）。 | 查看：`metro.info` 或对应 `speed` 权限；修改：`metro.speed` / `metro.speed.<线路>` / `metro.edit.<线路>` / `metro.own.speed`（线路归属方） |
-| `/metro fare <线路> [票价\|default\|public\|private]` | 查看或设置线路自定义票价（普通非负小数，最多 4 位小数）、恢复 `default` 默认票价，或切换 `public`/`private` 收益归属。 | 查看：`metro.info` 或 `fare` 权限；改价：`metro.fare` / `metro.fare.<线路>` / `metro.edit.<线路>` / 归属方持 `metro.own.fare` 或开启 `fare.allow-owner-pricing`；切换公/私仅限创建者、Residence 委派管理员或全局/单线权限（不含协管）。 |
+| `/metro fare <线路> [票价\|default]` | 查看或设置线路自定义票价（普通非负小数，最多 4 位小数）或恢复 `default` 默认票价。 | 查看：`metro.info` 或 `fare` 权限；改价：`metro.fare` / `metro.fare.<线路>` / `metro.edit.<线路>` / 归属方持 `metro.own.fare` 或开启 `fare.allow-owner-pricing`。 |
+| `/metro owner <线路> [玩家\|server]` | 查看线路当前创建者，将 `creator` 转移给指定玩家（在线、曾登录过的离线玩家或 UUID），或由 OP 转移为 `server`（无创建者即公共线路，车费始终归服务器），同时保持现有协管与管理员权限不变。 | 查看：`metro.info` 或 `owner` 权限；玩家互转：`metro.owner` / `metro.owner.<线路>` / `metro.edit.<线路>` / 当前创建者持 `metro.own.owner`；转给 `server` 或从 `server` 转出仅限 `metro.owner` / `metro.owner.<线路>` / `metro.edit.<线路>`。 |
 | `/metro trust <线路> <玩家>` | 将在线玩家、曾登录过的离线玩家或 UUID 添加为该线路协管。 | `metro.trust` / `metro.trust.<线路>` / `metro.edit.<线路>` / 创建者或 Residence 委派管理员持 `metro.own.trust` |
 | `/metro untrust <线路> <玩家>` | 从该线路移除指定协管玩家。 | 同 `/metro trust` |
 | `/metro update [线路] [verbose]` | 非破坏性地校验并刷新告示牌。省略 `<线路>` 更新全部线路；`/metro update verbose` 更新全部线路并输出明细（除非存在名为 `verbose` 的线路）。 | 全部线路：`metro.update`；单条线路：`metro.update` / `metro.update.<线路>` / `metro.edit.<线路>` / `metro.own.update` |
@@ -302,6 +304,7 @@ SE
 | `/metro remove station <线路> <站点> [站台] [verbose]` | 移除站点（及其全部站台），或附加 `<站台>`（`P<n>`）快捷移除单个站台。移除线路最后一个站点时会自动删除空线路及全部路由器。 | `metro.remove` / `metro.remove.<线路>` / `metro.edit.<线路>` / `metro.own.remove` |
 | `/metro remove platform <线路> <站点> <站台> [verbose]` | 移除指定站台（`P<n>`）。若该站台是站点最后一个站台，命令会拒绝执行并提示改用 `remove station`。 | `metro.remove` / `metro.remove.<线路>` / `metro.edit.<线路>` / `metro.own.remove` |
 | `/metro remove router <线路> <路由器> [verbose]` | 移除指定路由器（`R<n>`）。 | `metro.remove` / `metro.remove.<线路>` / `metro.edit.<线路>` / `metro.own.remove` |
+| `/metro config [list [分类]\|get <键>\|set <键> <值>]` | 游戏内实时查看或修改全局运行配置（计费模式、Vault/实物开关、矿车、屏蔽门、创建费用等），即时生效并保留注释同步写回 `config.yml`，无需重载。 | `metro.config` |
 | `/metro reload` | 重载 `config.yml` 和 `plugins/Metro/messages/*.yml`（不覆盖管理员文件）、同步第三方联动并热切换 GUI 模式。 | `metro.reload` |
 | `/metro debug [on\|off\|compat\|storage]` | 查看或开关实时调试日志（`on`/`off`），查看服务端兼容适配器与当前 GUI 后端诊断（`compat`），或查看当前存储后端与实体统计（`storage`）。 | `metro.reload` |
 
@@ -334,8 +337,9 @@ SE
 | `metro.remove` | `op` | 使用 `/metro remove` 移除任意线路、站点、站台或路由器。 |
 | `metro.speed` | `op` | 修改任意线路的速度。 |
 | `metro.mode` | `op` | 修改任意线路的模式。 |
-| `metro.fare` | `op` | 配置任意线路的自定义票价与公/私属性（不受 `fare.min-price`/`max-price` 限制）。 |
+| `metro.fare` | `op` | 配置任意线路的自定义票价（不受 `fare.min-price`/`max-price` 限制）。 |
 | `metro.trust` | `op` | 通过 `/metro trust` / `/metro untrust` 管理任意线路的协管列表。 |
+| `metro.owner` | `op` | 通过 `/metro owner` 或 GUI 面板转移任意线路的创建者（可转给玩家或 `server` 服务器公共线路，现有协管与管理员保持不变）。 |
 | `metro.update` | `op` | 校验并刷新任意线路（或全部线路）。 |
 | `metro.speed.<线路名>` | `false` | 仅修改指定 `<线路名>` 的速度（动态节点，不区分大小写）。 |
 | `metro.mode.<线路名>` | `false` | 仅修改指定 `<线路名>` 的模式（动态节点，不区分大小写）。 |
@@ -347,9 +351,11 @@ SE
 | `metro.own.mode` | `false` | 修改自己创建、协管或获 Residence 委派线路的模式。 |
 | `metro.own.fare` | `false` | 配置自己创建、协管或获 Residence 委派线路的票价（也可通过 `fare.allow-owner-pricing: true` 全局开放）。 |
 | `metro.own.trust` | `false` | 添加或移除自己创建或获 Residence 委派线路的协管玩家。 |
+| `metro.own.owner` | `true` | 将自己创建的线路的创建者转移给其他玩家（协管无法转移所有权）。 |
 | `metro.own.update` | `false` | 校验并刷新自己创建、协管或获 Residence 委派的线路。 |
 | `metro.own.remove` | `false` | 移除自己创建、协管或获 Residence 委派线路及其站点、站台和路由器。 |
 | `metro.fare.free` | `false` | 乘车免票（启用计费模块时生效）。 |
+| `metro.config` | `op` | 允许通过 `/metro config` 与 GUI 插件全局设置实时查看并修改全局配置。 |
 | `metro.reload` | `op` | 使用 `/metro reload` 与 `/metro debug`。 |
 | `metro.admin` | `op` | 管理员父权限，自动包含以上全部权限节点。 |
 
@@ -362,7 +368,7 @@ SE
 metro.admin  或  metro.<操作>  或  metro.<操作>.<线路名>  或  metro.edit.<线路名>  或  (线路归属方 且 metro.own.<操作>)
 ```
 
-由于线路名禁止包含 `.`、`*` 和空格，`metro.<操作>.<线路名>` 始终是 3 段节点（且 `metro.fare.<线路名>` 显式排除 `free`，避免与免票节点 `metro.fare.free` 冲突）。此外，协管玩家不能执行 `trust`/`untrust` 提权，也不能切换线路的 `public`/`private` 收益归属。
+由于线路名禁止包含 `.`、`*` 和空格，`metro.<操作>.<线路名>` 始终是 3 段节点（且 `metro.fare.<线路名>` 显式排除 `free`，避免与免票节点 `metro.fare.free` 冲突）。此外，协管玩家不能执行 `trust`/`untrust` 提权，也不能执行 `owner` 转移创建者。
 
 ---
 
@@ -488,15 +494,17 @@ v1.4.4 的 `[Metro:router]` 仅存在于世界告示牌中，**并未保存在 `
 | `fare.mode` | `fixed` | 计费模式：`fixed`（按次一口价）或 `per-station`（按经过站数计费）。 |
 | `fare.default-price` | `0.0` | 全局默认票价（`0.0` 表示免费）。 |
 | `fare.line-prices` | `{}` | 按线路覆盖票价（例如 `Line1: 5.0`、`Shuttle: 0.0`）。 |
-| `fare.use-vault` | `true` | 优先通过 Vault 经济扣费；不可用或关闭时自动回退为实物物品支付。 |
+| `fare.use-vault` | `true` | 启用 Vault 经济支付（与 `fare.use-item` 同时为 `true` 时优先使用 Vault）。 |
+| `fare.use-item` | `false` | 启用实物物品支付（关闭 `fare.use-vault` 时使用实物，或 Vault 不可用时作为回退）；设为 `false` 且无 Vault 时**不会**回退扣除实物。 |
 | `fare.revenue-mode` | `server` | Vault 车费收益去向：`server`（默认归服务器）或 `creator`（私人线路 100% 全额支付给创建者，零抽成）。 |
 | `fare.allow-owner-pricing` | `false` | 是否允许线路创建者与协管在无 `metro.fare` 时通过 `/metro fare` 或面板自助定价。 |
 | `fare.min-price` | `0.0` | 非管理员自定义线路票价的最低下限。 |
 | `fare.max-price` | `0.0` | 非管理员自定义线路票价的最高上限（`0.0` 表示不限制）。 |
-| `fare.item.material` | `EMERALD` | 实物回退模式下扣除的原版 Bukkit 物品材质名。 |
+| `fare.item.material` | `EMERALD` | 实物支付生效时扣除的原版 Bukkit 物品材质名。 |
 | `fare.item.amount` | `1` | 每单位票价对应的物品数量（`1..2304`）。 |
 | `creation.enabled` | `false` | 是否启用可选建线/建站/建路由费用与数量配额（`creation.*`）。 |
-| `creation.use-vault` | `true` | 优先使用 Vault 经济收取建造费用；不可用时回退 `creation.item.*`。 |
+| `creation.use-vault` | `true` | 启用 Vault 经济收取建造费用（与 `creation.use-item` 同时开启时 Vault 优先）。 |
+| `creation.use-item` | `false` | 启用实物物品收取建造费用（`creation.item.*`）；设为 `false` 且无 Vault 时不会回退扣除实物。 |
 | `creation.cost.line` / `station` / `router` | `0.0` | 新建线路、新增站点或放置路由器时的 Vault 费用（`0.0` 为免费）。 |
 | `creation.item.material` / `*-amount` | `EMERALD` / `0` | 建造费用实物回退的物品材质及数量（`0` 为免费）。 |
 | `creation.limits.max-lines-per-player` | `0` | 非管理员单人最多可拥有的线路数（`0` 为不限）。 |
@@ -593,11 +601,13 @@ Metro 会在 `CREATE`（创建地铁告示牌）、`DESTROY`（破坏地铁告�
   - `fare.mode: fixed`：按次收取线路一口价。
   - `fare.mode: per-station`：按 `单价 * 经过站数` 计费；在 `LOOP` 环线模式下，站数严格按对应站台方向（`+` / `BOTH` 顺向，`-` 逆向）的实际绕行站距计算。
 - **全局与分线票价**：通过 `fare.default-price` 设置全局票价、在 `fare.line-prices` 配置静态覆盖，或通过 `/metro fare <线路> <票价|default>`（及 `/metro` 面板）实时设置按线路独立票价。
-- **创建者全额车费收益（零抽成）**：设置 `fare.revenue-mode: creator` 后，私人线路的 Vault 车费将 **100%** 支付给线路创建者（创建者本人乘坐自有线路免票）；被标记为 `public`（`/metro fare <线路> public`）或控制台创建的线路车费归服务器所有。配合 `fare.allow-owner-pricing: true` 与 `fare.min-price` / `fare.max-price` 可安全开放线路自主定价。
+- **创建者全额车费收益（零抽成）**：设置 `fare.revenue-mode: creator` 后，有创建者的玩家线路的 Vault 车费将 **100%** 支付给当前创建者（创建者本人乘坐自有线路免票）；归属服务器/无创建者的线路（控制台创建，或由 OP 通过 `/metro owner <线路> server` 转移）即为公共线路，车费收益始终归服务器所有。配合 `fare.allow-owner-pricing: true` 与 `fare.min-price` / `fare.max-price` 可安全开放线路自主定价。
 - **可选建造费用与配额（`creation.*`）**：设置 `creation.enabled: true` 可为新建线路、新增站点与放置路由器配置 Vault 货币或原版物品费用，并限制单人线路数（`max-lines-per-player`）与单线站点数（`max-stations-per-line`）。放置失败时自动全额退费；持有 `metro.create.free` 或 `metro.admin` 自动免除。
-- **扣费优先级（Vault 优先 -> 实物自动回退）**：
-  1. 当 `fare.use-vault: true` 且服务端启用了 **Vault** 与经济插件时，校验余额并通过 Vault 扣除货币。
-  2. 若未安装 Vault、关闭 Vault 或经济提供者异常，自动回退为扣除玩家背包中的纯原版 `fare.item.material` 物品（默认 `EMERALD`），数量为 `ceil(总票价 * fare.item.amount)`，支持跨格多组扣除；带自定义命名、附魔或 Meta 的物品绝不会被误扣。
+- **独立支付方式开关（`fare.use-vault` 与 `fare.use-item`）**：
+  1. 当 `fare.use-vault: true` 且服务端启用了 **Vault** 与经济插件时，默认优先通过 Vault 校验余额并扣费（即使同时开启了 `fare.use-item: true`）。
+  2. 当 `fare.use-item: true` 且关闭了 Vault（`fare.use-vault: false`，即使服务端装了 Vault 也可强制走实物）或服务端未安装/经济不可用时，扣除玩家背包中的纯原版 `fare.item.material` 物品（默认 `EMERALD`），数量为 `ceil(总票价 * fare.item.amount)`，支持跨格多组扣除；带自定义命名、附魔或 Meta 的物品绝不会被误扣。
+  3. 当 `fare.use-item: false`（默认）且无可用 Vault 经济时，**绝不会**自动回退为扣除实物，而是打印一次提示日志并免费放行。
+  4. 以上所有开关及计费模式、票价、矿车、屏蔽门等配置均可在游戏内通过 `/metro config` 命令或 `/metro` 面板的**插件全局设置**实时修改（需 `metro.config` 权限），立即生效并同步写回 `config.yml`。
 - **自动退费与免票权限**：
   - 若因区域保护拦截乘车（如 `cart.auto-board: true` 上车受阻）或刷车异常导致发车失败，插件自动原额退回 Vault 余额或原版物品（背包已满时自动掉落在玩家脚下）。
   - 拥有 `metro.fare.free` 权限的玩家可免票通行。
