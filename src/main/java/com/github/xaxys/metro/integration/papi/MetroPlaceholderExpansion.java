@@ -22,7 +22,7 @@ public final class MetroPlaceholderExpansion extends PlaceholderExpansion {
     public static final String IDENTIFIER = "metro";
 
     private static final String DEFAULT_AUTHOR = "xaxys";
-    private static final String DEFAULT_VERSION = "2.0.2";
+    private static final String DEFAULT_VERSION = "2.0.3";
 
     private final String author;
     private final String version;
