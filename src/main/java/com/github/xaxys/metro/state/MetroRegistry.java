@@ -586,11 +586,12 @@ public final class MetroRegistry {
     }
 
     /**
-     * Pure: updates whether a line is marked public (revenue goes to server instead of creator).
+     * Pure: adds a manager UUID to a line's collaborator set.
      */
-    public MutationResult<MetroLine> planSetLinePublic(UUID lineId, boolean publicLine) {
+    public MutationResult<MetroLine> planAddLineManager(UUID lineId, UUID managerUuid) {
+        Objects.requireNonNull(managerUuid, "managerUuid");
         MetroLine line = requireLine(lineId);
-        MetroLine updated = line.withPublicLine(publicLine);
+        MetroLine updated = line.withAddedManager(managerUuid);
         if (updated == line) {
             return new MutationResult<MetroLine>(this, line, RegistryDelta.empty());
         }
@@ -601,14 +602,19 @@ public final class MetroRegistry {
     }
 
     /**
-     * Pure: adds a manager UUID to a line's collaborator set.
+     * Pure: transfers a line's creator UUID to {@code newCreatorUuid} (or {@code null} for a
+     * Server/public line) while preserving existing managers (removing only {@code newCreatorUuid}
+     * from {@code managers} if they were already listed as a manager so creator and manager sets
+     * stay disjoint).
      */
-    public MutationResult<MetroLine> planAddLineManager(UUID lineId, UUID managerUuid) {
-        Objects.requireNonNull(managerUuid, "managerUuid");
+    public MutationResult<MetroLine> planTransferLineCreator(UUID lineId, UUID newCreatorUuid) {
         MetroLine line = requireLine(lineId);
-        MetroLine updated = line.withAddedManager(managerUuid);
-        if (updated == line) {
+        if (Objects.equals(line.creatorUuid(), newCreatorUuid)) {
             return new MutationResult<MetroLine>(this, line, RegistryDelta.empty());
+        }
+        MetroLine updated = line.withCreator(newCreatorUuid);
+        if (newCreatorUuid != null && updated.isManager(newCreatorUuid)) {
+            updated = updated.withRemovedManager(newCreatorUuid);
         }
         StateBuilder builder = new StateBuilder(state);
         builder.putLine(updated);

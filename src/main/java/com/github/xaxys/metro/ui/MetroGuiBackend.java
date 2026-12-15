@@ -78,7 +78,11 @@ public interface MetroGuiBackend {
 
     void openManagers(Player player, PanelViewModel.ManagersView view, PanelActionDispatcher dispatcher);
 
+    void openTransferCreator(Player player, PanelViewModel.TransferCreatorView view, PanelActionDispatcher dispatcher);
+
     void openConfirmRemove(Player player, PanelViewModel.ConfirmRemoveView view, PanelActionDispatcher dispatcher);
+
+    void openSettings(Player player, PanelViewModel.SettingsView view, PanelActionDispatcher dispatcher);
 
     void close(Player player);
 

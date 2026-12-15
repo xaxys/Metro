@@ -236,6 +236,7 @@ public final class ConfigLoader {
         double defaultPrice = readDouble("fare.default-price", FareConfig.DEFAULT_PRICE, 0.0, 1_000_000_000.0);
         Map<String, Double> linePrices = readLinePrices("fare.line-prices", defaultPrice);
         boolean useVault = readBoolean("fare.use-vault", FareConfig.DEFAULT_USE_VAULT);
+        boolean useItem = readBoolean("fare.use-item", FareConfig.DEFAULT_USE_ITEM);
         String itemMaterial = readNonEmptyString("fare.item.material", FareConfig.DEFAULT_ITEM_MATERIAL)
                 .toUpperCase(Locale.ROOT);
         int itemAmount = readInt("fare.item.amount", FareConfig.DEFAULT_ITEM_AMOUNT, 1, 2304);
@@ -255,6 +256,7 @@ public final class ConfigLoader {
                 defaultPrice,
                 linePrices,
                 useVault,
+                useItem,
                 itemMaterial,
                 itemAmount,
                 revenueMode,
@@ -266,6 +268,7 @@ public final class ConfigLoader {
     private CreationConfig readCreation() {
         boolean enabled = readBoolean("creation.enabled", CreationConfig.DEFAULT_ENABLED);
         boolean useVault = readBoolean("creation.use-vault", CreationConfig.DEFAULT_USE_VAULT);
+        boolean useItem = readBoolean("creation.use-item", CreationConfig.DEFAULT_USE_ITEM);
         double lineCost = readDouble("creation.cost.line", CreationConfig.DEFAULT_LINE_COST, 0.0, 1_000_000_000.0);
         double stationCost = readDouble(
                 "creation.cost.station", CreationConfig.DEFAULT_STATION_COST, 0.0, 1_000_000_000.0);
@@ -286,6 +289,7 @@ public final class ConfigLoader {
         return new CreationConfig(
                 enabled,
                 useVault,
+                useItem,
                 lineCost,
                 stationCost,
                 routerCost,

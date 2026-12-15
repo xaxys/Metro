@@ -181,10 +181,7 @@ final class LineConfigCommandHandler {
             String sourceLabel = messages.format(
                     sender,
                     line.fareOverride() != null ? "command.fare.source-override" : "command.fare.source-default");
-            String typeLabel = messages.format(
-                    sender,
-                    line.publicLine() ? "command.fare.type-public" : "command.fare.type-private");
-            messages.send(sender, "command.fare.current", line.name(), priceText, sourceLabel, typeLabel);
+            messages.send(sender, "command.fare.current", line.name(), priceText, sourceLabel);
             return;
         }
 
@@ -197,19 +194,6 @@ final class LineConfigCommandHandler {
             return;
         }
         String rawArg = args.get(2);
-        if ("public".equalsIgnoreCase(rawArg) || "private".equalsIgnoreCase(rawArg)) {
-            if (!perms.canTogglePublic(sender, line)) {
-                messages.send(sender, "common.no-permission");
-                return;
-            }
-            boolean makePublic = "public".equalsIgnoreCase(rawArg);
-            OperationReport report = ctx.metroService().setLinePublic(sender, line.name(), makePublic);
-            if (report.success()) {
-                ctx.notifyLineFareChanged(line.id());
-            }
-            return;
-        }
-
         if (!perms.canConfigureFare(sender, line)) {
             messages.send(sender, "common.no-permission");
             return;
@@ -257,6 +241,95 @@ final class LineConfigCommandHandler {
         if (report.success()) {
             ctx.notifyLineFareChanged(line.id());
         }
+    }
+
+    void handleOwner(CommandSender sender, List<String> args) {
+        MessageService messages = ctx.messages();
+        PermissionService perms = ctx.permissions();
+        boolean eligible = perms.canInfo(sender)
+                || perms.canActOnAnyLine(sender, PermissionService.LineAction.OWNER, ctx.registry().lines())
+                || (args.size() >= 2 && hasPerLineMatch(sender, PermissionService.LineAction.OWNER, args.get(1)));
+        if (!eligible) {
+            messages.send(sender, "common.no-permission");
+            return;
+        }
+        if (args.size() < 2 || args.size() > 3) {
+            messages.send(sender, "command.usage.owner");
+            return;
+        }
+        String lineName = args.get(1);
+        MetroLine line = ctx.registry().lineByName(lineName);
+
+        if (args.size() == 2) {
+            if (line == null) {
+                if (!canInspectOrManage(sender, PermissionService.LineAction.OWNER, lineName)) {
+                    messages.send(sender, "common.no-permission");
+                    return;
+                }
+                messages.send(sender, "common.line-not-found", lineName);
+                return;
+            }
+            if (!perms.canViewLineConfig(sender, PermissionService.LineAction.OWNER, line)) {
+                messages.send(sender, "common.no-permission");
+                return;
+            }
+            String creatorLabel;
+            if (line.creatorUuid() != null) {
+                String resolved = ctx.players().nameForUuid(line.creatorUuid());
+                creatorLabel = (resolved != null && !resolved.isEmpty()) ? resolved : line.creatorUuid().toString();
+            } else {
+                creatorLabel = messages.format(sender, "ui.button.creator-none");
+            }
+            messages.send(
+                    sender,
+                    "command.owner.current",
+                    line.name(),
+                    creatorLabel,
+                    Integer.valueOf(line.managers().size()));
+            return;
+        }
+
+        if (line == null) {
+            if (!canMutateUnknownLine(sender, PermissionService.LineAction.OWNER, lineName)) {
+                messages.send(sender, "common.no-permission");
+                return;
+            }
+            messages.send(sender, "common.line-not-found", lineName);
+            return;
+        }
+
+        String targetArg = args.get(2);
+        if (isServerTarget(targetArg)) {
+            if (!perms.canTransferToServer(sender, line)) {
+                messages.send(sender, "common.no-permission");
+                return;
+            }
+            OperationReport report = ctx.metroService().transferLineCreator(sender, line.name(), null, null);
+            if (report.success()) {
+                ctx.notifyLineFareChanged(line.id());
+            }
+            return;
+        }
+
+        if (!perms.canTransferCreator(sender, line)) {
+            messages.send(sender, "common.no-permission");
+            return;
+        }
+
+        CommandContext.ResolvedPlayer resolved = resolveTargetPlayer(targetArg, line);
+        if (resolved == null) {
+            messages.send(sender, "command.trust.player-not-found", targetArg);
+            return;
+        }
+        OperationReport report = ctx.metroService().transferLineCreator(
+                sender, line.name(), resolved.uuid(), resolved.name());
+        if (report.success()) {
+            ctx.notifyLineFareChanged(line.id());
+        }
+    }
+
+    static boolean isServerTarget(String raw) {
+        return raw != null && ("server".equalsIgnoreCase(raw) || "none".equalsIgnoreCase(raw));
     }
 
     void handleTrust(CommandSender sender, List<String> args) {

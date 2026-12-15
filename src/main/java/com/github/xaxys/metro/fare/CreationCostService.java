@@ -142,8 +142,8 @@ public final class CreationCostService {
             }
         }
 
-        // 4. Physical item charge (when Vault disabled, money cost == 0, or Vault unavailable/failed).
-        if (itemAmount > 0) {
+        // 4. Physical item charge ONLY when creation.use-item is enabled (never silently falls back when false).
+        if (cfg.useItem() && itemAmount > 0) {
             return chargePhysicalItem(player, cfg.itemMaterial(), itemAmount);
         }
 

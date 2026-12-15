@@ -25,6 +25,7 @@ public final class MetroCommand implements TabExecutor {
     private final LineConfigCommandHandler lineConfigHandler;
     private final RemoveCommandHandler removeHandler;
     private final AdminCommandHandler adminHandler;
+    private final ConfigCommandHandler configHandler;
     private final Completions completions;
 
     public MetroCommand(CommandContext ctx) {
@@ -33,6 +34,7 @@ public final class MetroCommand implements TabExecutor {
         this.lineConfigHandler = new LineConfigCommandHandler(ctx);
         this.removeHandler = new RemoveCommandHandler(ctx);
         this.adminHandler = new AdminCommandHandler(ctx);
+        this.configHandler = new ConfigCommandHandler(ctx);
         this.completions = new Completions(ctx);
     }
 
@@ -79,6 +81,10 @@ public final class MetroCommand implements TabExecutor {
             lineConfigHandler.handleFare(sender, args);
             return true;
         }
+        if ("owner".equals(sub)) {
+            lineConfigHandler.handleOwner(sender, args);
+            return true;
+        }
         if ("trust".equals(sub)) {
             lineConfigHandler.handleTrust(sender, args);
             return true;
@@ -93,6 +99,10 @@ public final class MetroCommand implements TabExecutor {
         }
         if ("remove".equals(sub)) {
             removeHandler.handleRemove(sender, args);
+            return true;
+        }
+        if ("config".equals(sub)) {
+            configHandler.handleConfig(sender, args);
             return true;
         }
         if ("reload".equals(sub)) {
@@ -121,7 +131,9 @@ public final class MetroCommand implements TabExecutor {
         }
         Player player = (Player) sender;
         PermissionService perms = ctx.permissions();
-        if (perms.isAdmin(player) || perms.canManageAnyLine(player, ctx.registry().lines())) {
+        if (perms.isAdmin(player)
+                || perms.canConfigureGlobal(player)
+                || perms.canManageAnyLine(player, ctx.registry().lines())) {
             opener.openLineBrowser(player, true);
         } else if (perms.canInfo(player)) {
             opener.openLineBrowser(player, false);
@@ -138,7 +150,9 @@ public final class MetroCommand implements TabExecutor {
         }
         Player player = (Player) sender;
         PermissionService perms = ctx.permissions();
-        if (!perms.isAdmin(player) && !perms.canManageAnyLine(player, ctx.registry().lines())) {
+        if (!perms.isAdmin(player)
+                && !perms.canConfigureGlobal(player)
+                && !perms.canManageAnyLine(player, ctx.registry().lines())) {
             messages.send(sender, "common.no-permission");
             return;
         }

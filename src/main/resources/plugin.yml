@@ -10,7 +10,7 @@ softdepend: [PlaceholderAPI, WorldEdit, FastAsyncWorldEdit, WorldGuard, CoreProt
 commands:
   metro:
     description: Metro plugin command.
-    usage: /metro [admin|help|list|info|mode|speed|fare|trust|untrust|update|remove|reload|debug]
+    usage: /metro [admin|help|list|info|mode|speed|fare|owner|trust|untrust|update|remove|config|reload|debug]
 
 permissions:
   metro.use:
@@ -44,10 +44,13 @@ permissions:
     description: Allows you to change the mode of any metro line.
     default: op
   metro.fare:
-    description: Allows you to configure per-line fares and public/private status of any metro line.
+    description: Allows you to configure per-line fares of any metro line.
     default: op
   metro.trust:
     description: Allows you to manage trusted collaborators on any metro line.
+    default: op
+  metro.owner:
+    description: Allows you to transfer the creator of any metro line (to a player or to Server/public) while keeping admins and managers unchanged.
     default: op
   metro.update:
     description: Allows you to update and reconcile any metro line.
@@ -64,6 +67,9 @@ permissions:
   metro.own.trust:
     description: Allows you to add or remove trusted collaborators on metro lines you created.
     default: false
+  metro.own.owner:
+    description: Allows you to transfer the creator of metro lines you created to another player.
+    default: true
   metro.own.update:
     description: Allows you to update and reconcile metro lines you created or manage.
     default: false
@@ -73,6 +79,9 @@ permissions:
   metro.fare.free:
     description: Allows you to ride without paying a fare.
     default: false
+  metro.config:
+    description: Allows viewing and modifying global Metro settings live in-game via /metro config and the GUI panel.
+    default: op
   metro.reload:
     description: Allows you to use /metro reload and /metro debug.
     default: op
@@ -92,12 +101,15 @@ permissions:
       metro.mode: true
       metro.fare: true
       metro.trust: true
+      metro.owner: true
       metro.update: true
       metro.own.speed: true
       metro.own.mode: true
       metro.own.fare: true
       metro.own.trust: true
+      metro.own.owner: true
       metro.own.update: true
       metro.own.remove: true
       metro.fare.free: true
+      metro.config: true
       metro.reload: true

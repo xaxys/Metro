@@ -33,6 +33,7 @@ import com.github.xaxys.metro.compat.reflect.SelectionContext;
 import com.github.xaxys.metro.compat.reflect.SemanticVersion;
 import com.github.xaxys.metro.compat.reflect.ServerEnvironment;
 import com.github.xaxys.metro.compat.reflect.VersionedDispatcher;
+import com.github.xaxys.metro.config.ConfigService;
 import com.github.xaxys.metro.config.IntegrationConfig;
 import com.github.xaxys.metro.config.MetroConfig;
 import com.github.xaxys.metro.fare.CreationCostService;
@@ -105,6 +106,7 @@ public final class MetroPlugin extends JavaPlugin {
     private FareService fareService;
     private CreationCostService creationCostService;
     private PsdManager psdManager;
+    private ConfigService configService;
     private MetroPanelController panelController;
 
     @Override
@@ -289,6 +291,12 @@ public final class MetroPlugin extends JavaPlugin {
         CommandContext.PlayerLookup playerLookup = CommandContext.PlayerLookup.fromServer(getServer());
         Consumer<UUID> postLineRefresh = createPostLineRefreshAction();
         Consumer<UUID> postLineFareRefresh = createPostLineFareRefreshAction();
+        this.configService = new ConfigService(
+                configSupplier,
+                this::applyLiveConfig,
+                getDataFolder(),
+                this::getResource,
+                this.messages);
         ChestGuiBackend chestGuiBackend = new ChestGuiBackend(this.messages, getServer());
         this.panelController = new MetroPanelController(
                 this.registry,
@@ -299,8 +307,16 @@ public final class MetroPlugin extends JavaPlugin {
                 playerLookup,
                 selectionContext,
                 chestGuiBackend,
+                null,
                 postLineRefresh,
-                postLineFareRefresh);
+                postLineFareRefresh,
+                this.configService,
+                new BooleanSupplier() {
+                    @Override
+                    public boolean getAsBoolean() {
+                        return fareService != null && fareService.isVaultAvailable();
+                    }
+                });
         this.panelController.initialize(this);
         addReloadListener(new Consumer<MetroConfig>() {
             @Override
@@ -351,6 +367,7 @@ public final class MetroPlugin extends JavaPlugin {
         }
         this.fareService = null;
         this.creationCostService = null;
+        this.configService = null;
         HandlerList.unregisterAll(this);
         getServer().getScheduler().cancelTasks(this);
 
@@ -403,6 +420,21 @@ public final class MetroPlugin extends JavaPlugin {
         String plainSummary = ChatColor.stripColor(
                 this.messages.formatDefault("common.reloaded", activeDefault, Integer.valueOf(localeCount)));
         this.messages.log(Level.INFO, OperationReport.LOG_MUTATION_KEY, actorName, plainSummary);
+    }
+
+    /**
+     * Applies a newly validated {@link MetroConfig} snapshot in memory and notifies all registered
+     * runtime reload listeners immediately without requiring a manual {@code /metro reload}.
+     */
+    public void applyLiveConfig(MetroConfig nextConfig) {
+        if (nextConfig == null) {
+            return;
+        }
+        this.config = nextConfig;
+        this.debugEnabled = nextConfig.debug();
+        for (Consumer<MetroConfig> listener : reloadListeners) {
+            listener.accept(nextConfig);
+        }
     }
 
     public void addReloadListener(Consumer<MetroConfig> listener) {
@@ -520,6 +552,10 @@ public final class MetroPlugin extends JavaPlugin {
 
     public MetroPanelController panelController() {
         return panelController;
+    }
+
+    public ConfigService configService() {
+        return configService;
     }
 
     private Consumer<Set<BlockPos>> createWorldEditReconcileCallback() {
@@ -728,7 +764,8 @@ public final class MetroPlugin extends JavaPlugin {
                 postLineRefresh,
                 postLineFareRefresh,
                 playerLookup,
-                this.panelController);
+                this.panelController,
+                this.configService);
         MetroCommand executor = new MetroCommand(context);
         metroCmd.setExecutor(executor);
         metroCmd.setTabCompleter(executor);

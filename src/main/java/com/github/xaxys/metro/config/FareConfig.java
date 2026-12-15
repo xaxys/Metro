@@ -26,6 +26,7 @@ public final class FareConfig {
     public static final FareMode DEFAULT_MODE = FareMode.FIXED;
     public static final double DEFAULT_PRICE = 0.0;
     public static final boolean DEFAULT_USE_VAULT = true;
+    public static final boolean DEFAULT_USE_ITEM = false;
     public static final String DEFAULT_ITEM_MATERIAL = "EMERALD";
     public static final int DEFAULT_ITEM_AMOUNT = 1;
     public static final RevenueMode DEFAULT_REVENUE_MODE = RevenueMode.SERVER;
@@ -39,6 +40,7 @@ public final class FareConfig {
     private final Map<String, Double> linePrices;
     private final Map<String, Double> linePricesByKey;
     private final boolean useVault;
+    private final boolean useItem;
     private final String itemMaterial;
     private final int itemAmount;
     private final RevenueMode revenueMode;
@@ -60,6 +62,7 @@ public final class FareConfig {
                 defaultPrice,
                 linePrices,
                 useVault,
+                !useVault,
                 itemMaterial,
                 itemAmount,
                 DEFAULT_REVENUE_MODE,
@@ -80,6 +83,34 @@ public final class FareConfig {
             boolean allowOwnerPricing,
             double minPrice,
             double maxPrice) {
+        this(
+                enabled,
+                mode,
+                defaultPrice,
+                linePrices,
+                useVault,
+                !useVault,
+                itemMaterial,
+                itemAmount,
+                revenueMode,
+                allowOwnerPricing,
+                minPrice,
+                maxPrice);
+    }
+
+    public FareConfig(
+            boolean enabled,
+            FareMode mode,
+            double defaultPrice,
+            Map<String, Double> linePrices,
+            boolean useVault,
+            boolean useItem,
+            String itemMaterial,
+            int itemAmount,
+            RevenueMode revenueMode,
+            boolean allowOwnerPricing,
+            double minPrice,
+            double maxPrice) {
         this.enabled = enabled;
         this.mode = Objects.requireNonNull(mode, "mode");
         this.defaultPrice = defaultPrice;
@@ -92,6 +123,7 @@ public final class FareConfig {
         }
         this.linePricesByKey = Collections.unmodifiableMap(byKey);
         this.useVault = useVault;
+        this.useItem = useItem;
         this.itemMaterial = Objects.requireNonNull(itemMaterial, "itemMaterial");
         this.itemAmount = itemAmount;
         this.revenueMode = Objects.requireNonNull(revenueMode, "revenueMode");
@@ -107,6 +139,7 @@ public final class FareConfig {
                 DEFAULT_PRICE,
                 Collections.<String, Double>emptyMap(),
                 DEFAULT_USE_VAULT,
+                DEFAULT_USE_ITEM,
                 DEFAULT_ITEM_MATERIAL,
                 DEFAULT_ITEM_AMOUNT,
                 DEFAULT_REVENUE_MODE,
@@ -148,6 +181,10 @@ public final class FareConfig {
 
     public boolean useVault() {
         return useVault;
+    }
+
+    public boolean useItem() {
+        return useItem;
     }
 
     public String itemMaterial() {

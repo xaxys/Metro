@@ -228,7 +228,17 @@ class DialogBackendIsolationTest {
                 }
 
                 @Override
+                public void openTransferCreator(Player p, PanelViewModel.TransferCreatorView v, PanelActionDispatcher d) {
+                    throw new NoSuchMethodError("simulated 1.21.6 dialog mismatch");
+                }
+
+                @Override
                 public void openConfirmRemove(Player p, PanelViewModel.ConfirmRemoveView v, PanelActionDispatcher d) {
+                    throw new NoSuchMethodError("simulated 1.21.6 dialog mismatch");
+                }
+
+                @Override
+                public void openSettings(Player p, PanelViewModel.SettingsView v, PanelActionDispatcher d) {
                     throw new NoSuchMethodError("simulated 1.21.6 dialog mismatch");
                 }
 
@@ -313,8 +323,7 @@ class DialogBackendIsolationTest {
                         0.4,
                         ownerId,
                         i == 0 ? managers : Collections.<UUID>emptySet(),
-                        null,
-                        false);
+                        null);
                 seededLines.add(line);
                 if (i == 0) {
                     for (int s = 0; s < 15; s++) {
@@ -560,7 +569,19 @@ class DialogBackendIsolationTest {
         }
 
         @Override
+        public void openTransferCreator(Player p, PanelViewModel.TransferCreatorView v, PanelActionDispatcher d) {
+            openAttempts.incrementAndGet();
+            throw new ReflectException("ui.paper.show-dialog", new RuntimeException("simulated reflection failure"));
+        }
+
+        @Override
         public void openConfirmRemove(Player p, PanelViewModel.ConfirmRemoveView v, PanelActionDispatcher d) {
+            openAttempts.incrementAndGet();
+            throw new ReflectException("ui.paper.show-dialog", new RuntimeException("simulated reflection failure"));
+        }
+
+        @Override
+        public void openSettings(Player p, PanelViewModel.SettingsView v, PanelActionDispatcher d) {
             openAttempts.incrementAndGet();
             throw new ReflectException("ui.paper.show-dialog", new RuntimeException("simulated reflection failure"));
         }
@@ -592,7 +613,6 @@ class DialogBackendIsolationTest {
             String roleOwn = messages.format(locale, "command.list.tag-own");
             String modeNormal = messages.format(locale, "common.mode.normal");
             String fareSource = messages.format(locale, "command.fare.source-default");
-            String typePrivate = messages.format(locale, "command.fare.type-private");
             String boundForward = messages.format(locale, "common.bound.forward");
 
             // 1. Detail card renders as 4 concise lines, none overflowing BODY_WIDTH
@@ -605,7 +625,6 @@ class DialogBackendIsolationTest {
                     Double.valueOf(0.40),
                     "5.0",
                     fareSource,
-                    typePrivate,
                     "AlexBuilder",
                     Integer.valueOf(12),
                     Integer.valueOf(24),
@@ -631,6 +650,18 @@ class DialogBackendIsolationTest {
                         locale + " confirm-remove-body line too wide (" + estimatePixelWidth(line) + "px): " + line);
             }
 
+            // 2b. Transfer-creator body renders as 2 concise lines within BODY_WIDTH
+            List<String> transferLines = messages.lines(
+                    locale,
+                    "ui.dialog.transfer-creator-body",
+                    "AlexBuilder",
+                    Integer.valueOf(3));
+            assertEquals(2, transferLines.size(), locale + " transfer-creator-body must be 2 lines");
+            for (String line : transferLines) {
+                assertTrue(estimatePixelWidth(line) <= maxBodyLinePx,
+                        locale + " transfer-creator-body line too wide (" + estimatePixelWidth(line) + "px): " + line);
+            }
+
             // 3. Browser subtitles, managers header, and 1-platform station entry fit on 1 line
             String platformInline = messages.format(
                     locale, "ui.button.station-platform-inline", Integer.valueOf(1), boundForward, "E", "EastGate");
@@ -651,8 +682,9 @@ class DialogBackendIsolationTest {
                 "ui.dialog.input-mode",
                 "ui.dialog.input-speed",
                 "ui.dialog.input-fare",
-                "ui.dialog.input-public",
-                "ui.dialog.input-manager"
+                "ui.dialog.input-manager",
+                "ui.dialog.input-new-creator",
+                "ui.dialog.input-new-creator-admin"
             };
             for (String key : inputKeys) {
                 String label = messages.format(locale, key);
@@ -678,7 +710,16 @@ class DialogBackendIsolationTest {
                 messages.format(locale, "ui.button.managers-name", Integer.valueOf(3)),
                 messages.format(locale, "ui.button.remove-line-name"),
                 messages.format(locale, "ui.button.confirm-yes-name"),
-                messages.format(locale, "ui.button.confirm-no-name")
+                messages.format(locale, "ui.button.confirm-no-name"),
+                messages.format(locale, "ui.button.settings-name"),
+                messages.format(locale, "ui.button.transfer-creator-name"),
+                messages.format(locale, "ui.dialog.transfer-creator-submit"),
+                messages.format(locale, "ui.dialog.transfer-creator-server"),
+                messages.format(locale, "ui.dialog.transfer-creator-pick", "AlexBuilder"),
+                messages.format(locale, "ui.settings.save"),
+                messages.format(locale, "ui.settings.tab-active-format", messages.format(locale, "ui.settings.tab-fare")),
+                messages.format(locale, "ui.settings.tab-active-format", messages.format(locale, "ui.settings.tab-cart")),
+                messages.format(locale, "ui.settings.tab-active-format", messages.format(locale, "ui.settings.tab-psd"))
             };
             for (String btn : buttonTexts) {
                 assertTrue(estimatePixelWidth(btn) <= maxButtonTextPx,

@@ -205,14 +205,14 @@ class NameRulesAndEntityTest {
         UUID mgr1 = UUID.randomUUID();
         UUID mgr2 = UUID.randomUUID();
 
-        // 5-arg constructor defaults: player line -> private, console line -> public
+        // 5-arg constructor: player line -> isServerLine=false, console/server line -> isServerLine=true
         MetroLine playerLine = new MetroLine(lineId, "Red", LineMode.NORMAL, 0.4, owner);
         assertTrue(playerLine.managers().isEmpty());
         assertEquals(null, playerLine.fareOverride());
-        assertTrue(!playerLine.publicLine());
+        assertTrue(!playerLine.isServerLine());
 
         MetroLine consoleLine = new MetroLine(UUID.randomUUID(), "PublicLoop", LineMode.LOOP, 0.5, null);
-        assertTrue(consoleLine.publicLine());
+        assertTrue(consoleLine.isServerLine());
         assertTrue(consoleLine.managers().isEmpty());
         assertEquals(null, consoleLine.fareOverride());
 
@@ -235,8 +235,8 @@ class NameRulesAndEntityTest {
         assertTrue(oneMgr.isManager(mgr2));
 
         // Fare override normalization and non-negative invariant
-        MetroLine pricedA = oneMgr.withFareOverride(new java.math.BigDecimal("10.00")).withPublicLine(true);
-        MetroLine pricedB = oneMgr.withFareOverride(new java.math.BigDecimal("10")).withPublicLine(true);
+        MetroLine pricedA = oneMgr.withFareOverride(new java.math.BigDecimal("10.00"));
+        MetroLine pricedB = oneMgr.withFareOverride(new java.math.BigDecimal("10"));
         assertEquals(pricedA, pricedB);
         assertEquals(pricedA.hashCode(), pricedB.hashCode());
         assertEquals("10", pricedA.fareOverride().toPlainString());
@@ -244,11 +244,12 @@ class NameRulesAndEntityTest {
         assertThrows(IllegalArgumentException.class,
                 () -> oneMgr.withFareOverride(new java.math.BigDecimal("-0.01")));
 
-        // Existing copy methods preserve managers, fareOverride, and publicLine
+        // Existing copy methods preserve managers and fareOverride; null creator marks server line
         MetroLine mutated = pricedA.withName("Red2").withMode(LineMode.LOOP).withSpeed(1.2).withCreator(mgr1);
         assertEquals(pricedA.managers(), mutated.managers());
         assertEquals(pricedA.fareOverride(), mutated.fareOverride());
-        assertEquals(pricedA.publicLine(), mutated.publicLine());
+        assertTrue(!mutated.isServerLine());
+        assertTrue(mutated.withCreator(null).isServerLine());
 
         // Strict plain-decimal fare parsing and scale/exponent DoS guards
         assertEquals(new java.math.BigDecimal("0.0001"), MetroLine.parseFareOverride("0.0001"));

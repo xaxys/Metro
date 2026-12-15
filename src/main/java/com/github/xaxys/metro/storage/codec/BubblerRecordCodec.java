@@ -106,7 +106,6 @@ public final class BubblerRecordCodec implements RecordCodec {
             UUID creator = bb.getHasCreator() ? new UUID(bb.getCreatorMsb(), bb.getCreatorLsb()) : null;
             Set<UUID> managers = Collections.emptySet();
             BigDecimal fareOverride = null;
-            boolean publicLine = (creator == null);
             if (frame != null) {
                 TlvExtension managersExt = frame.findExtension(EXT_LINE_MANAGERS);
                 if (managersExt != null) {
@@ -117,11 +116,12 @@ public final class BubblerRecordCodec implements RecordCodec {
                     fareOverride = decodeFareOverride(fareExt.payloadUnsafe());
                 }
                 TlvExtension publicExt = frame.findExtension(EXT_LINE_PUBLIC_LINE);
-                if (publicExt != null) {
-                    publicLine = decodePublicLineFlag(publicExt.payloadUnsafe());
+                if (publicExt != null && decodePublicLineFlag(publicExt.payloadUnsafe())) {
+                    // Legacy v2.0.0-2.0.2 public lines normalize to server/creatorless lines.
+                    creator = null;
                 }
             }
-            return new MetroLine(id, bb.getName(), mode, bb.getSpeed(), creator, managers, fareOverride, publicLine);
+            return new MetroLine(id, bb.getName(), mode, bb.getSpeed(), creator, managers, fareOverride);
         } catch (StorageException e) {
             throw e;
         } catch (MetroException | IllegalArgumentException e) {
@@ -132,12 +132,11 @@ public final class BubblerRecordCodec implements RecordCodec {
     private static List<TlvExtension> mergeLineExtensions(MetroLine line, List<TlvExtension> extra) {
         boolean hasManagers = !line.managers().isEmpty();
         boolean hasFare = line.fareOverride() != null;
-        boolean hasNonDefaultPublic = line.publicLine() != (line.creatorUuid() == null);
         boolean hasExtra = extra != null && !extra.isEmpty();
-        if (!hasManagers && !hasFare && !hasNonDefaultPublic) {
+        if (!hasManagers && !hasFare) {
             return hasExtra ? extra : Collections.<TlvExtension>emptyList();
         }
-        int capacity = (hasManagers ? 1 : 0) + (hasFare ? 1 : 0) + (hasNonDefaultPublic ? 1 : 0)
+        int capacity = (hasManagers ? 1 : 0) + (hasFare ? 1 : 0)
                 + (hasExtra ? extra.size() : 0);
         List<TlvExtension> combined = new ArrayList<TlvExtension>(capacity);
         if (hasManagers) {
@@ -147,11 +146,6 @@ public final class BubblerRecordCodec implements RecordCodec {
             combined.add(TlvExtension.of(
                     EXT_LINE_FARE_OVERRIDE,
                     line.fareOverride().toPlainString().getBytes(StandardCharsets.UTF_8)));
-        }
-        if (hasNonDefaultPublic) {
-            combined.add(TlvExtension.of(
-                    EXT_LINE_PUBLIC_LINE,
-                    new byte[] {line.publicLine() ? (byte) 1 : (byte) 0}));
         }
         if (hasExtra) {
             combined.addAll(extra);

@@ -271,9 +271,10 @@ class FareServiceTest {
     }
 
     @Test
-    void vaultAbsentDoesNotTouchServicesManagerAndFallsBackToItem() {
+    void vaultAbsentDoesNotTouchServicesManagerAndFallsBackToItemWhenItemEnabled() {
         setFareConfig(new FareConfig(
-                true, FareConfig.FareMode.FIXED, 2.0, Collections.<String, Double>emptyMap(), true, "EMERALD", 1));
+                true, FareConfig.FareMode.FIXED, 2.0, Collections.<String, Double>emptyMap(),
+                true, true, "EMERALD", 1, FareConfig.RevenueMode.SERVER, false, 0.0, 0.0));
 
         Server server = mock(Server.class);
         PluginManager pm = mock(PluginManager.class);
@@ -283,6 +284,7 @@ class FareServiceTest {
         FareService service = new FareService(registry, configRef::get, messages, server);
         service.refreshVaultHook();
         assertFalse(service.isVaultActive());
+        assertFalse(service.isVaultAvailable());
         verify(server, never()).getServicesManager();
 
         PlayerStub rider = new PlayerStub("NoVault", false);
@@ -297,9 +299,10 @@ class FareServiceTest {
     }
 
     @Test
-    void vaultLinkageErrorDuringLoadFallsBackCleanlyToItem() {
+    void vaultLinkageErrorDuringLoadFallsBackCleanlyToItemWhenItemEnabled() {
         setFareConfig(new FareConfig(
-                true, FareConfig.FareMode.FIXED, 3.0, Collections.<String, Double>emptyMap(), true, "EMERALD", 1));
+                true, FareConfig.FareMode.FIXED, 3.0, Collections.<String, Double>emptyMap(),
+                true, true, "EMERALD", 1, FareConfig.RevenueMode.SERVER, false, 0.0, 0.0));
 
         // Simulate Vault plugin enabled while net.milkbowl.vault.economy.Economy is absent on test classpath
         Server server = mock(Server.class);
@@ -337,9 +340,10 @@ class FareServiceTest {
     }
 
     @Test
-    void vaultRuntimeLinkageErrorDisablesHookOnceAndFallsBackToItem() {
+    void vaultRuntimeLinkageErrorDisablesHookOnceAndFallsBackToItemWhenItemEnabled() {
         setFareConfig(new FareConfig(
-                true, FareConfig.FareMode.FIXED, 2.0, Collections.<String, Double>emptyMap(), true, "EMERALD", 1));
+                true, FareConfig.FareMode.FIXED, 2.0, Collections.<String, Double>emptyMap(),
+                true, true, "EMERALD", 1, FareConfig.RevenueMode.SERVER, false, 0.0, 0.0));
 
         AtomicInteger loadAttempts = new AtomicInteger();
         EconomyGateway brokenEconomy = new EconomyGateway() {
@@ -387,6 +391,60 @@ class FareServiceTest {
         assertTrue(second.allowed());
         assertEquals(1, rider.countMaterial(Material.EMERALD));
         assertEquals(1, loadAttempts.get());
+    }
+
+    @Test
+    void independentVaultAndItemSwitchesNeverFallbackUnexpectedly() {
+        PlayerStub rider = new PlayerStub("SwitchRider", false);
+        rider.setSlot(0, mockItem(Material.EMERALD, 10, false));
+
+        // 1. useVault=true, useItem=false, Vault ABSENT -> MUST NOT fall back to physical items!
+        setFareConfig(new FareConfig(
+                true, FareConfig.FareMode.FIXED, 3.0, Collections.<String, Double>emptyMap(),
+                true, false, "EMERALD", 1, FareConfig.RevenueMode.SERVER, false, 0.0, 0.0));
+        FareService noVaultSvc = new FareService(registry, configRef::get, messages, null, s -> null);
+        assertEquals("", noVaultSvc.formatFareSummary(null, line, stationA, platformA, stationC));
+        BoardingDecision d1 = noVaultSvc.beforeSpawn(rider.player, line, stationA, platformA, stationC);
+        assertTrue(d1.allowed());
+        assertEquals(10, rider.countMaterial(Material.EMERALD), "Must not touch emeralds when use-item=false");
+        // Second call still allows free and logs no-payment-method warning only ONCE
+        assertTrue(noVaultSvc.beforeSpawn(rider.player, line, stationA, platformA, stationC).allowed());
+        assertEquals(1L, loggedMessages.stream().filter(m -> m.contains("fare.use-item")).count());
+
+        // 2. useVault=false, useItem=true, Vault PRESENT -> skips Vault completely and charges items!
+        setFareConfig(new FareConfig(
+                true, FareConfig.FareMode.FIXED, 3.0, Collections.<String, Double>emptyMap(),
+                false, true, "EMERALD", 1, FareConfig.RevenueMode.SERVER, false, 0.0, 0.0));
+        FakeEconomy econ = new FakeEconomy(100.0);
+        FareService itemOnlySvc = new FareService(registry, configRef::get, messages, null, s -> econ);
+        assertTrue(itemOnlySvc.isVaultAvailable());
+        assertFalse(itemOnlySvc.isVaultActive());
+        assertEquals("3 Emerald", itemOnlySvc.formatFareSummary(null, line, stationA, platformA, stationC));
+        BoardingDecision d2 = itemOnlySvc.beforeSpawn(rider.player, line, stationA, platformA, stationC);
+        assertTrue(d2.allowed());
+        assertEquals(100.0, econ.balance, 1e-9, "Must not touch Vault when use-vault=false");
+        assertEquals(0, econ.withdrawCalls);
+        assertEquals(7, rider.countMaterial(Material.EMERALD));
+
+        // 3. useVault=true, useItem=true, Vault PRESENT -> Vault takes priority over items!
+        setFareConfig(new FareConfig(
+                true, FareConfig.FareMode.FIXED, 4.0, Collections.<String, Double>emptyMap(),
+                true, true, "EMERALD", 1, FareConfig.RevenueMode.SERVER, false, 0.0, 0.0));
+        assertEquals("$4.00", itemOnlySvc.formatFareSummary(null, line, stationA, platformA, stationC));
+        BoardingDecision d3 = itemOnlySvc.beforeSpawn(rider.player, line, stationA, platformA, stationC);
+        assertTrue(d3.allowed());
+        assertEquals(96.0, econ.balance, 1e-9);
+        assertEquals(7, rider.countMaterial(Material.EMERALD), "Vault priority must leave items untouched");
+
+        // 4. useVault=false, useItem=false, Vault PRESENT -> neither Vault nor items charged
+        setFareConfig(new FareConfig(
+                true, FareConfig.FareMode.FIXED, 4.0, Collections.<String, Double>emptyMap(),
+                false, false, "EMERALD", 1, FareConfig.RevenueMode.SERVER, false, 0.0, 0.0));
+        assertEquals("", itemOnlySvc.formatFareSummary(null, line, stationA, platformA, stationC));
+        BoardingDecision d4 = itemOnlySvc.beforeSpawn(rider.player, line, stationA, platformA, stationC);
+        assertTrue(d4.allowed());
+        assertEquals(96.0, econ.balance, 1e-9);
+        assertEquals(7, rider.countMaterial(Material.EMERALD));
     }
 
     @Test
@@ -503,7 +561,7 @@ class FareServiceTest {
         UUID creatorId = UUID.fromString("00000000-0000-0000-0000-000000000c01");
         MetroLine ownedLine = new MetroLine(
                 line.id(), "Line1", LineMode.NORMAL, 0.4, creatorId,
-                Collections.<UUID>emptySet(), new BigDecimal("7.5"), false);
+                Collections.<UUID>emptySet(), new BigDecimal("7.5"));
         registry.replaceAll(
                 Collections.singletonList(ownedLine),
                 Arrays.asList(stationA, stationB, stationC),
@@ -562,20 +620,21 @@ class FareServiceTest {
         assertEquals(12.5, econ.balanceOf(rider.player.getUniqueId()), 1e-9);
         assertEquals(107.5, econ.balanceOf(creatorId), 1e-9);
 
-        // 5. publicLine=true keeps revenue on server (creator receives $0, and creator pays normally!)
-        MetroLine publicOwned = ownedLine.withPublicLine(true);
+        // 5. Server/creatorless line (creatorUuid == null) keeps revenue on server (old creator receives $0 and pays normally!)
+        MetroLine serverOwned = ownedLine.withCreator(null);
+        assertTrue(serverOwned.isServerLine());
         registry.replaceAll(
-                Collections.singletonList(publicOwned),
+                Collections.singletonList(serverOwned),
                 Arrays.asList(stationA, stationB, stationC),
                 registry.allPlatforms(),
                 Collections.emptyList());
-        assertTrue(service.beforeSpawn(rider.player, publicOwned, stationA, platformA, stationC).allowed());
+        assertTrue(service.beforeSpawn(rider.player, serverOwned, stationA, platformA, stationC).allowed());
         assertEquals(5.0, econ.balanceOf(rider.player.getUniqueId()), 1e-9);
-        assertEquals(107.5, econ.balanceOf(creatorId), 1e-9, "Public line must not pay creator");
-        assertTrue(service.beforeSpawn(creatorOnline.player, publicOwned, stationA, platformA, stationC).allowed());
-        assertEquals(100.0, econ.balanceOf(creatorId), 1e-9, "Public line charges creator normally");
+        assertEquals(107.5, econ.balanceOf(creatorId), 1e-9, "Server line must not pay previous creator");
+        assertTrue(service.beforeSpawn(creatorOnline.player, serverOwned, stationA, platformA, stationC).allowed());
+        assertEquals(100.0, econ.balanceOf(creatorId), 1e-9, "Server line charges everyone normally");
 
-        // 6. SERVER revenue mode keeps revenue on server even when publicLine=false
+        // 6. SERVER revenue mode keeps revenue on server even on player-owned line
         setFareConfig(new FareConfig(
                 true, FareConfig.FareMode.FIXED, 2.0, Collections.<String, Double>emptyMap(),
                 true, "EMERALD", 1, FareConfig.RevenueMode.SERVER, false, 0.0, 0.0));
@@ -583,6 +642,32 @@ class FareServiceTest {
         assertTrue(service.beforeSpawn(rider.player, ownedLine, stationA, platformA, stationC).allowed());
         assertEquals(12.5, econ.balanceOf(rider.player.getUniqueId()), 1e-9);
         assertEquals(100.0, econ.balanceOf(creatorId), 1e-9);
+
+        // 7. Transferring creator from server -> player redirects CREATOR revenue to new creator,
+        //    and transferring back to server (null) returns revenue to server!
+        UUID newCreatorId = UUID.fromString("00000000-0000-0000-0000-000000000c99");
+        PlayerStub newCreator = new PlayerStub("NewOwner", false, newCreatorId);
+        when(newCreator.player.isOnline()).thenReturn(true);
+        when(newCreator.player.getPlayer()).thenReturn(newCreator.player);
+        econ.setBalance(newCreatorId, 50.0);
+        econ.setBalance(rider.player.getUniqueId(), 30.0);
+
+        setFareConfig(new FareConfig(
+                true, FareConfig.FareMode.FIXED, 2.0, Collections.<String, Double>emptyMap(),
+                true, false, "EMERALD", 1, FareConfig.RevenueMode.CREATOR, true, 0.0, 0.0));
+        MetroLine assignedFromServer = serverOwned.withCreator(newCreatorId);
+        FareService transferSvc = new FareService(
+                registry, configRef::get, messages, null, s -> econ,
+                id -> newCreatorId.equals(id) ? newCreator.player : (creatorId.equals(id) ? creatorOnline.player : null));
+        assertTrue(transferSvc.beforeSpawn(rider.player, assignedFromServer, stationA, platformA, stationC).allowed());
+        assertEquals(22.5, econ.balanceOf(rider.player.getUniqueId()), 1e-9);
+        assertEquals(57.5, econ.balanceOf(newCreatorId), 1e-9, "Assigned player creator must receive fare revenue");
+        assertEquals(100.0, econ.balanceOf(creatorId), 1e-9, "Old creator must receive nothing after transfer");
+
+        MetroLine backToServer = assignedFromServer.withCreator(null);
+        assertTrue(transferSvc.beforeSpawn(rider.player, backToServer, stationA, platformA, stationC).allowed());
+        assertEquals(15.0, econ.balanceOf(rider.player.getUniqueId()), 1e-9);
+        assertEquals(57.5, econ.balanceOf(newCreatorId), 1e-9, "Server line revenue must ALWAYS stay with server");
     }
 
     @Test
@@ -590,7 +675,7 @@ class FareServiceTest {
         UUID creatorId = UUID.fromString("00000000-0000-0000-0000-000000000c02");
         MetroLine ownedLine = new MetroLine(
                 line.id(), "Line1", LineMode.NORMAL, 0.4, creatorId,
-                Collections.<UUID>emptySet(), new BigDecimal("5"), false);
+                Collections.<UUID>emptySet(), new BigDecimal("5"));
         registry.replaceAll(
                 Collections.singletonList(ownedLine),
                 Arrays.asList(stationA, stationB, stationC),

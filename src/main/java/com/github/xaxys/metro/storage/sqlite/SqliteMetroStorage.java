@@ -246,9 +246,12 @@ public final class SqliteMetroStorage implements MetroStorage {
                     UUID creatorUuid = parseNullableUuid(rs.getString(5));
                     Set<UUID> managers = parseManagersColumn(rs.getString(6));
                     BigDecimal fareOverride = parseNullableBigDecimal(rs.getString(7));
-                    boolean publicLine = requireIntColumn(rs, 8) != 0;
+                    boolean legacyPublic = requireIntColumn(rs, 8) != 0;
+                    if (legacyPublic) {
+                        creatorUuid = null;
+                    }
                     result.add(new MetroLine(
-                            id, name, mode, speed, creatorUuid, managers, fareOverride, publicLine));
+                            id, name, mode, speed, creatorUuid, managers, fareOverride));
                 } catch (MetroException | IllegalArgumentException | NullPointerException e) {
                     throw new StorageException("storage.error.sqlite-corrupt-row", e, "metro_lines");
                 }
@@ -426,7 +429,7 @@ public final class SqliteMetroStorage implements MetroStorage {
     private void upsertLine(MetroLine line) throws SQLException {
         String managersCsv = formatManagersColumn(line.managers());
         String fareText = line.fareOverride() == null ? null : line.fareOverride().toPlainString();
-        int publicFlag = line.publicLine() ? 1 : 0;
+        int publicFlag = line.isServerLine() ? 1 : 0;
         int updated;
         try (PreparedStatement ps = connection.prepareStatement(SQL_UPDATE_LINE)) {
             ps.setString(1, line.name());

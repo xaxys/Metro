@@ -2,12 +2,15 @@ package com.github.xaxys.metro.ui;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.logging.Level;
@@ -20,6 +23,7 @@ import com.github.xaxys.metro.command.CommandContext;
 import com.github.xaxys.metro.command.PermissionService;
 import com.github.xaxys.metro.compat.reflect.SelectionContext;
 import com.github.xaxys.metro.compat.reflect.VersionedDispatcher;
+import com.github.xaxys.metro.config.ConfigService;
 import com.github.xaxys.metro.config.FareConfig;
 import com.github.xaxys.metro.config.GuiConfig;
 import com.github.xaxys.metro.config.MetroConfig;
@@ -50,8 +54,56 @@ public final class MetroPanelController implements CommandContext.PanelOpener, P
     public static final String INPUT_MODE = "mode";
     public static final String INPUT_SPEED = "speed";
     public static final String INPUT_FARE = "fare";
-    public static final String INPUT_PUBLIC = "public_line";
     public static final String INPUT_MANAGER = "manager_name";
+    public static final String INPUT_NEW_CREATOR = "new_creator";
+
+    private static final List<String> FARE_TAB_KEYS = Collections.unmodifiableList(Arrays.asList(
+            "fare.enabled",
+            "fare.mode",
+            "fare.use-vault",
+            "fare.use-item",
+            "fare.default-price",
+            "fare.item.material",
+            "fare.item.amount",
+            "fare.revenue-mode",
+            "fare.allow-owner-pricing",
+            "fare.min-price",
+            "fare.max-price"));
+
+    private static final List<String> CART_TAB_KEYS = Collections.unmodifiableList(Arrays.asList(
+            "cart.default-speed",
+            "cart.max-speed",
+            "cart.auto-board",
+            "cart.announce-mode",
+            "cart.idle-timeout-seconds",
+            "sign.wax-signs",
+            "debug"));
+
+    private static final List<String> PSD_TAB_KEYS = Collections.unmodifiableList(Arrays.asList(
+            "psd.enabled",
+            "psd.open-step-ticks",
+            "psd.close-delay-ticks",
+            "psd.open-timeout-seconds",
+            "psd.manual-door-close-seconds",
+            "creation.enabled",
+            "creation.use-vault",
+            "creation.use-item"));
+
+    /** Returns the ordered config keys belonging to {@code tab} in the global Settings panel. */
+    public static List<String> settingKeysForTab(PanelViewModel.SettingsTab tab) {
+        if (tab == PanelViewModel.SettingsTab.CART) {
+            return CART_TAB_KEYS;
+        }
+        if (tab == PanelViewModel.SettingsTab.PSD) {
+            return PSD_TAB_KEYS;
+        }
+        return FARE_TAB_KEYS;
+    }
+
+    /** Converts a dotted/hyphenated config key into a valid Minecraft Dialog input identifier ({@code [a-z0-9_]+}). */
+    public static String settingInputKey(String configKey) {
+        return configKey == null ? "" : configKey.replace('.', '_').replace('-', '_');
+    }
 
     private final MetroRegistry registry;
     private final MetroService metroService;
@@ -63,6 +115,8 @@ public final class MetroPanelController implements CommandContext.PanelOpener, P
     private final ChestGuiBackend chestBackend;
     private final Consumer<UUID> postLineRefreshAction;
     private final Consumer<UUID> postLineFareRefreshAction;
+    private final ConfigService configService;
+    private final BooleanSupplier vaultAvailableSupplier;
 
     private volatile Plugin plugin;
     private volatile GuiConfig.Mode activeMode;
@@ -91,7 +145,9 @@ public final class MetroPanelController implements CommandContext.PanelOpener, P
                 chestBackend,
                 null,
                 postLineRefreshAction,
-                postLineFareRefreshAction);
+                postLineFareRefreshAction,
+                null,
+                null);
     }
 
     public MetroPanelController(
@@ -106,6 +162,36 @@ public final class MetroPanelController implements CommandContext.PanelOpener, P
             VersionedDispatcher<MetroGuiBackend> customDispatcher,
             Consumer<UUID> postLineRefreshAction,
             Consumer<UUID> postLineFareRefreshAction) {
+        this(
+                registry,
+                metroService,
+                permissions,
+                messages,
+                configSupplier,
+                players,
+                selectionContext,
+                chestBackend,
+                customDispatcher,
+                postLineRefreshAction,
+                postLineFareRefreshAction,
+                null,
+                null);
+    }
+
+    public MetroPanelController(
+            MetroRegistry registry,
+            MetroService metroService,
+            PermissionService permissions,
+            MessageService messages,
+            Supplier<MetroConfig> configSupplier,
+            CommandContext.PlayerLookup players,
+            SelectionContext selectionContext,
+            ChestGuiBackend chestBackend,
+            VersionedDispatcher<MetroGuiBackend> customDispatcher,
+            Consumer<UUID> postLineRefreshAction,
+            Consumer<UUID> postLineFareRefreshAction,
+            ConfigService configService,
+            BooleanSupplier vaultAvailableSupplier) {
         this.registry = Objects.requireNonNull(registry, "registry");
         this.metroService = Objects.requireNonNull(metroService, "metroService");
         this.permissions = Objects.requireNonNull(permissions, "permissions");
@@ -116,6 +202,15 @@ public final class MetroPanelController implements CommandContext.PanelOpener, P
         this.chestBackend = Objects.requireNonNull(chestBackend, "chestBackend");
         this.postLineRefreshAction = postLineRefreshAction;
         this.postLineFareRefreshAction = postLineFareRefreshAction;
+        this.configService = configService;
+        this.vaultAvailableSupplier = vaultAvailableSupplier != null
+                ? vaultAvailableSupplier
+                : new BooleanSupplier() {
+                    @Override
+                    public boolean getAsBoolean() {
+                        return false;
+                    }
+                };
 
         MetroConfig initialConfig = configSupplier.get();
         this.activeMode = initialConfig != null ? initialConfig.gui().mode() : GuiConfig.DEFAULT_MODE;
@@ -219,7 +314,9 @@ public final class MetroPanelController implements CommandContext.PanelOpener, P
             return;
         }
         boolean canViewAll = permissions.canInfo(player) || permissions.isAdmin(player);
+        boolean canEditSettings = canEditSettings(player);
         boolean canManageAny = permissions.isAdmin(player)
+                || canEditSettings
                 || permissions.canManageAnyLine(player, registry.lines());
 
         boolean effectiveManageableOnly = manageableOnly;
@@ -251,6 +348,7 @@ public final class MetroPanelController implements CommandContext.PanelOpener, P
                     sourceLines,
                     finalManageableOnly,
                     canToggleFilter,
+                    canEditSettings,
                     requestedPage,
                     backend.browserPageSize());
             backend.openLineBrowser(player, view, this);
@@ -262,6 +360,7 @@ public final class MetroPanelController implements CommandContext.PanelOpener, P
             List<MetroLine> sourceLines,
             boolean manageableOnly,
             boolean canToggleFilter,
+            boolean canEditSettings,
             int requestedPage,
             int rawPageSize) {
         int pageSize = Math.max(1, rawPageSize);
@@ -285,9 +384,6 @@ public final class MetroPanelController implements CommandContext.PanelOpener, P
             String fareSource = messages.format(
                     player,
                     line.fareOverride() != null ? "command.fare.source-override" : "command.fare.source-default");
-            String typeLabel = messages.format(
-                    player,
-                    line.publicLine() ? "command.fare.type-public" : "command.fare.type-private");
             boolean manageable = permissions.canManageLine(player, line);
             pageItems.add(new PanelViewModel.LineSummary(
                     line.id(),
@@ -298,8 +394,6 @@ public final class MetroPanelController implements CommandContext.PanelOpener, P
                     line.speed(),
                     fareText,
                     fareSource,
-                    line.publicLine(),
-                    typeLabel,
                     stations.size(),
                     platformCount,
                     routerCount,
@@ -312,7 +406,8 @@ public final class MetroPanelController implements CommandContext.PanelOpener, P
                 page,
                 totalPages,
                 sourceLines.size(),
-                pageItems);
+                pageItems,
+                canEditSettings);
     }
 
     public void openLineDetail(Player player, UUID lineId, boolean returnManageableOnly, int returnPage) {
@@ -356,9 +451,6 @@ public final class MetroPanelController implements CommandContext.PanelOpener, P
         String fareSource = messages.format(
                 player,
                 line.fareOverride() != null ? "command.fare.source-override" : "command.fare.source-default");
-        String typeLabel = messages.format(
-                player,
-                line.publicLine() ? "command.fare.type-public" : "command.fare.type-private");
 
         PanelViewModel.LineDetailView view = new PanelViewModel.LineDetailView(
                 line.id(),
@@ -373,8 +465,6 @@ public final class MetroPanelController implements CommandContext.PanelOpener, P
                 line.fareOverride() != null ? line.fareOverride().toPlainString() : null,
                 fareText,
                 fareSource,
-                line.publicLine(),
-                typeLabel,
                 line.creatorUuid() != null,
                 stations.size(),
                 platformCount,
@@ -383,9 +473,9 @@ public final class MetroPanelController implements CommandContext.PanelOpener, P
                 permissions.can(player, PermissionService.LineAction.MODE, line),
                 permissions.can(player, PermissionService.LineAction.SPEED, line),
                 permissions.canConfigureFare(player, line),
-                permissions.canTogglePublic(player, line),
                 permissions.can(player, PermissionService.LineAction.UPDATE, line),
                 permissions.canManageTrust(player, line),
+                permissions.canTransferCreator(player, line),
                 permissions.can(player, PermissionService.LineAction.REMOVE, line),
                 returnManageableOnly,
                 returnPage);
@@ -524,6 +614,61 @@ public final class MetroPanelController implements CommandContext.PanelOpener, P
         });
     }
 
+    public void openTransferCreator(Player player, UUID lineId, boolean returnManageableOnly, int returnPage) {
+        if (player == null || lineId == null) {
+            return;
+        }
+        if (!isGuiEnabled()) {
+            messages.send(player, "ui.disabled");
+            return;
+        }
+        MetroLine line = registry.line(lineId);
+        if (line == null) {
+            messages.send(player, "common.line-not-found", lineId.toString());
+            openLineBrowser(player, returnManageableOnly, returnPage);
+            return;
+        }
+        if (!permissions.canTransferCreator(player, line)) {
+            messages.send(player, "common.no-permission");
+            return;
+        }
+
+        String creatorLabel;
+        if (line.creatorUuid() != null) {
+            String resolved = players.nameForUuid(line.creatorUuid());
+            creatorLabel = (resolved != null && !resolved.isEmpty()) ? resolved : line.creatorUuid().toString();
+        } else {
+            creatorLabel = messages.format(player, "ui.button.creator-none");
+        }
+
+        Map<UUID, PanelViewModel.PlayerEntry> candidateById = new LinkedHashMap<UUID, PanelViewModel.PlayerEntry>();
+        for (String name : players.onlinePlayerNames()) {
+            CommandContext.ResolvedPlayer resolved = players.findOnline(name);
+            if (resolved != null && !line.isCreator(resolved.uuid())) {
+                candidateById.put(resolved.uuid(), new PanelViewModel.PlayerEntry(resolved.uuid(), resolved.name()));
+            }
+        }
+        for (UUID managerId : line.managers()) {
+            if (!line.isCreator(managerId) && !candidateById.containsKey(managerId)) {
+                candidateById.put(managerId, new PanelViewModel.PlayerEntry(managerId, players.nameForUuid(managerId)));
+            }
+        }
+        List<PanelViewModel.PlayerEntry> candidates = new ArrayList<PanelViewModel.PlayerEntry>(candidateById.values());
+        Collections.sort(candidates, (a, b) -> String.CASE_INSENSITIVE_ORDER.compare(a.displayName(), b.displayName()));
+
+        PanelViewModel.TransferCreatorView view = new PanelViewModel.TransferCreatorView(
+                line.id(),
+                line.name(),
+                creatorLabel,
+                !line.isServerLine(),
+                permissions.canTransferToServer(player, line),
+                line.managers().size(),
+                candidates,
+                returnManageableOnly,
+                returnPage);
+        renderWithFallback(player, b -> b.openTransferCreator(player, view, this));
+    }
+
     private PanelViewModel.ManagersView buildManagersView(
             MetroLine line,
             List<PanelViewModel.PlayerEntry> allManagers,
@@ -587,6 +732,31 @@ public final class MetroPanelController implements CommandContext.PanelOpener, P
         renderWithFallback(player, b -> b.openConfirmRemove(player, view, this));
     }
 
+    public void openSettings(
+            Player player,
+            PanelViewModel.SettingsTab tab,
+            boolean returnManageableOnly,
+            int returnPage) {
+        if (player == null) {
+            return;
+        }
+        if (!isGuiEnabled()) {
+            messages.send(player, "ui.disabled");
+            return;
+        }
+        if (!canEditSettings(player)) {
+            messages.send(player, "common.no-permission");
+            return;
+        }
+        PanelViewModel.SettingsView view = new PanelViewModel.SettingsView(
+                currentConfig(),
+                vaultAvailableSupplier.getAsBoolean(),
+                tab == null ? PanelViewModel.SettingsTab.FARE : tab,
+                returnManageableOnly,
+                returnPage);
+        renderWithFallback(player, b -> b.openSettings(player, view, this));
+    }
+
     // -------------------------------------------------------------------------
     // Action dispatch (re-validates EVERY permission & invariant)
     // -------------------------------------------------------------------------
@@ -625,9 +795,6 @@ public final class MetroPanelController implements CommandContext.PanelOpener, P
             case RESET_FARE:
                 handleResetFare(player, action);
                 break;
-            case TOGGLE_PUBLIC:
-                handleTogglePublic(player, action);
-                break;
             case APPLY_DETAIL_FORM:
                 handleApplyDetailForm(player, action);
                 break;
@@ -649,11 +816,32 @@ public final class MetroPanelController implements CommandContext.PanelOpener, P
             case REMOVE_MANAGER:
                 handleRemoveManager(player, action);
                 break;
+            case OPEN_TRANSFER_CREATOR:
+                openTransferCreator(player, action.lineId(), action.flag(), action.returnPage());
+                break;
+            case TRANSFER_CREATOR_UUID:
+                handleTransferCreatorUuid(player, action);
+                break;
+            case TRANSFER_CREATOR_TEXT:
+                handleTransferCreatorText(player, action);
+                break;
+            case TRANSFER_CREATOR_SERVER:
+                handleTransferCreatorServer(player, action);
+                break;
             case REQUEST_REMOVE_LINE:
                 openConfirmRemove(player, action.lineId(), action.flag(), action.returnPage());
                 break;
             case CONFIRM_REMOVE_LINE:
                 handleConfirmRemoveLine(player, action);
+                break;
+            case OPEN_SETTINGS:
+                openSettings(player, action.settingsTab(), action.flag(), action.returnPage());
+                break;
+            case UPDATE_SETTING:
+                handleUpdateSetting(player, action);
+                break;
+            case APPLY_SETTINGS_FORM:
+                handleApplySettingsForm(player, action);
                 break;
             default:
                 break;
@@ -728,23 +916,6 @@ public final class MetroPanelController implements CommandContext.PanelOpener, P
             return;
         }
         OperationReport report = metroService.setLineFareOverride(player, line.name(), null);
-        if (report.success()) {
-            notifyLineFareChanged(line.id());
-        }
-        openLineDetail(player, line.id(), action.flag(), action.returnPage());
-    }
-
-    private void handleTogglePublic(Player player, PanelAction action) {
-        MetroLine line = requireExistingLine(player, action);
-        if (line == null) {
-            return;
-        }
-        if (!permissions.canTogglePublic(player, line)) {
-            messages.send(player, "common.no-permission");
-            return;
-        }
-        boolean targetPublic = !line.publicLine();
-        OperationReport report = metroService.setLinePublic(player, line.name(), targetPublic);
         if (report.success()) {
             notifyLineFareChanged(line.id());
         }
@@ -831,23 +1002,6 @@ public final class MetroPanelController implements CommandContext.PanelOpener, P
                 if (line == null) {
                     openLineBrowser(player, action.flag(), action.returnPage());
                     return;
-                }
-            }
-        }
-
-        // 4. Public / Private (Boolean)
-        if (values.containsKey(INPUT_PUBLIC)) {
-            Boolean parsedPublic = booleanValue(values.get(INPUT_PUBLIC));
-            if (parsedPublic != null && parsedPublic.booleanValue() != line.publicLine()) {
-                anyAttempted = true;
-                if (!permissions.canTogglePublic(player, line)) {
-                    messages.send(player, "common.no-permission");
-                } else {
-                    OperationReport report = metroService.setLinePublic(
-                            player, line.name(), parsedPublic.booleanValue());
-                    if (report.success()) {
-                        notifyLineFareChanged(line.id());
-                    }
                 }
             }
         }
@@ -940,6 +1094,114 @@ public final class MetroPanelController implements CommandContext.PanelOpener, P
         openManagers(player, line.id(), action.page(), action.flag(), action.returnPage());
     }
 
+    private void handleTransferCreatorUuid(Player player, PanelAction action) {
+        MetroLine line = requireExistingLine(player, action);
+        if (line == null) {
+            return;
+        }
+        if (!permissions.canTransferCreator(player, line)) {
+            messages.send(player, "common.no-permission");
+            return;
+        }
+        UUID targetId = action.targetPlayerId();
+        if (targetId != null) {
+            String targetName = action.textValue();
+            if (targetName == null || targetName.isEmpty()) {
+                targetName = players.nameForUuid(targetId);
+            }
+            OperationReport report = metroService.transferLineCreator(player, line.name(), targetId, targetName);
+            if (report.success()) {
+                notifyLineFareChanged(line.id());
+                openPostTransferScreen(player, line.id(), action.flag(), action.returnPage());
+                return;
+            }
+        }
+        openTransferCreator(player, line.id(), action.flag(), action.returnPage());
+    }
+
+    private void handleTransferCreatorText(Player player, PanelAction action) {
+        MetroLine line = requireExistingLine(player, action);
+        if (line == null) {
+            return;
+        }
+        if (!permissions.canTransferCreator(player, line)) {
+            messages.send(player, "common.no-permission");
+            return;
+        }
+        String rawTarget = stringValue(action.formValues().get(INPUT_NEW_CREATOR));
+        String trimmed = rawTarget == null ? "" : rawTarget.trim();
+        if (trimmed.isEmpty()) {
+            openTransferCreator(player, line.id(), action.flag(), action.returnPage());
+            return;
+        }
+        if ("server".equalsIgnoreCase(trimmed) || "none".equalsIgnoreCase(trimmed)) {
+            if (!permissions.canTransferToServer(player, line)) {
+                messages.send(player, "common.no-permission");
+                openTransferCreator(player, line.id(), action.flag(), action.returnPage());
+                return;
+            }
+            OperationReport report = metroService.transferLineCreator(player, line.name(), null, null);
+            if (report.success()) {
+                notifyLineFareChanged(line.id());
+                openPostTransferScreen(player, line.id(), action.flag(), action.returnPage());
+                return;
+            }
+            openTransferCreator(player, line.id(), action.flag(), action.returnPage());
+            return;
+        }
+        CommandContext.ResolvedPlayer resolved = resolveTargetPlayer(trimmed, line);
+        if (resolved == null) {
+            messages.send(player, "command.trust.player-not-found", trimmed);
+            openTransferCreator(player, line.id(), action.flag(), action.returnPage());
+            return;
+        }
+        OperationReport report = metroService.transferLineCreator(
+                player, line.name(), resolved.uuid(), resolved.name());
+        if (report.success()) {
+            notifyLineFareChanged(line.id());
+            openPostTransferScreen(player, line.id(), action.flag(), action.returnPage());
+            return;
+        }
+        openTransferCreator(player, line.id(), action.flag(), action.returnPage());
+    }
+
+    private void handleTransferCreatorServer(Player player, PanelAction action) {
+        MetroLine line = requireExistingLine(player, action);
+        if (line == null) {
+            return;
+        }
+        if (!permissions.canTransferToServer(player, line)) {
+            messages.send(player, "common.no-permission");
+            return;
+        }
+        OperationReport report = metroService.transferLineCreator(player, line.name(), null, null);
+        if (report.success()) {
+            notifyLineFareChanged(line.id());
+            openPostTransferScreen(player, line.id(), action.flag(), action.returnPage());
+            return;
+        }
+        openTransferCreator(player, line.id(), action.flag(), action.returnPage());
+    }
+
+    private void openPostTransferScreen(Player player, UUID lineId, boolean returnManageableOnly, int returnPage) {
+        MetroLine updated = registry.line(lineId);
+        if (updated != null && canInspectLine(player, updated)) {
+            openLineDetail(player, updated.id(), returnManageableOnly, returnPage);
+            return;
+        }
+        boolean canViewAll = permissions.canInfo(player) || permissions.isAdmin(player);
+        boolean canManageAny = permissions.isAdmin(player)
+                || canEditSettings(player)
+                || permissions.canManageAnyLine(player, registry.lines());
+        if (canManageAny) {
+            openLineBrowser(player, returnManageableOnly, returnPage);
+        } else if (canViewAll) {
+            openLineBrowser(player, false, 0);
+        } else {
+            closeForPlayer(player);
+        }
+    }
+
     private void handleConfirmRemoveLine(Player player, PanelAction action) {
         MetroLine line = requireExistingLine(player, action);
         if (line == null) {
@@ -961,6 +1223,63 @@ public final class MetroPanelController implements CommandContext.PanelOpener, P
         } else {
             closeForPlayer(player);
         }
+    }
+
+    private void handleUpdateSetting(Player player, PanelAction action) {
+        if (!canEditSettings(player)) {
+            messages.send(player, "common.no-permission");
+            return;
+        }
+        String key = action.textValue();
+        String newValue = action.secondaryText();
+        if (key != null && newValue != null) {
+            ConfigService.UpdateResult result = configService.setSingle(player, key, newValue);
+            if (!result.success()) {
+                messages.send(player, result.error());
+            } else if (!result.noChanges()) {
+                for (Map.Entry<String, String> entry : result.changedEntries().entrySet()) {
+                    messages.send(player, "command.config.updated", entry.getKey(), entry.getValue());
+                }
+            }
+        }
+        openSettings(player, action.settingsTab(), action.flag(), action.returnPage());
+    }
+
+    private void handleApplySettingsForm(Player player, PanelAction action) {
+        if (!canEditSettings(player)) {
+            messages.send(player, "common.no-permission");
+            return;
+        }
+        PanelViewModel.SettingsTab tab = action.settingsTab();
+        Map<String, Object> values = action.formValues();
+        Map<String, String> rawUpdates = new LinkedHashMap<String, String>();
+        for (String configKey : settingKeysForTab(tab)) {
+            String inputKey = settingInputKey(configKey);
+            Object raw = values.containsKey(inputKey) ? values.get(inputKey) : values.get(configKey);
+            if (raw != null) {
+                ConfigService.SettingDef def = ConfigService.findSettingDef(configKey);
+                if (def != null && def.type() == ConfigService.ValueType.BOOLEAN) {
+                    Boolean parsed = booleanValue(raw);
+                    rawUpdates.put(configKey, parsed != null ? String.valueOf(parsed) : String.valueOf(raw));
+                } else {
+                    rawUpdates.put(configKey, String.valueOf(raw));
+                }
+            }
+        }
+
+        ConfigService.UpdateResult result = configService.applyBatch(player, rawUpdates);
+        if (!result.success()) {
+            messages.send(player, result.error());
+        } else if (result.noChanges()) {
+            messages.send(player, "ui.settings.no-changes");
+        } else {
+            messages.send(player, "ui.settings.saved", Integer.valueOf(result.changedEntries().size()));
+        }
+        openSettings(player, tab, action.flag(), action.returnPage());
+    }
+
+    private boolean canEditSettings(Player player) {
+        return configService != null && player != null && permissions.canConfigureGlobal(player);
     }
 
     // -------------------------------------------------------------------------
@@ -994,9 +1313,21 @@ public final class MetroPanelController implements CommandContext.PanelOpener, P
     }
 
     private CommandContext.ResolvedPlayer resolveTargetPlayer(String trimmed) {
+        return resolveTargetPlayer(trimmed, null);
+    }
+
+    private CommandContext.ResolvedPlayer resolveTargetPlayer(String trimmed, MetroLine contextLine) {
         UUID parsedUuid = tryParseUuid(trimmed);
         if (parsedUuid != null) {
             return new CommandContext.ResolvedPlayer(parsedUuid, players.nameForUuid(parsedUuid));
+        }
+        if (contextLine != null) {
+            for (UUID managerId : contextLine.managers()) {
+                String known = players.nameForUuid(managerId);
+                if (known != null && known.equalsIgnoreCase(trimmed)) {
+                    return new CommandContext.ResolvedPlayer(managerId, known);
+                }
+            }
         }
         CommandContext.ResolvedPlayer online = players.findOnline(trimmed);
         if (online != null) {

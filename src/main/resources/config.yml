@@ -159,8 +159,11 @@ fare:
   # line-prices:
   #   Line1: 5.0
   line-prices: {}
-  # Charge through Vault economy when available; falls back to item payment otherwise.
+  # Charge through Vault economy when available (preferred over item payment when both are true).
   use-vault: true
+  # Enable physical item payment (used when use-vault is false, or as fallback when Vault is unavailable).
+  # When false and Vault is unavailable or disabled, no physical item fallback occurs.
+  use-item: false
   # Vault fare revenue destination: server (default) or creator (100% paid to line creator).
   revenue-mode: server
   # Allow line creators and trusted managers to set per-line fares via /metro fare without metro.fare.
@@ -179,8 +182,10 @@ fare:
 # ------------------------------------------------------------------------------
 creation:
   enabled: false
-  # Charge creation fees through Vault economy when available; falls back to item payment otherwise.
+  # Charge creation fees through Vault economy when available (preferred over item payment when both are true).
   use-vault: true
+  # Enable physical item creation fees (used when use-vault is false, or as fallback when Vault is unavailable).
+  use-item: false
   cost:
     # Vault fee for creating a new line, adding a new station, or placing a router (0.0 = free).
     line: 0.0

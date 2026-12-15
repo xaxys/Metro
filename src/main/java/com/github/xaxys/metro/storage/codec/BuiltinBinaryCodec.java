@@ -80,7 +80,7 @@ public final class BuiltinBinaryCodec implements RecordCodec {
                 out.writeBoolean(true);
                 writeString(out, fare.toPlainString());
             }
-            out.writeBoolean(line.publicLine());
+            out.writeBoolean(line.isServerLine());
             return baos.toByteArray();
         } catch (IOException e) {
             throw new StorageException("storage.error.codec-encode", e);
@@ -98,7 +98,6 @@ public final class BuiltinBinaryCodec implements RecordCodec {
             UUID creatorUuid = readNullableUuid(in);
             Set<UUID> managers = Collections.emptySet();
             BigDecimal fareOverride = null;
-            boolean publicLine = (creatorUuid == null);
             if (version >= SCHEMA_VERSION_V2) {
                 int managerCount = in.readInt();
                 if (managerCount < 0 || managerCount > MAX_MANAGERS) {
@@ -113,10 +112,13 @@ public final class BuiltinBinaryCodec implements RecordCodec {
                 if (in.readBoolean()) {
                     fareOverride = MetroLine.parseFareOverride(readString(in));
                 }
-                publicLine = in.readBoolean();
+                if (in.readBoolean()) {
+                    // Legacy v2.0.0-2.0.2 public lines normalize to server/creatorless lines.
+                    creatorUuid = null;
+                }
             }
             ensureFullyConsumed(in);
-            return new MetroLine(id, name, mode, speed, creatorUuid, managers, fareOverride, publicLine);
+            return new MetroLine(id, name, mode, speed, creatorUuid, managers, fareOverride);
         } catch (StorageException e) {
             throw e;
         } catch (IOException | MetroException | IllegalArgumentException e) {

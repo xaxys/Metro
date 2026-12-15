@@ -185,7 +185,7 @@ class FareCalculatorTest {
         // 1. Non-null line fareOverride overrides config line-prices
         MetroLine customPriced = new MetroLine(
                 UUID.randomUUID(), "Express", LineMode.NORMAL, 0.4, owner,
-                Collections.<UUID>emptySet(), new BigDecimal("0.1"), false);
+                Collections.<UUID>emptySet(), new BigDecimal("0.1"));
         List<MetroStation> stations = createStations(customPriced.id(), 4);
         assertEquals(0.1, FareCalculator.resolveUnitPrice(config, customPriced), 1e-12);
         FareQuote customQuote = FareCalculator.calculate(

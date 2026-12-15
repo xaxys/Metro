@@ -221,10 +221,35 @@ class CreationCostServiceTest {
 
         // Invalid material logs once and allows safely
         setCreationConfig(new CreationConfig(
-                true, false, 0.0, 0.0, 0.0, "NOT_A_MATERIAL", 5, 2, 1, 0, 0));
+                true, false, true, 0.0, 0.0, 0.0, "NOT_A_MATERIAL", 5, 2, 1, 0, 0));
         assertTrue(service.checkAndCharge(builder.player, CreationCostService.Kind.LINE, null).allowed());
         assertTrue(service.checkAndCharge(builder.player, CreationCostService.Kind.LINE, null).allowed());
         assertEquals(1L, logs.stream().filter(m -> m.contains("NOT_A_MATERIAL")).count());
+    }
+
+    @Test
+    void creationUseVaultAndUseItemSwitchesBehaveIndependently() {
+        PlayerStub builder = new PlayerStub("SwitchBuilder", BUILDER_ID, false, false);
+        builder.setSlot(0, mockItem(Material.EMERALD, 10, false));
+
+        // useVault=true, useItem=false, Vault ABSENT -> must NOT fall back to charging emeralds!
+        setCreationConfig(new CreationConfig(
+                true, true, false, 50.0, 20.0, 5.0, "EMERALD", 4, 2, 1, 0, 0));
+        CreationCostService noVault = new CreationCostService(
+                registry, configRef::get, permissions, messages, () -> null);
+        assertTrue(noVault.checkAndCharge(builder.player, CreationCostService.Kind.LINE, null).allowed());
+        assertEquals(10, builder.countMaterial(Material.EMERALD), "Must not charge emeralds when creation.use-item=false");
+
+        // useVault=false, useItem=true, Vault PRESENT -> must skip Vault and charge emeralds!
+        FakeEconomy econ = new FakeEconomy(500.0);
+        setCreationConfig(new CreationConfig(
+                true, false, true, 50.0, 20.0, 5.0, "EMERALD", 4, 2, 1, 0, 0));
+        CreationCostService itemOnly = new CreationCostService(
+                registry, configRef::get, permissions, messages, () -> econ);
+        assertTrue(itemOnly.checkAndCharge(builder.player, CreationCostService.Kind.LINE, null).allowed());
+        assertEquals(500.0, econ.balance, 1e-9);
+        assertEquals(0, econ.withdrawCalls);
+        assertEquals(6, builder.countMaterial(Material.EMERALD));
     }
 
     @Test

@@ -216,21 +216,21 @@ class SqliteBootstrapTest {
                     .filter(l -> l.id().equals(legacyLineId)).findFirst().orElseThrow(AssertionError::new);
 
             assertEquals(ownerId, loadedPlayer.creatorUuid());
-            assertFalse(loadedPlayer.publicLine(), "Player-created v1 line must default to publicLine=false");
+            assertFalse(loadedPlayer.isServerLine(), "Player-created v1 line must remain player-owned");
             assertTrue(loadedPlayer.managers().isEmpty());
             assertEquals(null, loadedPlayer.fareOverride());
 
             assertEquals(null, loadedLegacy.creatorUuid());
-            assertTrue(loadedLegacy.publicLine(), "Console/legacy v1 line (null creator) must upgrade to publicLine=true");
+            assertTrue(loadedLegacy.isServerLine(), "Console/legacy v1 line (null creator) must be server/public");
             assertTrue(loadedLegacy.managers().isEmpty());
             assertEquals(null, loadedLegacy.fareOverride());
 
-            // Update franchise fields and persist under schema v2.
+            // Update franchise fields and transfer to server (null creator), persisting under schema v2.
             Set<UUID> managers = new LinkedHashSet<UUID>(Collections.singletonList(managerId));
             MetroLine updated = loadedPlayer
                     .withManagers(managers)
                     .withFareOverride(new BigDecimal("4.75"))
-                    .withPublicLine(true);
+                    .withCreator(null);
             storage.apply(Collections.singletonList(StorageOp.putLine(updated)));
         }
 
@@ -242,7 +242,7 @@ class SqliteBootstrapTest {
                     .filter(l -> l.id().equals(playerLineId)).findFirst().orElseThrow(AssertionError::new);
             assertEquals(Collections.singleton(managerId), reloaded.managers());
             assertEquals(new BigDecimal("4.75"), reloaded.fareOverride());
-            assertTrue(reloaded.publicLine());
+            assertTrue(reloaded.isServerLine());
         }
     }
 }

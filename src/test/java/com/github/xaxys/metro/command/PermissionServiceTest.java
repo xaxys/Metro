@@ -149,7 +149,7 @@ class PermissionServiceTest {
 
         MetroLine red = new MetroLine(
                 UUID.randomUUID(), "Red", LineMode.NORMAL, 0.4, ALICE_ID,
-                Collections.singleton(BOB_ID), null, false);
+                Collections.singleton(BOB_ID), null);
         MetroLine blue = new MetroLine(UUID.randomUUID(), "Blue", LineMode.NORMAL, 0.4, daveId);
         List<MetroLine> allLines = Arrays.asList(red, blue);
 
@@ -233,7 +233,7 @@ class PermissionServiceTest {
     void ownerPricingFlagNegationAndFareFreeLineCollisionSafety() {
         MetroLine aliceLine = new MetroLine(
                 UUID.randomUUID(), "Express", LineMode.NORMAL, 0.4, ALICE_ID,
-                Collections.singleton(BOB_ID), null, false);
+                Collections.singleton(BOB_ID), null);
         MetroLine freeNamedLine = new MetroLine(UUID.randomUUID(), "free", LineMode.NORMAL, 0.4, BOB_ID);
 
         AtomicReference<MetroConfig> cfgRef = new AtomicReference<MetroConfig>(MetroConfig.defaults());
@@ -267,24 +267,74 @@ class PermissionServiceTest {
         assertTrue(p.canConfigureFare(bobManager, aliceLine));
         assertFalse(p.canConfigureFare(aliceNoPerm, freeNamedLine));
 
-        // canTogglePublic excludes trusted managers even when allow-owner-pricing=true or metro.own.fare is set!
-        Player bobManagerWithOwnFare = playerWithPerms(BOB_ID, PermissionService.OWN_FARE);
-        assertTrue(p.canTogglePublic(aliceNoPerm, aliceLine));
-        assertFalse(p.canTogglePublic(bobManager, aliceLine));
-        assertFalse(p.canTogglePublic(bobManagerWithOwnFare, aliceLine));
-
-        Player globalFareAdmin = playerWithPerms(UUID.randomUUID(), PermissionService.FARE);
-        Player perLineFareMod = playerWithPerms(UUID.randomUUID(), "metro.fare.express");
-        Player perLineEditMod = playerWithPerms(UUID.randomUUID(), "metro.edit.express");
-        assertTrue(p.canTogglePublic(globalFareAdmin, aliceLine));
-        assertTrue(p.canTogglePublic(perLineFareMod, aliceLine));
-        assertTrue(p.canTogglePublic(perLineEditMod, aliceLine));
-
         // Explicit negative node (-metro.own.fare) overrides allow-owner-pricing=true!
         Player negatedAlice = playerWithPerms(ALICE_ID);
         when(negatedAlice.isPermissionSet(PermissionService.OWN_FARE)).thenReturn(true);
         assertFalse(p.canConfigureFare(negatedAlice, aliceLine));
-        assertFalse(p.canTogglePublic(negatedAlice, aliceLine));
+    }
+
+    @Test
+    void transferCreatorPermissionExcludesManagersAndResidenceCoAdminsAndRestrictsServerTransfer() {
+        UUID charlieId = UUID.randomUUID();
+        MetroLine aliceLine = new MetroLine(
+                UUID.randomUUID(), "Express", LineMode.NORMAL, 0.4, ALICE_ID,
+                Collections.singleton(BOB_ID), null);
+        MetroLine serverLine = new MetroLine(
+                UUID.randomUUID(), "PublicExpress", LineMode.NORMAL, 0.4, null,
+                Collections.singleton(BOB_ID), null);
+        PermissionService p = new PermissionService(
+                () -> new com.github.xaxys.metro.service.ProtectionGateway() {
+                    @Override
+                    public boolean allows(Player player, Action action, org.bukkit.Location loc) {
+                        return true;
+                    }
+
+                    @Override
+                    public boolean canEnter(Player player, org.bukkit.Location loc) {
+                        return true;
+                    }
+
+                    @Override
+                    public boolean hasLineAdminDelegation(Player player, org.bukkit.Location loc) {
+                        return charlieId.equals(player.getUniqueId());
+                    }
+                },
+                line -> mock(org.bukkit.Location.class),
+                MetroConfig::defaults,
+                null);
+
+        Player admin = playerWithPerms(UUID.randomUUID(), PermissionService.ADMIN);
+        Player globalOwner = playerWithPerms(UUID.randomUUID(), PermissionService.OWNER);
+        Player perLineOwner = playerWithPerms(UUID.randomUUID(), "metro.owner.express");
+        Player perLineEdit = playerWithPerms(UUID.randomUUID(), "metro.edit.express");
+        Player creatorWithOwn = playerWithPerms(ALICE_ID, PermissionService.OWN_OWNER);
+        Player creatorWithoutOwn = playerWithPerms(ALICE_ID);
+        Player managerWithOwn = playerWithPerms(BOB_ID, PermissionService.OWN_OWNER);
+        Player residenceCoAdmin = playerWithPerms(charlieId, PermissionService.OWN_OWNER);
+
+        assertTrue(p.canTransferCreator(admin, aliceLine));
+        assertTrue(p.canTransferCreator(globalOwner, aliceLine));
+        assertTrue(p.canTransferCreator(perLineOwner, aliceLine));
+        assertTrue(p.canTransferCreator(perLineEdit, aliceLine));
+        assertTrue(p.canTransferCreator(creatorWithOwn, aliceLine));
+        assertFalse(p.canTransferCreator(creatorWithoutOwn, aliceLine));
+        assertFalse(p.canTransferCreator(managerWithOwn, aliceLine), "Trusted managers must never hijack creator");
+        assertFalse(p.canTransferCreator(residenceCoAdmin, aliceLine), "Residence co-admins must never hijack creator");
+
+        // Transferring to/from Server (public) is restricted to OP/admin/per-line owner/edit (NOT ordinary metro.own.owner)
+        assertTrue(p.canTransferToServer(admin, aliceLine));
+        assertTrue(p.canTransferToServer(globalOwner, aliceLine));
+        assertTrue(p.canTransferToServer(perLineOwner, aliceLine));
+        assertTrue(p.canTransferToServer(perLineEdit, aliceLine));
+        assertFalse(p.canTransferToServer(creatorWithOwn, aliceLine), "Non-OP creator cannot convert line into server line");
+        assertFalse(p.canTransferToServer(managerWithOwn, aliceLine));
+        assertFalse(p.canTransferToServer(residenceCoAdmin, aliceLine));
+
+        // Server line can only be reassigned by OP/admin/per-line owner/edit
+        assertTrue(p.canTransferCreator(admin, serverLine));
+        assertTrue(p.canTransferCreator(globalOwner, serverLine));
+        assertFalse(p.canTransferCreator(creatorWithOwn, serverLine));
+        assertFalse(p.canTransferCreator(managerWithOwn, serverLine));
     }
 
     private static Player playerWithPerms(UUID id, String... nodes) {

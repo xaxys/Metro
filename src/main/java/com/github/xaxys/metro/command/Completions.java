@@ -11,6 +11,7 @@ import java.util.UUID;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 
+import com.github.xaxys.metro.config.ConfigService;
 import com.github.xaxys.metro.model.MetroLine;
 import com.github.xaxys.metro.model.MetroPlatform;
 import com.github.xaxys.metro.model.MetroRouter;
@@ -32,6 +33,14 @@ public final class Completions {
             Arrays.asList("line", "station", "platform", "router"));
     private static final List<String> DEBUG_ARGS = Collections.unmodifiableList(
             Arrays.asList("on", "off", "compat", "storage"));
+    private static final List<String> CONFIG_ACTIONS = Collections.unmodifiableList(
+            Arrays.asList("list", "get", "set"));
+    private static final List<String> CONFIG_CATEGORIES = Collections.unmodifiableList(
+            Arrays.asList("fare", "cart", "psd", "creation", "general"));
+    private static final List<String> PRICE_PRESETS = Collections.unmodifiableList(
+            Arrays.asList("0.0", "1.0", "5.0", "10.0"));
+    private static final List<String> AMOUNT_PRESETS = Collections.unmodifiableList(
+            Arrays.asList("1", "2", "4", "8"));
     private static final double[] SPEED_PRESETS = {0.4, 0.8, 1.2, 1.6, 2.0};
 
     private final CommandContext ctx;
@@ -79,6 +88,9 @@ public final class Completions {
         if ("fare".equals(sub)) {
             return completeFare(sender, completed, idx, prefix);
         }
+        if ("owner".equals(sub)) {
+            return completeOwner(sender, completed, idx, prefix);
+        }
         if ("trust".equals(sub)) {
             return completeTrust(sender, completed, idx, prefix);
         }
@@ -90,6 +102,9 @@ public final class Completions {
         }
         if ("remove".equals(sub)) {
             return completeRemove(sender, completed, idx, parse);
+        }
+        if ("config".equals(sub)) {
+            return completeConfig(sender, completed, idx, prefix);
         }
         if ("debug".equals(sub)) {
             if (idx == 1 && ctx.permissions().canReload(sender)) {
@@ -107,7 +122,9 @@ public final class Completions {
         out.add("help");
         if (sender instanceof Player
                 && ctx.config().gui().enabled()
-                && (perms.isAdmin(sender) || perms.canManageAnyLine(sender, lines))) {
+                && (perms.isAdmin(sender)
+                        || perms.canConfigureGlobal(sender)
+                        || perms.canManageAnyLine(sender, lines))) {
             out.add("admin");
         }
         if (perms.canInfo(sender)) {
@@ -125,6 +142,9 @@ public final class Completions {
         if (perms.canInfo(sender) || perms.canActOnAnyLine(sender, PermissionService.LineAction.FARE, lines)) {
             out.add("fare");
         }
+        if (perms.canInfo(sender) || perms.canActOnAnyLine(sender, PermissionService.LineAction.OWNER, lines)) {
+            out.add("owner");
+        }
         if (perms.canActOnAnyLine(sender, PermissionService.LineAction.TRUST, lines)) {
             out.add("trust");
             out.add("untrust");
@@ -135,11 +155,89 @@ public final class Completions {
         if (perms.canActOnAnyLine(sender, PermissionService.LineAction.REMOVE, lines)) {
             out.add("remove");
         }
+        if (perms.canConfigureGlobal(sender)) {
+            out.add("config");
+        }
         if (perms.canReload(sender)) {
             out.add("reload");
             out.add("debug");
         }
         return out;
+    }
+
+    private List<String> completeConfig(CommandSender sender, List<String> completed, int idx, String prefix) {
+        if (!ctx.permissions().canConfigureGlobal(sender)) {
+            return Collections.emptyList();
+        }
+        if (idx == 1) {
+            return filterPrefix(CONFIG_ACTIONS, prefix);
+        }
+        String action = completed.get(1).toLowerCase(Locale.ROOT);
+        if ("list".equals(action)) {
+            if (idx == 2) {
+                return filterPrefix(CONFIG_CATEGORIES, prefix);
+            }
+            return Collections.emptyList();
+        }
+        if ("get".equals(action) || "set".equals(action)) {
+            if (idx == 2) {
+                List<ConfigService.SettingDef> defs = ConfigService.settingDefs();
+                List<String> keys = new ArrayList<String>(defs.size());
+                for (ConfigService.SettingDef def : defs) {
+                    keys.add(def.key());
+                }
+                return filterPrefix(keys, prefix);
+            }
+            if ("set".equals(action) && idx == 3) {
+                ConfigService.SettingDef def = ConfigService.findSettingDef(completed.get(2));
+                if (def == null) {
+                    return Collections.emptyList();
+                }
+                return filterPrefix(configValueSuggestions(def), prefix);
+            }
+        }
+        return Collections.emptyList();
+    }
+
+    private List<String> configValueSuggestions(ConfigService.SettingDef def) {
+        if (def.type() == ConfigService.ValueType.BOOLEAN
+                || def.type() == ConfigService.ValueType.ENUM
+                || def.type() == ConfigService.ValueType.MATERIAL) {
+            return def.allowedValues();
+        }
+        String key = def.key();
+        if ("fare.default-price".equals(key) || "fare.min-price".equals(key) || "fare.max-price".equals(key)) {
+            return PRICE_PRESETS;
+        }
+        if ("fare.item.amount".equals(key)) {
+            return AMOUNT_PRESETS;
+        }
+        if ("cart.default-speed".equals(key) || "cart.max-speed".equals(key)) {
+            double upper = "cart.default-speed".equals(key) ? ctx.config().cart().maxSpeed() : 10.0;
+            List<String> presets = new ArrayList<String>();
+            for (double value : SPEED_PRESETS) {
+                if (value <= upper) {
+                    presets.add(String.format(Locale.ROOT, "%.1f", Double.valueOf(value)));
+                }
+            }
+            return presets;
+        }
+        if ("cart.idle-timeout-seconds".equals(key)) {
+            return Arrays.asList("10", "15", "30", "60");
+        }
+        if ("psd.open-step-ticks".equals(key)) {
+            return Arrays.asList("1", "2", "4");
+        }
+        if ("psd.close-delay-ticks".equals(key)) {
+            return Arrays.asList("20", "40", "50", "100");
+        }
+        if ("psd.open-timeout-seconds".equals(key)) {
+            return Arrays.asList("10", "15", "30");
+        }
+        if ("psd.manual-door-close-seconds".equals(key)) {
+            return Arrays.asList("3", "5", "10", "15");
+        }
+        return Collections.emptyList();
     }
 
     private List<String> completeInfo(CommandSender sender, List<String> completed, int idx, String prefix) {
@@ -216,20 +314,48 @@ public final class Completions {
         }
         if (idx == 2) {
             MetroLine line = ctx.registry().lineByName(completed.get(1));
-            if (line != null) {
-                List<String> keywords = new ArrayList<String>(3);
-                if (perms.canConfigureFare(sender, line)) {
-                    keywords.add("default");
+            if (line != null && perms.canConfigureFare(sender, line)) {
+                return filterPrefix(Collections.singletonList("default"), prefix);
+            }
+        }
+        return Collections.emptyList();
+    }
+
+    private List<String> completeOwner(CommandSender sender, List<String> completed, int idx, String prefix) {
+        PermissionService perms = ctx.permissions();
+        if (idx == 1) {
+            List<String> candidates = new ArrayList<String>();
+            for (MetroLine line : ctx.registry().lines()) {
+                if (perms.canViewLineConfig(sender, PermissionService.LineAction.OWNER, line)) {
+                    candidates.add(line.name());
                 }
-                if (perms.canTogglePublic(sender, line)) {
-                    keywords.add("public");
-                    if (line.creatorUuid() != null) {
-                        keywords.add("private");
+            }
+            return filterPrefix(candidates, prefix);
+        }
+        if (idx == 2) {
+            MetroLine line = ctx.registry().lineByName(completed.get(1));
+            if (line != null && perms.canTransferCreator(sender, line)) {
+                List<String> candidates = new ArrayList<String>();
+                for (String playerName : ctx.players().onlinePlayerNames()) {
+                    CommandContext.ResolvedPlayer resolved = ctx.players().findOnline(playerName);
+                    if (resolved != null && !line.isCreator(resolved.uuid())) {
+                        candidates.add(playerName);
                     }
                 }
-                if (!keywords.isEmpty()) {
-                    return filterPrefix(keywords, prefix);
+                for (UUID managerId : line.managers()) {
+                    if (!line.isCreator(managerId)) {
+                        String mgrName = ctx.players().nameForUuid(managerId);
+                        if (mgrName != null && !mgrName.isEmpty() && !containsIgnoreCase(candidates, mgrName)) {
+                            candidates.add(mgrName);
+                        }
+                    }
                 }
+                Collections.sort(candidates, String.CASE_INSENSITIVE_ORDER);
+                if (perms.canTransferToServer(sender, line) && !line.isServerLine()
+                        && !containsIgnoreCase(candidates, "server")) {
+                    candidates.add(0, "server");
+                }
+                return filterPrefix(candidates, prefix);
             }
         }
         return Collections.emptyList();

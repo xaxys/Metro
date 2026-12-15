@@ -10,6 +10,7 @@ public final class CreationConfig {
 
     public static final boolean DEFAULT_ENABLED = false;
     public static final boolean DEFAULT_USE_VAULT = true;
+    public static final boolean DEFAULT_USE_ITEM = false;
     public static final double DEFAULT_LINE_COST = 0.0;
     public static final double DEFAULT_STATION_COST = 0.0;
     public static final double DEFAULT_ROUTER_COST = 0.0;
@@ -22,6 +23,7 @@ public final class CreationConfig {
 
     private final boolean enabled;
     private final boolean useVault;
+    private final boolean useItem;
     private final double lineCost;
     private final double stationCost;
     private final double routerCost;
@@ -44,8 +46,37 @@ public final class CreationConfig {
             int routerItemAmount,
             int maxLinesPerPlayer,
             int maxStationsPerLine) {
+        this(
+                enabled,
+                useVault,
+                !useVault,
+                lineCost,
+                stationCost,
+                routerCost,
+                itemMaterial,
+                lineItemAmount,
+                stationItemAmount,
+                routerItemAmount,
+                maxLinesPerPlayer,
+                maxStationsPerLine);
+    }
+
+    public CreationConfig(
+            boolean enabled,
+            boolean useVault,
+            boolean useItem,
+            double lineCost,
+            double stationCost,
+            double routerCost,
+            String itemMaterial,
+            int lineItemAmount,
+            int stationItemAmount,
+            int routerItemAmount,
+            int maxLinesPerPlayer,
+            int maxStationsPerLine) {
         this.enabled = enabled;
         this.useVault = useVault;
+        this.useItem = useItem;
         this.lineCost = lineCost;
         this.stationCost = stationCost;
         this.routerCost = routerCost;
@@ -61,6 +92,7 @@ public final class CreationConfig {
         return new CreationConfig(
                 DEFAULT_ENABLED,
                 DEFAULT_USE_VAULT,
+                DEFAULT_USE_ITEM,
                 DEFAULT_LINE_COST,
                 DEFAULT_STATION_COST,
                 DEFAULT_ROUTER_COST,
@@ -78,6 +110,10 @@ public final class CreationConfig {
 
     public boolean useVault() {
         return useVault;
+    }
+
+    public boolean useItem() {
+        return useItem;
     }
 
     public double lineCost() {

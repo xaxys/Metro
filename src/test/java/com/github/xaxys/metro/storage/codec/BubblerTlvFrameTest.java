@@ -670,34 +670,33 @@ class BubblerTlvFrameTest {
         MetroLine defaultConsole = new MetroLine(UUID.randomUUID(), "CompactConsole", LineMode.LOOP, 0.6d, null);
         assertFramedHeader(codec.encodeLine(defaultConsole), BubblerTlvFrame.ENTITY_LINE, 0);
 
-        // All 3 extensions active + unknown future extId=999
+        // Active extensions (managers + fareOverride) + unknown future extId=999
         Set<UUID> managers = new LinkedHashSet<UUID>(Arrays.asList(m1, m2));
         MetroLine rich = new MetroLine(
                 UUID.randomUUID(), "FranchiseTLV", LineMode.ONEWAY, 1.4d,
-                owner, managers, new BigDecimal("9.25"), true);
+                owner, managers, new BigDecimal("9.25"));
         byte[] richEncoded = codec.encodeLine(rich);
         BubblerTlvFrame richFrame = BubblerTlvFrame.decode(richEncoded, BubblerTlvFrame.ENTITY_LINE);
-        assertEquals(3, richFrame.extensionCount());
+        assertEquals(2, richFrame.extensionCount());
         assertEquals(32, richFrame.findExtension(BubblerRecordCodec.EXT_LINE_MANAGERS).payloadLength());
         assertEquals("9.25", new String(
                 richFrame.findExtensionPayload(BubblerRecordCodec.EXT_LINE_FARE_OVERRIDE),
                 StandardCharsets.UTF_8));
-        assertArrayEquals(new byte[] {1}, richFrame.findExtensionPayload(BubblerRecordCodec.EXT_LINE_PUBLIC_LINE));
         assertEquals(rich, codec.decodeLine(richEncoded));
 
         // Coexistence with future unknown extension
         byte[] richWithFuture = codec.encodeLine(
                 rich, Collections.singletonList(TlvExtension.of(999, new byte[] {42, 43})));
-        assertFramedHeader(richWithFuture, BubblerTlvFrame.ENTITY_LINE, 4);
+        assertFramedHeader(richWithFuture, BubblerTlvFrame.ENTITY_LINE, 3);
         assertEquals(rich, codec.decodeLine(richWithFuture));
 
-        // Console line explicitly set private -> 1 extension (extId=3, payload [0])
-        MetroLine privateConsole = defaultConsole.withPublicLine(false);
-        byte[] privBytes = codec.encodeLine(privateConsole);
-        BubblerTlvFrame privFrame = BubblerTlvFrame.decode(privBytes, BubblerTlvFrame.ENTITY_LINE);
-        assertEquals(1, privFrame.extensionCount());
-        assertArrayEquals(new byte[] {0}, privFrame.findExtensionPayload(BubblerRecordCodec.EXT_LINE_PUBLIC_LINE));
-        assertEquals(privateConsole, codec.decodeLine(privBytes));
+        // Legacy v2.0.0-2.0.2 frame with extId=3 (public_line=1) normalizes cleanly to Server/creatorless line
+        byte[] legacyPublicBytes = codec.encodeLine(
+                defaultPlayer,
+                Collections.singletonList(TlvExtension.of(BubblerRecordCodec.EXT_LINE_PUBLIC_LINE, new byte[] {1})));
+        MetroLine decodedLegacyPublic = codec.decodeLine(legacyPublicBytes);
+        assertEquals(defaultPlayer.withCreator(null), decodedLegacyPublic);
+        assertTrue(decodedLegacyPublic.isServerLine());
 
         // Corrupt known extension payloads must fail cleanly with storage.error.codec-decode
         byte[] badManagers = codec.encodeLine(

@@ -54,6 +54,7 @@ import com.github.xaxys.metro.compat.BlockCompat;
 import com.github.xaxys.metro.compat.CompatReport;
 import com.github.xaxys.metro.compat.LegacySignAccess;
 import com.github.xaxys.metro.compat.SignAccess;
+import com.github.xaxys.metro.config.ConfigService;
 import com.github.xaxys.metro.config.FareConfig;
 import com.github.xaxys.metro.config.MetroConfig;
 import com.github.xaxys.metro.i18n.CatalogLoader;
@@ -221,7 +222,9 @@ class MetroCommandAndCompletionsTest {
                 },
                 null,
                 fareRefreshLineIds::add,
-                playerLookup);
+                playerLookup,
+                null,
+                new ConfigService(configRef::get, configRef::set, null, null, messages));
 
         command = new MetroCommand(ctx);
         bukkitCmd = mock(Command.class);
@@ -452,7 +455,7 @@ class MetroCommandAndCompletionsTest {
 
         // Root subcommands filtered by permissions
         List<String> guestRoot = command.onTabComplete(guest.player, bukkitCmd, "metro", new String[] {""});
-        assertEquals(Arrays.asList("help", "list", "info", "mode", "speed", "fare"), guestRoot);
+        assertEquals(Arrays.asList("help", "list", "info", "mode", "speed", "fare", "owner"), guestRoot);
 
         List<String> ownerRoot = command.onTabComplete(owner.player, bukkitCmd, "metro", new String[] {""});
         assertTrue(ownerRoot.contains("help"));
@@ -580,7 +583,7 @@ class MetroCommandAndCompletionsTest {
         // Guest with metro.info can view fare, cannot mutate
         command.onCommand(guest.player, bukkitCmd, "metro", new String[] {"fare", "Red"});
         assertTrue(guest.joinedPlain().contains("5"));
-        assertTrue(guest.joinedPlain().contains("private"));
+        assertTrue(guest.joinedPlain().contains("config default"));
         guest.clear();
 
         command.onCommand(guest.player, bukkitCmd, "metro", new String[] {"fare", "Red", "6"});
@@ -611,36 +614,23 @@ class MetroCommandAndCompletionsTest {
         assertEquals(2, fareRefreshLineIds.size());
         admin.clear();
 
-        // Public / private / default toggles persist and trigger gate refresh
-        command.onCommand(owner.player, bukkitCmd, "metro", new String[] {"fare", "Red", "public"});
-        assertTrue(registry.lineByName("Red").publicLine());
-        command.onCommand(owner.player, bukkitCmd, "metro", new String[] {"fare", "Red", "private"});
-        assertFalse(registry.lineByName("Red").publicLine());
+        // Reset to default persists and triggers gate refresh
         command.onCommand(owner.player, bukkitCmd, "metro", new String[] {"fare", "Red", "default"});
         assertNull(registry.lineByName("Red").fareOverride());
-        assertEquals(5, fareRefreshLineIds.size());
+        assertEquals(3, fareRefreshLineIds.size());
 
-        // Tab completions for fare
+        // Tab completions for fare offer only "default" for permitted editors
         assertEquals(
-                Arrays.asList("default", "public", "private"),
+                Collections.singletonList("default"),
                 command.onTabComplete(owner.player, bukkitCmd, "metro", new String[] {"fare", "Red", ""}));
         assertEquals(
                 Collections.emptyList(),
                 command.onTabComplete(guest.player, bukkitCmd, "metro", new String[] {"fare", "Red", ""}));
 
-        // Trusted manager can edit numeric price & default, but MUST NOT toggle public/private!
+        // Trusted manager can edit numeric price & default
         UUID mgrId = UUID.fromString("00000000-0000-0000-0000-0000000000m9".replace('m', '9'));
         TestSender manager = new TestSender("Manager", mgrId, PermissionService.INFO, PermissionService.OWN_FARE);
         metroService.addLineManager(owner.player, "Red", mgrId, "Manager");
-
-        command.onCommand(manager.player, bukkitCmd, "metro", new String[] {"fare", "Red", "public"});
-        assertTrue(manager.joinedPlain().contains("do not have permission"));
-        assertFalse(registry.lineByName("Red").publicLine());
-        manager.clear();
-
-        command.onCommand(manager.player, bukkitCmd, "metro", new String[] {"fare", "Red", "private"});
-        assertTrue(manager.joinedPlain().contains("do not have permission"));
-        manager.clear();
 
         assertEquals(
                 Collections.singletonList("default"),
@@ -650,19 +640,13 @@ class MetroCommandAndCompletionsTest {
         assertEquals(0, new BigDecimal("7.25").compareTo(registry.lineByName("Red").fareOverride()));
         manager.clear();
 
-        // Creatorless (console) line CANNOT be marked private, and omits "private" from tab completions!
+        // Console-created line starts as a Server (Public) line (creatorUuid == null)
         placeSignWithRail(pos(90, 65, 90));
         metroService.createOrAttachPlatform(
                 null, pos(90, 65, 90), Direction.SOUTH, "ConsoleLine", 0, Direction.EAST, PlatformBound.BOTH, "Hub");
-        assertTrue(registry.lineByName("ConsoleLine").publicLine());
-        int refreshesBefore = fareRefreshLineIds.size();
-        admin.clear();
-        command.onCommand(admin.player, bukkitCmd, "metro", new String[] {"fare", "ConsoleLine", "private"});
-        assertTrue(admin.joinedPlain().contains("has no creator"));
-        assertTrue(registry.lineByName("ConsoleLine").publicLine());
-        assertEquals(refreshesBefore, fareRefreshLineIds.size());
+        assertTrue(registry.lineByName("ConsoleLine").isServerLine());
         assertEquals(
-                Arrays.asList("default", "public"),
+                Collections.singletonList("default"),
                 command.onTabComplete(admin.player, bukkitCmd, "metro", new String[] {"fare", "ConsoleLine", ""}));
 
         // Reject scientific-notation DoS and >4 decimal places in both command and MetroService!
@@ -788,6 +772,130 @@ class MetroCommandAndCompletionsTest {
 
         command.onCommand(owner.player, bukkitCmd, "metro", new String[] {"untrust", "Red", "Alice"});
         assertTrue(owner.joinedPlain().contains("not a trusted manager"));
+    }
+
+    @Test
+    void configCommandAndTabCompletionsRespectMetroConfigPermissionAndUpdateLive() {
+        TestSender configAdmin = new TestSender("ConfigAdmin", ADMIN_ID, PermissionService.CONFIG);
+        TestSender guest = new TestSender("Guest", GUEST_ID, PermissionService.INFO);
+
+        // Guest without metro.config cannot see "config" in completions or run /metro config
+        List<String> guestRoot = command.onTabComplete(guest.player, bukkitCmd, "metro", new String[] {""});
+        assertFalse(guestRoot.contains("config"));
+        assertTrue(command.onTabComplete(guest.player, bukkitCmd, "metro", new String[] {"config", ""}).isEmpty());
+
+        command.onCommand(guest.player, bukkitCmd, "metro", new String[] {"config", "get", "fare.mode"});
+        assertTrue(guest.joinedPlain().contains("do not have permission"));
+        guest.clear();
+
+        // Admin with metro.config gets full completions: config -> list|get|set -> keys -> values
+        List<String> adminRoot = command.onTabComplete(configAdmin.player, bukkitCmd, "metro", new String[] {"c"});
+        assertEquals(Collections.singletonList("config"), adminRoot);
+        List<String> actions = command.onTabComplete(configAdmin.player, bukkitCmd, "metro", new String[] {"config", ""});
+        assertEquals(Arrays.asList("list", "get", "set"), actions);
+        List<String> cats = command.onTabComplete(
+                configAdmin.player, bukkitCmd, "metro", new String[] {"config", "list", "f"});
+        assertEquals(Collections.singletonList("fare"), cats);
+        List<String> fareKeys = command.onTabComplete(
+                configAdmin.player, bukkitCmd, "metro", new String[] {"config", "set", "fare.u"});
+        assertEquals(Arrays.asList("fare.use-vault", "fare.use-item"), fareKeys);
+        List<String> modeVals = command.onTabComplete(
+                configAdmin.player, bukkitCmd, "metro", new String[] {"config", "set", "fare.mode", ""});
+        assertEquals(Arrays.asList("fixed", "per-station"), modeVals);
+        List<String> boolVals = command.onTabComplete(
+                configAdmin.player, bukkitCmd, "metro", new String[] {"config", "set", "fare.use-item", ""});
+        assertEquals(Arrays.asList("true", "false"), boolVals);
+
+        // /metro config list fare, get, set
+        command.onCommand(configAdmin.player, bukkitCmd, "metro", new String[] {"config", "list", "fare"});
+        assertTrue(configAdmin.joinedPlain().contains("fare.use-vault"));
+        assertTrue(configAdmin.joinedPlain().contains("fare.use-item"));
+        configAdmin.clear();
+
+        command.onCommand(configAdmin.player, bukkitCmd, "metro", new String[] {"config", "set", "fare.mode", "per-station"});
+        assertEquals(FareConfig.FareMode.PER_STATION, configRef.get().fare().mode());
+        assertTrue(configAdmin.joinedPlain().contains("fare.mode"));
+        assertTrue(configAdmin.joinedPlain().contains("per-station"));
+        configAdmin.clear();
+
+        command.onCommand(configAdmin.player, bukkitCmd, "metro", new String[] {"config", "set", "fare.use-vault", "false"});
+        command.onCommand(configAdmin.player, bukkitCmd, "metro", new String[] {"config", "set", "fare.use-item", "true"});
+        assertFalse(configRef.get().fare().useVault());
+        assertTrue(configRef.get().fare().useItem());
+        configAdmin.clear();
+
+        command.onCommand(configAdmin.player, bukkitCmd, "metro", new String[] {"config", "get", "fare.use-item"});
+        assertTrue(configAdmin.joinedPlain().contains("true"));
+    }
+
+    @Test
+    void ownerCommandTransfersCreatorToPlayerAndServerWhilePreservingManagers() {
+        TestSender admin = new TestSender("Admin", ADMIN_ID, PermissionService.ADMIN);
+        TestSender owner = new TestSender("Owner", OWNER_ID, PermissionService.INFO, PermissionService.OWN_OWNER);
+        UUID mgrId = UUID.fromString("00000000-0000-0000-0000-0000000000e5");
+        UUID bobId = UUID.fromString("00000000-0000-0000-0000-0000000000f6");
+        TestSender mgr = new TestSender("Mgr", mgrId, PermissionService.INFO, PermissionService.OWN_OWNER);
+        playerLookup.addOnline(mgrId, "Mgr");
+        playerLookup.addOnline(bobId, "Bob");
+        playerLookup.addKnownOffline(OWNER_ID, "Owner");
+
+        seedSampleLines(owner.player);
+        metroService.addLineManager(admin.player, "Red", mgrId, "Mgr");
+
+        // /metro owner Red -> shows current creator and 1 manager
+        command.onCommand(owner.player, bukkitCmd, "metro", new String[] {"owner", "Red"});
+        assertTrue(owner.joinedPlain().contains("Owner"));
+        assertTrue(owner.joinedPlain().contains("managers: 1"));
+        owner.clear();
+
+        // Tab completions: non-OP owner sees only players (Bob, Mgr), NOT "server"
+        List<String> ownerTargets = command.onTabComplete(owner.player, bukkitCmd, "metro", new String[] {"owner", "Red", ""});
+        assertEquals(Arrays.asList("Bob", "Mgr"), ownerTargets);
+
+        // Tab completions: OP admin sees "server" plus players (Bob, Mgr)
+        List<String> adminTargets = command.onTabComplete(admin.player, bukkitCmd, "metro", new String[] {"owner", "Red", ""});
+        assertEquals(Arrays.asList("server", "Bob", "Mgr"), adminTargets);
+
+        // Non-OP creator CANNOT transfer line to "server"
+        command.onCommand(owner.player, bukkitCmd, "metro", new String[] {"owner", "Red", "server"});
+        assertTrue(owner.joinedPlain().contains("do not have permission"));
+        assertEquals(OWNER_ID, registry.lineByName("Red").creatorUuid());
+        owner.clear();
+
+        // Manager cannot hijack creator via /metro owner
+        command.onCommand(mgr.player, bukkitCmd, "metro", new String[] {"owner", "Red", "Mgr"});
+        assertTrue(mgr.joinedPlain().contains("do not have permission"));
+        assertEquals(OWNER_ID, registry.lineByName("Red").creatorUuid());
+
+        // Owner transfers creator to Bob -> Bob becomes creator, Mgr stays manager unchanged!
+        command.onCommand(owner.player, bukkitCmd, "metro", new String[] {"owner", "Red", "Bob"});
+        assertEquals(bobId, registry.lineByName("Red").creatorUuid());
+        assertFalse(registry.lineByName("Red").isServerLine());
+        assertTrue(registry.lineByName("Red").isManager(mgrId), "Existing manager must remain unchanged");
+        assertTrue(owner.joinedPlain().contains("Bob"));
+
+        // OP transfers line to Server (public / creatorless) -> creator becomes null, Mgr stays manager!
+        command.onCommand(admin.player, bukkitCmd, "metro", new String[] {"owner", "Red", "server"});
+        assertNull(registry.lineByName("Red").creatorUuid());
+        assertTrue(registry.lineByName("Red").isServerLine());
+        assertTrue(registry.lineByName("Red").isManager(mgrId), "Existing manager must remain unchanged on server line");
+        assertTrue(admin.joinedPlain().contains("Server (Public)"));
+        admin.clear();
+
+        // Tab completions on a Server line omit "server" (already server)
+        assertFalse(command.onTabComplete(admin.player, bukkitCmd, "metro", new String[] {"owner", "Red", ""})
+                .contains("server"));
+
+        // Re-transferring an already-server line to server reports already-server cleanly
+        command.onCommand(admin.player, bukkitCmd, "metro", new String[] {"owner", "Red", "none"});
+        assertTrue(admin.joinedPlain().contains("already owned by Server"));
+        admin.clear();
+
+        // OP transfers Server line back to Owner -> Owner becomes creator, Mgr STILL stays manager!
+        command.onCommand(admin.player, bukkitCmd, "metro", new String[] {"owner", "Red", "Owner"});
+        assertEquals(OWNER_ID, registry.lineByName("Red").creatorUuid());
+        assertFalse(registry.lineByName("Red").isServerLine());
+        assertTrue(registry.lineByName("Red").isManager(mgrId));
     }
 
     private void seedSampleLines(Player creator) {

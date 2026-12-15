@@ -58,6 +58,7 @@ import com.github.xaxys.metro.compat.LegacySignAccess;
 import com.github.xaxys.metro.compat.SignAccess;
 import com.github.xaxys.metro.compat.reflect.SelectionContext;
 import com.github.xaxys.metro.compat.reflect.SemanticVersion;
+import com.github.xaxys.metro.config.ConfigService;
 import com.github.xaxys.metro.config.FareConfig;
 import com.github.xaxys.metro.config.GuiConfig;
 import com.github.xaxys.metro.config.MetroConfig;
@@ -150,6 +151,7 @@ class ChestGuiBackendTest {
                 messages,
                 (holder, size, title) -> new FakeInventory(holder, size, title).mock,
                 (mat, name, lore) -> new ItemStack(mat, 1));
+        ConfigService configService = new ConfigService(configRef::get, configRef::set, null, null, messages);
         controller = new MetroPanelController(
                 registry,
                 metroService,
@@ -160,7 +162,10 @@ class ChestGuiBackendTest {
                 SelectionContext.of(SemanticVersion.of(1, 13, 2), Collections.<String, String>emptyMap()),
                 chestBackend,
                 null,
-                null);
+                null,
+                null,
+                configService,
+                () -> true);
         listener = chestBackend.createOrGetListener(controller);
     }
 
@@ -288,7 +293,7 @@ class ChestGuiBackendTest {
         assertNull(guestHolder.actionAt(ChestGuiBackend.SLOT_DETAIL_FARE_MINUS));
         assertNull(guestHolder.actionAt(ChestGuiBackend.SLOT_DETAIL_FARE_PLUS));
         assertNull(guestHolder.actionAt(ChestGuiBackend.SLOT_DETAIL_FARE_RESET));
-        assertNull(guestHolder.actionAt(ChestGuiBackend.SLOT_DETAIL_PUBLIC));
+        assertNull(guestHolder.actionAt(ChestGuiBackend.SLOT_DETAIL_OWNER));
         assertNull(guestHolder.actionAt(ChestGuiBackend.SLOT_DETAIL_REFRESH));
         assertNull(guestHolder.actionAt(ChestGuiBackend.SLOT_DETAIL_MANAGERS));
         assertNull(guestHolder.actionAt(ChestGuiBackend.SLOT_DETAIL_REMOVE));
@@ -319,11 +324,6 @@ class ChestGuiBackendTest {
         assertEquals(0, new BigDecimal("5").compareTo(registry.line(redId).fareOverride()));
         clickTop(owner.player, openTopByPlayer.get(OWNER_ID), ChestGuiBackend.SLOT_DETAIL_FARE_RESET, ClickType.LEFT);
         assertNull(registry.line(redId).fareOverride());
-
-        // Public / Private toggle
-        assertFalse(registry.line(redId).publicLine());
-        clickTop(owner.player, openTopByPlayer.get(OWNER_ID), ChestGuiBackend.SLOT_DETAIL_PUBLIC, ClickType.LEFT);
-        assertTrue(registry.line(redId).publicLine());
 
         // Refresh Signs
         clickTop(owner.player, openTopByPlayer.get(OWNER_ID), ChestGuiBackend.SLOT_DETAIL_REFRESH, ClickType.LEFT);
@@ -401,6 +401,103 @@ class ChestGuiBackendTest {
         assertFalse(chestBackend.hasActiveSession(ADMIN_ID));
     }
 
+    @Test
+    void chestGuiShowsSettingsOnlyWithPermissionAndSupportsLiveToggleCycleAndStepping() {
+        TestPlayer admin = createPlayer("Admin", ADMIN_ID, PermissionService.ADMIN);
+        TestPlayer guest = createPlayer("Guest", GUEST_ID, PermissionService.INFO);
+
+        // Guest does NOT see Settings button at SLOT_NAV_SETTINGS
+        controller.openLineBrowser(guest.player, false);
+        FakeInventory guestBrowser = openTopByPlayer.get(GUEST_ID);
+        assertNull(((MetroInventoryHolder) guestBrowser.holder).actionAt(ChestGuiBackend.SLOT_NAV_SETTINGS));
+
+        // Admin sees Settings button and clicks it -> opens 45-slot Fare Settings tab
+        controller.openLineBrowser(admin.player, true);
+        FakeInventory adminBrowser = openTopByPlayer.get(ADMIN_ID);
+        MetroInventoryHolder browserHolder = (MetroInventoryHolder) adminBrowser.holder;
+        assertNotNull(browserHolder.actionAt(ChestGuiBackend.SLOT_NAV_SETTINGS));
+
+        clickTop(admin.player, adminBrowser, ChestGuiBackend.SLOT_NAV_SETTINGS, ClickType.LEFT);
+        FakeInventory settings = openTopByPlayer.get(ADMIN_ID);
+        assertEquals(ChestGuiBackend.SETTINGS_SIZE, settings.size);
+        assertNotNull(settings.slots[ChestGuiBackend.SLOT_SETTINGS_STATUS]);
+
+        // Slot 11 is fare.mode -> left-click cycles fixed -> per-station
+        clickTop(admin.player, settings, 11, ClickType.LEFT);
+        assertEquals(FareConfig.FareMode.PER_STATION, configRef.get().fare().mode());
+
+        // Slot 12 is fare.use-vault -> click toggles true -> false
+        settings = openTopByPlayer.get(ADMIN_ID);
+        clickTop(admin.player, settings, 12, ClickType.LEFT);
+        assertFalse(configRef.get().fare().useVault());
+
+        // Slot 13 is fare.use-item -> click toggles false -> true
+        settings = openTopByPlayer.get(ADMIN_ID);
+        clickTop(admin.player, settings, 13, ClickType.LEFT);
+        assertTrue(configRef.get().fare().useItem());
+
+        // Slot 14 is fare.default-price (5.0) -> right-click decreases by 1.0 -> 4.0, shift-left +10 -> 14.0
+        settings = openTopByPlayer.get(ADMIN_ID);
+        clickTop(admin.player, settings, 14, ClickType.RIGHT);
+        assertEquals(4.0, configRef.get().fare().defaultPrice(), 1e-9);
+        settings = openTopByPlayer.get(ADMIN_ID);
+        clickTop(admin.player, settings, 14, ClickType.SHIFT_LEFT);
+        assertEquals(14.0, configRef.get().fare().defaultPrice(), 1e-9);
+
+        // Switch to PSD tab (slot 6) -> toggle psd.enabled (slot 10)
+        settings = openTopByPlayer.get(ADMIN_ID);
+        clickTop(admin.player, settings, ChestGuiBackend.SLOT_SETTINGS_TAB_PSD, ClickType.LEFT);
+        settings = openTopByPlayer.get(ADMIN_ID);
+        clickTop(admin.player, settings, 10, ClickType.LEFT);
+        assertTrue(configRef.get().psd().enabled());
+    }
+
+    @Test
+    void chestGuiTransferCreatorScreenTransfersCreatorWhileKeepingManagersUnchanged() {
+        TestPlayer admin = createPlayer("Admin", ADMIN_ID, PermissionService.ADMIN);
+        TestPlayer owner = createPlayer("Owner", OWNER_ID, PermissionService.INFO, PermissionService.OWN_OWNER);
+        UUID mgrId = UUID.fromString("00000000-0000-0000-0000-000000000505");
+        playerLookup.addOnline(ONLINE_ID, "Helper");
+        playerLookup.addOnline(mgrId, "LineMgr");
+
+        seedLine(owner.player, "Red", 0);
+        UUID redId = registry.lineByName("Red").id();
+        metroService.addLineManager(admin.player, "Red", mgrId, "LineMgr");
+
+        controller.openLineDetail(admin.player, redId, true, 0);
+        FakeInventory detail = openTopByPlayer.get(ADMIN_ID);
+        assertNotNull(((MetroInventoryHolder) detail.holder).actionAt(ChestGuiBackend.SLOT_DETAIL_OWNER));
+
+        // Open Transfer Creator screen -> OP sees Transfer to Server (slot 6) + candidates Helper (slot 9), LineMgr (slot 10)
+        clickTop(admin.player, detail, ChestGuiBackend.SLOT_DETAIL_OWNER, ClickType.LEFT);
+        FakeInventory transfer = openTopByPlayer.get(ADMIN_ID);
+        assertEquals(ChestGuiBackend.BROWSER_SIZE, transfer.size);
+        PanelAction serverBtn = ((MetroInventoryHolder) transfer.holder).actionAt(ChestGuiBackend.SLOT_TRANSFER_SERVER);
+        assertNotNull(serverBtn);
+        assertEquals(PanelAction.Type.TRANSFER_CREATOR_SERVER, serverBtn.type());
+        PanelAction firstPick = ((MetroInventoryHolder) transfer.holder).actionAt(9);
+        assertNotNull(firstPick);
+        assertEquals(PanelAction.Type.TRANSFER_CREATOR_UUID, firstPick.type());
+        assertEquals(ONLINE_ID, firstPick.targetPlayerId());
+
+        // Non-OP owner opens Transfer Creator -> does NOT see Transfer to Server button
+        controller.openTransferCreator(owner.player, redId, true, 0);
+        FakeInventory ownerTransfer = openTopByPlayer.get(OWNER_ID);
+        assertNull(((MetroInventoryHolder) ownerTransfer.holder).actionAt(ChestGuiBackend.SLOT_TRANSFER_SERVER));
+
+        // Admin clicks Helper -> creator transfers to Helper while LineMgr stays manager!
+        clickTop(admin.player, transfer, 9, ClickType.LEFT);
+        assertEquals(ONLINE_ID, registry.line(redId).creatorUuid());
+        assertTrue(registry.line(redId).isManager(mgrId));
+
+        // Admin clicks Transfer to Server -> creator becomes null (Server/Public) while LineMgr STILL stays manager!
+        controller.openTransferCreator(admin.player, redId, true, 0);
+        clickTop(admin.player, openTopByPlayer.get(ADMIN_ID), ChestGuiBackend.SLOT_TRANSFER_SERVER, ClickType.LEFT);
+        assertNull(registry.line(redId).creatorUuid());
+        assertTrue(registry.line(redId).isServerLine());
+        assertTrue(registry.line(redId).isManager(mgrId));
+    }
+
     private void clickTop(Player player, FakeInventory top, int rawSlot, ClickType clickType) {
         Inventory bottom = mock(Inventory.class);
         InventoryView view = mockView(player, top.mock, bottom);
@@ -410,6 +507,10 @@ class ChestGuiBackendTest {
         when(event.getClickedInventory()).thenReturn(top.mock);
         when(event.getRawSlot()).thenReturn(rawSlot);
         when(event.getClick()).thenReturn(clickType);
+        when(event.isRightClick()).thenReturn(
+                clickType == ClickType.RIGHT || clickType == ClickType.SHIFT_RIGHT);
+        when(event.isShiftClick()).thenReturn(
+                clickType == ClickType.SHIFT_LEFT || clickType == ClickType.SHIFT_RIGHT);
         listener.onInventoryClick(event);
     }
 

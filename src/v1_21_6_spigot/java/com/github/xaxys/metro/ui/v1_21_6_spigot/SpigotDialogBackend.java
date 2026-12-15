@@ -39,6 +39,7 @@ import org.bukkit.event.player.PlayerCustomClickEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.plugin.Plugin;
 
+import com.github.xaxys.metro.config.ConfigService;
 import com.github.xaxys.metro.i18n.MessageService;
 import com.github.xaxys.metro.model.LineMode;
 import com.github.xaxys.metro.ui.MetroGuiBackend;
@@ -180,7 +181,6 @@ public final class SpigotDialogBackend implements MetroGuiBackend {
                             Double.valueOf(line.speed()),
                             line.effectiveFareText(),
                             line.fareSourceLabel(),
-                            line.typeLabel(),
                             Integer.valueOf(line.stationCount()),
                             Integer.valueOf(line.platformCount()),
                             Integer.valueOf(line.routerCount())));
@@ -203,6 +203,14 @@ public final class SpigotDialogBackend implements MetroGuiBackend {
                     messages.format(player, filterLoreKey),
                     BUTTON_WIDTH_GRID,
                     sb.bindNamespacedId(PanelAction.openBrowser(!view.manageableOnly(), 0))));
+        }
+        if (view.canEditSettings()) {
+            actions.add(customButton(
+                    messages.format(player, "ui.button.settings-name"),
+                    messages.format(player, "ui.button.settings-lore"),
+                    BUTTON_WIDTH_GRID,
+                    sb.bindNamespacedId(PanelAction.openSettings(
+                            PanelViewModel.SettingsTab.FARE, view.manageableOnly(), view.page()))));
         }
         if (view.page() > 0) {
             actions.add(customButton(
@@ -266,14 +274,13 @@ public final class SpigotDialogBackend implements MetroGuiBackend {
                 Double.valueOf(view.speed()),
                 view.effectiveFareText(),
                 view.fareSourceLabel(),
-                view.typeLabel(),
                 view.creatorLabel(),
                 Integer.valueOf(view.stationCount()),
                 Integer.valueOf(view.platformCount()),
                 Integer.valueOf(view.routerCount()),
                 Integer.valueOf(view.managerCount()))));
 
-        List<DialogInput> inputs = new ArrayList<DialogInput>(4);
+        List<DialogInput> inputs = new ArrayList<DialogInput>(3);
         if (view.canMode()) {
             List<InputOption> options = new ArrayList<InputOption>(3);
             for (LineMode m : new LineMode[] {LineMode.NORMAL, LineMode.LOOP, LineMode.ONEWAY}) {
@@ -311,14 +318,6 @@ public final class SpigotDialogBackend implements MetroGuiBackend {
                     initialFare,
                     Integer.valueOf(32)));
         }
-        if (view.canTogglePublicNow()) {
-            inputs.add(new BooleanInput(
-                    MetroPanelController.INPUT_PUBLIC,
-                    legacy(messages.format(player, "ui.dialog.input-public")),
-                    Boolean.valueOf(view.publicLine()),
-                    "true",
-                    "false"));
-        }
 
         List<ActionButton> actions = new ArrayList<ActionButton>();
         if (!inputs.isEmpty()) {
@@ -350,6 +349,14 @@ public final class SpigotDialogBackend implements MetroGuiBackend {
                     BUTTON_WIDTH_GRID,
                     sb.bindNamespacedId(PanelAction.openManagers(
                             view.lineId(), 0, view.returnManageableOnly(), view.returnPage()))));
+        }
+        if (view.canTransferCreator()) {
+            actions.add(customButton(
+                    messages.format(player, "ui.button.transfer-creator-name"),
+                    messages.format(player, "ui.button.transfer-creator-lore"),
+                    BUTTON_WIDTH_GRID,
+                    sb.bindNamespacedId(PanelAction.openTransferCreator(
+                            view.lineId(), view.returnManageableOnly(), view.returnPage()))));
         }
         if (view.canRemove()) {
             actions.add(customButton(
@@ -575,6 +582,78 @@ public final class SpigotDialogBackend implements MetroGuiBackend {
     }
 
     @Override
+    public void openTransferCreator(
+            Player player,
+            PanelViewModel.TransferCreatorView view,
+            PanelActionDispatcher actionDispatcher) {
+        Objects.requireNonNull(player, "player");
+        Objects.requireNonNull(view, "view");
+        this.dispatcher = Objects.requireNonNull(actionDispatcher, "actionDispatcher");
+
+        DialogSessionStore.SessionBuilder sb = sessions.beginSession(player);
+        String title = messages.format(player, "ui.title.transfer-creator", view.lineName());
+        List<DialogBody> body = Collections.<DialogBody>singletonList(plainBody(messages.format(
+                player,
+                "ui.dialog.transfer-creator-body",
+                view.creatorLabel(),
+                Integer.valueOf(view.managerCount()))));
+
+        String inputLabelKey = view.canTransferToServerNow()
+                ? "ui.dialog.input-new-creator-admin"
+                : "ui.dialog.input-new-creator";
+        List<DialogInput> inputs = Collections.<DialogInput>singletonList(new TextInput(
+                MetroPanelController.INPUT_NEW_CREATOR,
+                Integer.valueOf(INPUT_WIDTH),
+                legacy(messages.format(player, inputLabelKey)),
+                Boolean.TRUE,
+                "",
+                Integer.valueOf(36)));
+
+        List<ActionButton> actions = new ArrayList<ActionButton>();
+        actions.add(customButton(
+                messages.format(player, "ui.dialog.transfer-creator-submit"),
+                messages.format(player, "ui.button.transfer-creator-lore"),
+                BUTTON_WIDTH_GRID,
+                sb.bindNamespacedId(PanelAction.transferCreatorText(
+                        view.lineId(), view.returnManageableOnly(), view.returnPage(), null))));
+
+        if (view.canTransferToServerNow()) {
+            actions.add(customButton(
+                    messages.format(player, "ui.dialog.transfer-creator-server"),
+                    messages.format(player, "ui.button.transfer-creator-server-lore"),
+                    BUTTON_WIDTH_GRID,
+                    sb.bindNamespacedId(PanelAction.transferCreatorServer(
+                            view.lineId(), view.returnManageableOnly(), view.returnPage()))));
+        }
+
+        int quickLimit = Math.min(view.candidates().size(), view.canTransferToServerNow() ? 6 : 7);
+        for (int i = 0; i < quickLimit; i++) {
+            PanelViewModel.PlayerEntry candidate = view.candidates().get(i);
+            actions.add(customButton(
+                    messages.format(player, "ui.dialog.transfer-creator-pick", candidate.displayName()),
+                    messages.format(player, "ui.button.transfer-creator-pick-lore", candidate.displayName()),
+                    BUTTON_WIDTH_GRID,
+                    sb.bindNamespacedId(PanelAction.transferCreatorUuid(
+                            view.lineId(),
+                            candidate.uuid(),
+                            candidate.displayName(),
+                            view.returnManageableOnly(),
+                            view.returnPage()))));
+        }
+
+        ActionButton exitButton = customButton(
+                messages.format(player, "ui.button.back"),
+                null,
+                BUTTON_WIDTH_EXIT,
+                sb.bindNamespacedId(PanelAction.openDetail(
+                        view.lineId(), view.returnManageableOnly(), view.returnPage())));
+
+        DialogBase base = buildBase(title, body, inputs);
+        Dialog dialog = new MultiActionDialog(base, actions, Integer.valueOf(2), exitButton);
+        showDialog(player, sb.build(), dialog);
+    }
+
+    @Override
     public void openConfirmRemove(
             Player player,
             PanelViewModel.ConfirmRemoveView view,
@@ -609,6 +688,121 @@ public final class SpigotDialogBackend implements MetroGuiBackend {
         DialogBase base = buildBase(title, body, Collections.<DialogInput>emptyList());
         Dialog dialog = new ConfirmationDialog(base, yesButton, noButton);
         showDialog(player, sb.build(), dialog);
+    }
+
+    @Override
+    public void openSettings(
+            Player player,
+            PanelViewModel.SettingsView view,
+            PanelActionDispatcher actionDispatcher) {
+        Objects.requireNonNull(player, "player");
+        Objects.requireNonNull(view, "view");
+        this.dispatcher = Objects.requireNonNull(actionDispatcher, "actionDispatcher");
+
+        DialogSessionStore.SessionBuilder sb = sessions.beginSession(player);
+        PanelViewModel.SettingsTab tab = view.activeTab();
+        String title = messages.format(player, settingsTitleKey(tab));
+
+        List<String> bodyLines = new ArrayList<String>(2);
+        if (tab == PanelViewModel.SettingsTab.FARE) {
+            bodyLines.add(messages.format(
+                    player,
+                    "ui.settings.dialog-fare-status",
+                    messages.format(player, view.vaultStatusKey()),
+                    messages.format(player, view.activePaymentStatusKey())));
+        }
+        bodyLines.add(messages.format(player, "ui.settings.dialog-hint"));
+        List<DialogBody> body = Collections.<DialogBody>singletonList(plainBody(String.join("\n", bodyLines)));
+
+        List<String> tabKeys = MetroPanelController.settingKeysForTab(tab);
+        List<DialogInput> inputs = new ArrayList<DialogInput>(tabKeys.size());
+        for (String configKey : tabKeys) {
+            ConfigService.SettingDef def = ConfigService.findSettingDef(configKey);
+            if (def == null) {
+                continue;
+            }
+            String inputKey = MetroPanelController.settingInputKey(configKey);
+            String label = messages.format(player, "ui.settings.label." + inputKey);
+            String currentVal = ConfigService.formatCurrentValue(view.config(), configKey);
+            if (def.type() == ConfigService.ValueType.BOOLEAN) {
+                inputs.add(new BooleanInput(
+                        inputKey,
+                        legacy(label),
+                        Boolean.valueOf("true".equalsIgnoreCase(currentVal)),
+                        "true",
+                        "false"));
+            } else if (def.type() == ConfigService.ValueType.ENUM) {
+                List<InputOption> options = new ArrayList<InputOption>(def.allowedValues().size());
+                for (String opt : def.allowedValues()) {
+                    String optKey = "ui.settings.opt." + inputKey + "_" + opt.replace('-', '_');
+                    String optLabel = messages.format(player, optKey);
+                    options.add(new InputOption(opt, legacy(optLabel), Boolean.valueOf(opt.equalsIgnoreCase(currentVal))));
+                }
+                inputs.add(new SingleOptionInput(
+                        inputKey,
+                        Integer.valueOf(INPUT_WIDTH),
+                        legacy(label),
+                        Boolean.TRUE,
+                        options));
+            } else {
+                inputs.add(new TextInput(
+                        inputKey,
+                        Integer.valueOf(INPUT_WIDTH),
+                        legacy(label),
+                        Boolean.TRUE,
+                        currentVal,
+                        Integer.valueOf(48)));
+            }
+        }
+
+        List<ActionButton> actions = new ArrayList<ActionButton>(4);
+        actions.add(customButton(
+                messages.format(player, "ui.settings.save"),
+                messages.format(player, "ui.settings.save-lore"),
+                BUTTON_WIDTH_GRID,
+                sb.bindNamespacedId(PanelAction.applySettingsForm(
+                        tab, view.returnManageableOnly(), view.returnPage(), null))));
+        actions.add(settingsTabButton(player, sb, view, PanelViewModel.SettingsTab.FARE, "ui.settings.tab-fare"));
+        actions.add(settingsTabButton(player, sb, view, PanelViewModel.SettingsTab.CART, "ui.settings.tab-cart"));
+        actions.add(settingsTabButton(player, sb, view, PanelViewModel.SettingsTab.PSD, "ui.settings.tab-psd"));
+
+        ActionButton exitButton = customButton(
+                messages.format(player, "ui.button.back"),
+                null,
+                BUTTON_WIDTH_EXIT,
+                sb.bindNamespacedId(PanelAction.openBrowser(view.returnManageableOnly(), view.returnPage())));
+
+        DialogBase base = buildBase(title, body, inputs);
+        Dialog dialog = new MultiActionDialog(base, actions, Integer.valueOf(2), exitButton);
+        showDialog(player, sb.build(), dialog);
+    }
+
+    private ActionButton settingsTabButton(
+            Player player,
+            DialogSessionStore.SessionBuilder sb,
+            PanelViewModel.SettingsView view,
+            PanelViewModel.SettingsTab targetTab,
+            String labelKey) {
+        String baseLabel = messages.format(player, labelKey);
+        String label = view.activeTab() == targetTab
+                ? messages.format(player, "ui.settings.tab-active-format", baseLabel)
+                : baseLabel;
+        return customButton(
+                label,
+                null,
+                BUTTON_WIDTH_GRID,
+                sb.bindNamespacedId(PanelAction.openSettings(
+                        targetTab, view.returnManageableOnly(), view.returnPage())));
+    }
+
+    private static String settingsTitleKey(PanelViewModel.SettingsTab tab) {
+        if (tab == PanelViewModel.SettingsTab.CART) {
+            return "ui.title.settings-cart";
+        }
+        if (tab == PanelViewModel.SettingsTab.PSD) {
+            return "ui.title.settings-psd";
+        }
+        return "ui.title.settings-fare";
     }
 
     @Override
@@ -667,7 +861,9 @@ public final class SpigotDialogBackend implements MetroGuiBackend {
         JsonElement data = event.getData();
         if (data != null && data.isJsonObject()
                 && (action.type() == PanelAction.Type.APPLY_DETAIL_FORM
-                        || action.type() == PanelAction.Type.ADD_MANAGER_TEXT)) {
+                        || action.type() == PanelAction.Type.ADD_MANAGER_TEXT
+                        || action.type() == PanelAction.Type.TRANSFER_CREATOR_TEXT
+                        || action.type() == PanelAction.Type.APPLY_SETTINGS_FORM)) {
             action = action.withFormValues(extractJsonFormValues(data.getAsJsonObject()));
         }
         PanelActionDispatcher currentDispatcher = this.dispatcher;

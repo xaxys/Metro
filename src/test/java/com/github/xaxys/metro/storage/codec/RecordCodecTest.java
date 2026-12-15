@@ -190,17 +190,17 @@ class RecordCodecTest {
 
         MetroLine richLine = new MetroLine(
                 UUID.randomUUID(), "RichLine", LineMode.LOOP, 1.1d,
-                owner, managers, new BigDecimal("12.345"), true);
+                owner, managers, new BigDecimal("12.345"));
         byte[] encoded = codec.encodeLine(richLine);
         assertHeader(encoded, codec);
         assertEquals(richLine, codec.decodeLine(encoded));
 
-        MetroLine zeroFarePrivateConsole = new MetroLine(
-                UUID.randomUUID(), "ZeroPrivate", LineMode.NORMAL, 0.4d,
-                null, Collections.<UUID>emptySet(), BigDecimal.ZERO, false);
-        byte[] encoded2 = codec.encodeLine(zeroFarePrivateConsole);
+        MetroLine zeroFareServerLine = new MetroLine(
+                UUID.randomUUID(), "ZeroServer", LineMode.NORMAL, 0.4d,
+                null, Collections.<UUID>emptySet(), BigDecimal.ZERO);
+        byte[] encoded2 = codec.encodeLine(zeroFareServerLine);
         assertHeader(encoded2, codec);
-        assertEquals(zeroFarePrivateConsole, codec.decodeLine(encoded2));
+        assertEquals(zeroFareServerLine, codec.decodeLine(encoded2));
     }
 
     @Test
@@ -215,13 +215,13 @@ class RecordCodecTest {
         assertEquals(new MetroLine(playerLineId, "OldPlayerLine", LineMode.NORMAL, 0.5d, creatorId), decodedPlayer);
         assertEquals(Collections.emptySet(), decodedPlayer.managers());
         assertEquals(null, decodedPlayer.fareOverride());
-        assertEquals(false, decodedPlayer.publicLine());
+        assertEquals(false, decodedPlayer.isServerLine());
 
         UUID consoleLineId = UUID.randomUUID();
         byte[] v1ConsoleBlob = encodeBuiltinV1Line(consoleLineId, "OldConsoleLine", (byte) 1, 0.9d, null);
         MetroLine decodedConsole = codec.decodeLine(v1ConsoleBlob);
         assertEquals(new MetroLine(consoleLineId, "OldConsoleLine", LineMode.LOOP, 0.9d, null), decodedConsole);
-        assertEquals(true, decodedConsole.publicLine());
+        assertEquals(true, decodedConsole.isServerLine());
 
         // Builtin v2 rejects scientific notation and >4 decimal places cleanly without OOM
         for (String badFare : new String[] {"1e-100000000", "0.00001"}) {

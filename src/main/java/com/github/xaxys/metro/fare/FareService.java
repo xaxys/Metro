@@ -10,6 +10,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.logging.Level;
@@ -46,8 +47,11 @@ import com.github.xaxys.metro.state.MetroRegistry;
  *   <li>Disabled config, zero/negative fare, or {@value #PERM_FARE_FREE} -> free pass.</li>
  *   <li>When {@code fare.use-vault} is enabled and a Vault economy provider is active -> check
  *       balance and withdraw via Vault.</li>
- *   <li>Otherwise (Vault absent, disabled, or failed with a {@link LinkageError}) -> check and
- *       remove exact matching vanilla {@link Material} stack(s) from the player's inventory.</li>
+ *   <li>When {@code fare.use-item} is enabled (either because {@code fare.use-vault} is false, or
+ *       as fallback when Vault is unavailable or failed) -> check and remove exact matching vanilla
+ *       {@link Material} stack(s) from the player's inventory.</li>
+ *   <li>When neither Vault (enabled &amp; available) nor {@code fare.use-item} applies -> log a
+ *       one-time warning and allow boarding free (never silently falling back to items).</li>
  * </ol>
  * Returns a {@link BoardingDecision} with an atomic one-shot refund callback so failed spawns or
  * blocked auto-boarding always refund the player in full.</p>
@@ -97,6 +101,7 @@ public final class FareService implements BoardingGatekeeper {
     private final VaultLoader vaultLoader;
     private final Function<UUID, OfflinePlayer> offlinePlayerResolver;
     private final Set<String> loggedInvalidMaterials = ConcurrentHashMap.newKeySet();
+    private final AtomicBoolean loggedNoPaymentMethod = new AtomicBoolean(false);
 
     private volatile EconomyGateway vaultEconomy;
     private volatile boolean vaultDisabledByError;
@@ -156,6 +161,7 @@ public final class FareService implements BoardingGatekeeper {
         vaultDisabledByError = false;
         vaultLoggedEnabled = false;
         loggedInvalidMaterials.clear();
+        loggedNoPaymentMethod.set(false);
         FareConfig fare = currentFareConfig();
         CreationConfig creation = currentCreationConfig();
         if ((fare.enabled() && fare.useVault()) || (creation.enabled() && creation.useVault())) {
@@ -170,7 +176,12 @@ public final class FareService implements BoardingGatekeeper {
         return resolveActiveEconomy();
     }
 
-    /** Returns {@code true} when a Vault economy provider is currently active. */
+    /** Returns {@code true} when a Vault economy provider is available on the server (independent of {@code fare.use-vault}). */
+    public boolean isVaultAvailable() {
+        return resolveActiveEconomy() != null;
+    }
+
+    /** Returns {@code true} when {@code fare.use-vault} is enabled and a Vault economy provider is currently active. */
     public boolean isVaultActive() {
         FareConfig fare = currentFareConfig();
         if (!fare.useVault()) {
@@ -242,6 +253,9 @@ public final class FareService implements BoardingGatekeeper {
                 }
             }
         }
+        if (!fare.useItem()) {
+            return "";
+        }
         Material material = resolveItemMaterial(quote.itemMaterialName());
         if (material == null || quote.itemAmount() <= 0) {
             return "";
@@ -292,21 +306,28 @@ public final class FareService implements BoardingGatekeeper {
             }
         }
 
-        return chargePhysicalItem(player, quote);
+        if (fare.useItem()) {
+            return chargePhysicalItem(player, quote);
+        }
+
+        if (loggedNoPaymentMethod.compareAndSet(false, true)) {
+            messages.log(Level.WARNING, "fare.no-payment-method");
+        }
+        return BoardingDecision.allow();
     }
 
     private static boolean isSelfCreatorRevenueRide(FareConfig fare, MetroLine line, Player rider) {
         return fare.revenueMode() == FareConfig.RevenueMode.CREATOR
                 && line != null
-                && !line.publicLine()
                 && rider != null
                 && line.isCreator(rider.getUniqueId());
     }
 
     /**
      * Attempts Vault withdrawal (plus 100% creator payout when {@code fare.revenue-mode} is
-     * {@code creator} on a non-public player-owned line); returns {@code null} only if Vault threw
-     * a linkage/runtime error prior to completing withdrawal so caller falls back to physical items.
+     * {@code creator} on a player-owned line; server/creatorless lines always keep revenue on the
+     * server); returns {@code null} only if Vault threw a linkage/runtime error prior to completing
+     * withdrawal so caller falls back to physical items.
      */
     private BoardingDecision tryChargeVault(
             EconomyGateway economy,
@@ -327,7 +348,6 @@ public final class FareService implements BoardingGatekeeper {
 
             OfflinePlayer paidCreator = null;
             if (fare.revenueMode() == FareConfig.RevenueMode.CREATOR
-                    && !line.publicLine()
                     && line.creatorUuid() != null
                     && !line.isCreator(player.getUniqueId())) {
                 OfflinePlayer creator = offlinePlayerResolver.apply(line.creatorUuid());

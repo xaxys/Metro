@@ -30,10 +30,9 @@ public final class MetroLine {
     private final UUID creatorUuid;
     private final Set<UUID> managers;
     private final BigDecimal fareOverride;
-    private final boolean publicLine;
 
     public MetroLine(UUID id, String name, LineMode mode, double speed, UUID creatorUuid) {
-        this(id, name, mode, speed, creatorUuid, Collections.<UUID>emptySet(), null, creatorUuid == null);
+        this(id, name, mode, speed, creatorUuid, Collections.<UUID>emptySet(), null);
     }
 
     public MetroLine(
@@ -43,8 +42,7 @@ public final class MetroLine {
             double speed,
             UUID creatorUuid,
             Set<UUID> managers,
-            BigDecimal fareOverride,
-            boolean publicLine) {
+            BigDecimal fareOverride) {
         this.id = Objects.requireNonNull(id, "id");
         this.name = Objects.requireNonNull(name, "name");
         this.mode = Objects.requireNonNull(mode, "mode");
@@ -61,7 +59,6 @@ public final class MetroLine {
         this.creatorUuid = creatorUuid;
         this.managers = copyManagers(managers);
         this.fareOverride = normalizeFareOverride(fareOverride);
-        this.publicLine = publicLine;
     }
 
     private static Set<UUID> copyManagers(Set<UUID> raw) {
@@ -237,30 +234,31 @@ public final class MetroLine {
     }
 
     /**
-     * Whether this line is marked public (revenue goes to the server rather than the creator).
+     * Returns {@code true} when this line has no player creator (server/public line whose fare
+     * revenue always goes to the server).
      */
-    public boolean publicLine() {
-        return publicLine;
+    public boolean isServerLine() {
+        return creatorUuid == null;
     }
 
     public MetroLine withName(String newName) {
-        return new MetroLine(id, newName, mode, speed, creatorUuid, managers, fareOverride, publicLine);
+        return new MetroLine(id, newName, mode, speed, creatorUuid, managers, fareOverride);
     }
 
     public MetroLine withMode(LineMode newMode) {
-        return new MetroLine(id, name, newMode, speed, creatorUuid, managers, fareOverride, publicLine);
+        return new MetroLine(id, name, newMode, speed, creatorUuid, managers, fareOverride);
     }
 
     public MetroLine withSpeed(double newSpeed) {
-        return new MetroLine(id, name, mode, newSpeed, creatorUuid, managers, fareOverride, publicLine);
+        return new MetroLine(id, name, mode, newSpeed, creatorUuid, managers, fareOverride);
     }
 
     public MetroLine withCreator(UUID newCreator) {
-        return new MetroLine(id, name, mode, speed, newCreator, managers, fareOverride, publicLine);
+        return new MetroLine(id, name, mode, speed, newCreator, managers, fareOverride);
     }
 
     public MetroLine withManagers(Set<UUID> newManagers) {
-        return new MetroLine(id, name, mode, speed, creatorUuid, newManagers, fareOverride, publicLine);
+        return new MetroLine(id, name, mode, speed, creatorUuid, newManagers, fareOverride);
     }
 
     public MetroLine withAddedManager(UUID playerId) {
@@ -271,7 +269,7 @@ public final class MetroLine {
         Set<UUID> next = new LinkedHashSet<UUID>(managers.size() + 1);
         next.addAll(managers);
         next.add(playerId);
-        return new MetroLine(id, name, mode, speed, creatorUuid, next, fareOverride, publicLine);
+        return new MetroLine(id, name, mode, speed, creatorUuid, next, fareOverride);
     }
 
     public MetroLine withRemovedManager(UUID playerId) {
@@ -284,7 +282,7 @@ public final class MetroLine {
                 next.add(existing);
             }
         }
-        return new MetroLine(id, name, mode, speed, creatorUuid, next, fareOverride, publicLine);
+        return new MetroLine(id, name, mode, speed, creatorUuid, next, fareOverride);
     }
 
     public MetroLine withFareOverride(BigDecimal newFareOverride) {
@@ -292,14 +290,7 @@ public final class MetroLine {
         if (Objects.equals(fareOverride, normalized)) {
             return this;
         }
-        return new MetroLine(id, name, mode, speed, creatorUuid, managers, normalized, publicLine);
-    }
-
-    public MetroLine withPublicLine(boolean newPublicLine) {
-        if (publicLine == newPublicLine) {
-            return this;
-        }
-        return new MetroLine(id, name, mode, speed, creatorUuid, managers, fareOverride, newPublicLine);
+        return new MetroLine(id, name, mode, speed, creatorUuid, managers, normalized);
     }
 
     @Override
@@ -317,19 +308,18 @@ public final class MetroLine {
                 && Double.compare(speed, other.speed) == 0
                 && Objects.equals(creatorUuid, other.creatorUuid)
                 && managers.equals(other.managers)
-                && Objects.equals(fareOverride, other.fareOverride)
-                && publicLine == other.publicLine;
+                && Objects.equals(fareOverride, other.fareOverride);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(id, name, mode, speed, creatorUuid, managers, fareOverride, Boolean.valueOf(publicLine));
+        return Objects.hash(id, name, mode, speed, creatorUuid, managers, fareOverride);
     }
 
     @Override
     public String toString() {
         return String.format(
-                "MetroLine{id=%s, name=%s, mode=%s, speed=%s, creator=%s, managers=%d, fare=%s, public=%s}",
-                id, name, mode, speed, creatorUuid, Integer.valueOf(managers.size()), fareOverride, Boolean.valueOf(publicLine));
+                "MetroLine{id=%s, name=%s, mode=%s, speed=%s, creator=%s, managers=%d, fare=%s}",
+                id, name, mode, speed, creatorUuid, Integer.valueOf(managers.size()), fareOverride);
     }
 }

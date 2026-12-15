@@ -55,12 +55,15 @@ public final class PermissionService {
     public static final String CREATE_FREE = "metro.create.free";
     public static final String DESTROY = "metro.destroy";
     public static final String LINE_EDIT_ANY = "metro.line.edit.any";
+    public static final String CONFIG = "metro.config";
     public static final String RELOAD = "metro.reload";
     public static final String FARE = "metro.fare";
     public static final String OWN_FARE = "metro.own.fare";
     public static final String FARE_FREE = "metro.fare.free";
     public static final String TRUST = "metro.trust";
     public static final String OWN_TRUST = "metro.own.trust";
+    public static final String OWNER = "metro.owner";
+    public static final String OWN_OWNER = "metro.own.owner";
     public static final String PER_LINE_EDIT_PREFIX = "metro.edit.";
 
     private final Supplier<ProtectionGateway> protectionSupplier;
@@ -122,7 +125,8 @@ public final class PermissionService {
         UPDATE("update"),
         REMOVE("remove"),
         FARE("fare"),
-        TRUST("trust");
+        TRUST("trust"),
+        OWNER("owner");
 
         private final String key;
         private final String globalNode;
@@ -217,6 +221,10 @@ public final class PermissionService {
 
     public boolean canReload(CommandSender sender) {
         return has(sender, RELOAD);
+    }
+
+    public boolean canConfigureGlobal(CommandSender sender) {
+        return has(sender, CONFIG);
     }
 
     public boolean hasFreeFare(CommandSender sender) {
@@ -332,38 +340,39 @@ public final class PermissionService {
     }
 
     /**
-     * Checks whether {@code sender} may toggle a line's {@code public}/{@code private} revenue flag.
-     *
-     * <p>Trusted line managers ({@link MetroLine#isManager}) are intentionally excluded so
-     * collaborators cannot divert the creator's fare revenue to the server or override public-line
-     * status. Allowed for global {@code metro.fare}/{@code metro.admin}, per-line
-     * {@code metro.fare.<line>}/{@code metro.edit.<line>}, or the line creator / Residence
-     * delegated admin with owner-pricing access.</p>
-     */
-    public boolean canTogglePublic(CommandSender sender, MetroLine line) {
-        if (sender == null || line == null) {
-            return false;
-        }
-        if (hasGlobal(sender, LineAction.FARE)) {
-            return true;
-        }
-        if (hasPerLineNode(sender, LineAction.FARE, line.name()) || hasPerLineEditNode(sender, line.name())) {
-            return true;
-        }
-        if (sender instanceof Player) {
-            Player player = (Player) sender;
-            boolean ownerOrDelegated = line.isCreator(player.getUniqueId())
-                    || hasResidenceDelegation(player, line);
-            return ownerOrDelegated && hasOwnerPricingAccess(player);
-        }
-        return false;
-    }
-
-    /**
      * Checks whether {@code sender} may add or remove trusted managers on {@code line}.
      */
     public boolean canManageTrust(CommandSender sender, MetroLine line) {
         return can(sender, LineAction.TRUST, line);
+    }
+
+    /**
+     * Checks whether {@code sender} may transfer {@code line}'s creator to another player.
+     *
+     * <p>Trusted managers and Residence co-admins are strictly excluded so collaborators cannot
+     * hijack ownership; allowed for global {@code metro.owner}/{@code metro.admin}, per-line
+     * {@code metro.owner.<line>}/{@code metro.edit.<line>}, or the line's current creator holding
+     * {@code metro.own.owner}.</p>
+     */
+    public boolean canTransferCreator(CommandSender sender, MetroLine line) {
+        return can(sender, LineAction.OWNER, line);
+    }
+
+    /**
+     * Checks whether {@code sender} may transfer {@code line}'s creator to {@code server}
+     * (creatorless / public server line) or reassign a server line to a player.
+     *
+     * <p>Restricted to administrators holding global {@code metro.owner}/{@code metro.admin} or
+     * per-line {@code metro.owner.<line>}/{@code metro.edit.<line>} so non-OP creators cannot
+     * unilaterally convert lines into server-owned public lines.</p>
+     */
+    public boolean canTransferToServer(CommandSender sender, MetroLine line) {
+        if (sender == null || line == null) {
+            return false;
+        }
+        return hasGlobal(sender, LineAction.OWNER)
+                || hasPerLineNode(sender, LineAction.OWNER, line.name())
+                || hasPerLineEditNode(sender, line.name());
     }
 
     /**
@@ -398,6 +407,9 @@ public final class PermissionService {
                 boolean ownerOrDelegated = line.isCreator(player.getUniqueId())
                         || hasResidenceDelegation(player, line);
                 return ownerOrDelegated && player.hasPermission(action.ownNode());
+            }
+            if (action == LineAction.OWNER) {
+                return line.isCreator(player.getUniqueId()) && player.hasPermission(action.ownNode());
             }
             return isLineStakeholder(player, line) && player.hasPermission(action.ownNode());
         }

@@ -285,33 +285,33 @@ class MetroStorageContractTest {
 
         MetroLine franchiseLine = new MetroLine(
                 UUID.randomUUID(), "FranchiseExpress", LineMode.LOOP, 1.2d,
-                owner, managers, new BigDecimal("7.50"), false);
-        MetroLine freePublicPlayerLine = new MetroLine(
+                owner, managers, new BigDecimal("7.50"));
+        MetroLine freePlayerLine = new MetroLine(
                 UUID.randomUUID(), "FreeShuttle", LineMode.NORMAL, 0.4d,
-                owner, Collections.<UUID>emptySet(), BigDecimal.ZERO, true);
-        MetroLine privateConsoleLine = new MetroLine(
-                UUID.randomUUID(), "PrivateServer", LineMode.ONEWAY, 0.6d,
-                null, Collections.singleton(mgr1), null, false);
+                owner, Collections.<UUID>emptySet(), BigDecimal.ZERO);
+        MetroLine serverLine = new MetroLine(
+                UUID.randomUUID(), "PublicServer", LineMode.ONEWAY, 0.6d,
+                null, Collections.singleton(mgr1), null);
 
         try (MetroStorage storage = openBackend(kind, dir)) {
             storage.apply(Arrays.asList(
                     StorageOp.putLine(franchiseLine),
-                    StorageOp.putLine(freePublicPlayerLine),
-                    StorageOp.putLine(privateConsoleLine)));
+                    StorageOp.putLine(freePlayerLine),
+                    StorageOp.putLine(serverLine)));
         }
 
         try (MetroStorage reopened = openBackend(kind, dir)) {
             StorageSnapshot snap = reopened.loadAll();
             assertEquals(3, snap.lines().size());
             assertTrue(snap.lines().contains(franchiseLine));
-            assertTrue(snap.lines().contains(freePublicPlayerLine));
-            assertTrue(snap.lines().contains(privateConsoleLine));
+            assertTrue(snap.lines().contains(freePlayerLine));
+            assertTrue(snap.lines().contains(serverLine));
 
-            // Update managers/fare/public flag and verify clear round-trip
+            // Update managers/fare and transfer to Server (creatorUuid=null) and verify round-trip
             MetroLine cleared = franchiseLine
                     .withRemovedManager(mgr1)
                     .withFareOverride(null)
-                    .withPublicLine(true);
+                    .withCreator(null);
             reopened.apply(Collections.singletonList(StorageOp.putLine(cleared)));
         }
 
@@ -322,7 +322,7 @@ class MetroStorageContractTest {
                     .orElseThrow(AssertionError::new);
             assertEquals(Collections.singleton(mgr2), reloaded.managers());
             assertEquals(null, reloaded.fareOverride());
-            assertTrue(reloaded.publicLine());
+            assertTrue(reloaded.isServerLine());
         }
     }
 }

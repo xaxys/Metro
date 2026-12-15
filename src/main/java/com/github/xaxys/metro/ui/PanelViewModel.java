@@ -6,6 +6,8 @@ import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
+import com.github.xaxys.metro.config.FareConfig;
+import com.github.xaxys.metro.config.MetroConfig;
 import com.github.xaxys.metro.model.LineMode;
 
 /**
@@ -27,8 +29,6 @@ public final class PanelViewModel {
         private final double speed;
         private final String effectiveFareText;
         private final String fareSourceLabel;
-        private final boolean publicLine;
-        private final String typeLabel;
         private final int stationCount;
         private final int platformCount;
         private final int routerCount;
@@ -43,8 +43,6 @@ public final class PanelViewModel {
                 double speed,
                 String effectiveFareText,
                 String fareSourceLabel,
-                boolean publicLine,
-                String typeLabel,
                 int stationCount,
                 int platformCount,
                 int routerCount,
@@ -57,8 +55,6 @@ public final class PanelViewModel {
             this.speed = speed;
             this.effectiveFareText = Objects.requireNonNull(effectiveFareText, "effectiveFareText");
             this.fareSourceLabel = Objects.requireNonNull(fareSourceLabel, "fareSourceLabel");
-            this.publicLine = publicLine;
-            this.typeLabel = Objects.requireNonNull(typeLabel, "typeLabel");
             this.stationCount = stationCount;
             this.platformCount = platformCount;
             this.routerCount = routerCount;
@@ -97,14 +93,6 @@ public final class PanelViewModel {
             return fareSourceLabel;
         }
 
-        public boolean publicLine() {
-            return publicLine;
-        }
-
-        public String typeLabel() {
-            return typeLabel;
-        }
-
         public int stationCount() {
             return stationCount;
         }
@@ -130,6 +118,7 @@ public final class PanelViewModel {
         private final int totalPages;
         private final int totalLines;
         private final List<LineSummary> lines;
+        private final boolean canEditSettings;
 
         public LineBrowserView(
                 boolean manageableOnly,
@@ -138,12 +127,24 @@ public final class PanelViewModel {
                 int totalPages,
                 int totalLines,
                 List<LineSummary> lines) {
+            this(manageableOnly, canToggleFilter, page, totalPages, totalLines, lines, false);
+        }
+
+        public LineBrowserView(
+                boolean manageableOnly,
+                boolean canToggleFilter,
+                int page,
+                int totalPages,
+                int totalLines,
+                List<LineSummary> lines,
+                boolean canEditSettings) {
             this.manageableOnly = manageableOnly;
             this.canToggleFilter = canToggleFilter;
             this.page = page;
             this.totalPages = Math.max(1, totalPages);
             this.totalLines = Math.max(0, totalLines);
             this.lines = Collections.unmodifiableList(new ArrayList<LineSummary>(lines));
+            this.canEditSettings = canEditSettings;
         }
 
         public boolean manageableOnly() {
@@ -169,6 +170,85 @@ public final class PanelViewModel {
         public List<LineSummary> lines() {
             return lines;
         }
+
+        public boolean canEditSettings() {
+            return canEditSettings;
+        }
+    }
+
+    /** Tab selector for the permission-gated global plugin settings panel. */
+    public enum SettingsTab {
+        FARE,
+        CART,
+        PSD;
+
+        public static SettingsTab fromOrdinal(int ordinal) {
+            SettingsTab[] values = values();
+            if (ordinal < 0 || ordinal >= values.length) {
+                return FARE;
+            }
+            return values[ordinal];
+        }
+    }
+
+    /** Live global plugin settings screen (gated strictly by {@code metro.config}). */
+    public static final class SettingsView {
+        private final MetroConfig config;
+        private final boolean vaultAvailable;
+        private final SettingsTab activeTab;
+        private final boolean returnManageableOnly;
+        private final int returnPage;
+
+        public SettingsView(
+                MetroConfig config,
+                boolean vaultAvailable,
+                SettingsTab activeTab,
+                boolean returnManageableOnly,
+                int returnPage) {
+            this.config = Objects.requireNonNull(config, "config");
+            this.vaultAvailable = vaultAvailable;
+            this.activeTab = activeTab == null ? SettingsTab.FARE : activeTab;
+            this.returnManageableOnly = returnManageableOnly;
+            this.returnPage = Math.max(0, returnPage);
+        }
+
+        public MetroConfig config() {
+            return config;
+        }
+
+        public boolean vaultAvailable() {
+            return vaultAvailable;
+        }
+
+        public SettingsTab activeTab() {
+            return activeTab;
+        }
+
+        public boolean returnManageableOnly() {
+            return returnManageableOnly;
+        }
+
+        public int returnPage() {
+            return returnPage;
+        }
+
+        public String vaultStatusKey() {
+            return vaultAvailable ? "ui.settings.vault-available" : "ui.settings.vault-unavailable";
+        }
+
+        public String activePaymentStatusKey() {
+            FareConfig fare = config.fare();
+            if (!fare.enabled()) {
+                return "ui.settings.payment-disabled";
+            }
+            if (fare.useVault() && vaultAvailable) {
+                return "ui.settings.payment-vault";
+            }
+            if (fare.useItem()) {
+                return "ui.settings.payment-item";
+            }
+            return "ui.settings.payment-none";
+        }
     }
 
     /** Single line inspection & management screen with per-control permission gates. */
@@ -185,8 +265,6 @@ public final class PanelViewModel {
         private final String fareOverrideText;
         private final String effectiveFareText;
         private final String fareSourceLabel;
-        private final boolean publicLine;
-        private final String typeLabel;
         private final boolean hasCreator;
         private final int stationCount;
         private final int platformCount;
@@ -195,9 +273,9 @@ public final class PanelViewModel {
         private final boolean canMode;
         private final boolean canSpeed;
         private final boolean canFare;
-        private final boolean canTogglePublic;
         private final boolean canUpdate;
         private final boolean canTrust;
+        private final boolean canTransferCreator;
         private final boolean canRemove;
         private final boolean returnManageableOnly;
         private final int returnPage;
@@ -215,8 +293,6 @@ public final class PanelViewModel {
                 String fareOverrideText,
                 String effectiveFareText,
                 String fareSourceLabel,
-                boolean publicLine,
-                String typeLabel,
                 boolean hasCreator,
                 int stationCount,
                 int platformCount,
@@ -225,9 +301,9 @@ public final class PanelViewModel {
                 boolean canMode,
                 boolean canSpeed,
                 boolean canFare,
-                boolean canTogglePublic,
                 boolean canUpdate,
                 boolean canTrust,
+                boolean canTransferCreator,
                 boolean canRemove,
                 boolean returnManageableOnly,
                 int returnPage) {
@@ -243,8 +319,6 @@ public final class PanelViewModel {
             this.fareOverrideText = fareOverrideText;
             this.effectiveFareText = Objects.requireNonNull(effectiveFareText, "effectiveFareText");
             this.fareSourceLabel = Objects.requireNonNull(fareSourceLabel, "fareSourceLabel");
-            this.publicLine = publicLine;
-            this.typeLabel = Objects.requireNonNull(typeLabel, "typeLabel");
             this.hasCreator = hasCreator;
             this.stationCount = stationCount;
             this.platformCount = platformCount;
@@ -253,9 +327,9 @@ public final class PanelViewModel {
             this.canMode = canMode;
             this.canSpeed = canSpeed;
             this.canFare = canFare;
-            this.canTogglePublic = canTogglePublic;
             this.canUpdate = canUpdate;
             this.canTrust = canTrust;
+            this.canTransferCreator = canTransferCreator;
             this.canRemove = canRemove;
             this.returnManageableOnly = returnManageableOnly;
             this.returnPage = Math.max(0, returnPage);
@@ -309,14 +383,6 @@ public final class PanelViewModel {
             return fareSourceLabel;
         }
 
-        public boolean publicLine() {
-            return publicLine;
-        }
-
-        public String typeLabel() {
-            return typeLabel;
-        }
-
         public boolean hasCreator() {
             return hasCreator;
         }
@@ -349,14 +415,6 @@ public final class PanelViewModel {
             return canFare;
         }
 
-        public boolean canTogglePublic() {
-            return canTogglePublic;
-        }
-
-        public boolean canTogglePublicNow() {
-            return canTogglePublic && (!publicLine || hasCreator);
-        }
-
         public boolean canUpdate() {
             return canUpdate;
         }
@@ -365,12 +423,16 @@ public final class PanelViewModel {
             return canTrust;
         }
 
+        public boolean canTransferCreator() {
+            return canTransferCreator;
+        }
+
         public boolean canRemove() {
             return canRemove;
         }
 
         public boolean hasAnyEditableSetting() {
-            return canMode || canSpeed || canFare || canTogglePublicNow();
+            return canMode || canSpeed || canFare;
         }
 
         public boolean returnManageableOnly() {
@@ -628,6 +690,80 @@ public final class PanelViewModel {
 
         public int routerCount() {
             return routerCount;
+        }
+
+        public boolean returnManageableOnly() {
+            return returnManageableOnly;
+        }
+
+        public int returnPage() {
+            return returnPage;
+        }
+    }
+
+    /** Creator transfer screen (preserves existing managers and admins unchanged). */
+    public static final class TransferCreatorView {
+        private final UUID lineId;
+        private final String lineName;
+        private final String creatorLabel;
+        private final boolean hasCreator;
+        private final boolean canTransferToServer;
+        private final int managerCount;
+        private final List<PlayerEntry> candidates;
+        private final boolean returnManageableOnly;
+        private final int returnPage;
+
+        public TransferCreatorView(
+                UUID lineId,
+                String lineName,
+                String creatorLabel,
+                boolean hasCreator,
+                boolean canTransferToServer,
+                int managerCount,
+                List<PlayerEntry> candidates,
+                boolean returnManageableOnly,
+                int returnPage) {
+            this.lineId = Objects.requireNonNull(lineId, "lineId");
+            this.lineName = Objects.requireNonNull(lineName, "lineName");
+            this.creatorLabel = Objects.requireNonNull(creatorLabel, "creatorLabel");
+            this.hasCreator = hasCreator;
+            this.canTransferToServer = canTransferToServer;
+            this.managerCount = Math.max(0, managerCount);
+            this.candidates = Collections.unmodifiableList(new ArrayList<PlayerEntry>(candidates));
+            this.returnManageableOnly = returnManageableOnly;
+            this.returnPage = Math.max(0, returnPage);
+        }
+
+        public UUID lineId() {
+            return lineId;
+        }
+
+        public String lineName() {
+            return lineName;
+        }
+
+        public String creatorLabel() {
+            return creatorLabel;
+        }
+
+        public boolean hasCreator() {
+            return hasCreator;
+        }
+
+        public boolean canTransferToServer() {
+            return canTransferToServer;
+        }
+
+        public boolean canTransferToServerNow() {
+            return canTransferToServer && hasCreator;
+        }
+
+        public int managerCount() {
+            return managerCount;
+        }
+
+        public List<PlayerEntry> candidates() {
+            return candidates;
         }
 
         public boolean returnManageableOnly() {

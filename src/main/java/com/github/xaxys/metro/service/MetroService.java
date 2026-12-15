@@ -1112,33 +1112,6 @@ public final class MetroService {
     }
 
     /**
-     * Marks a line as public (revenue goes to server) or private (revenue goes to creator when
-     * {@code fare.revenue-mode} is {@code creator}), persists the change, and logs the mutation.
-     */
-    public OperationReport setLinePublic(CommandSender actor, String lineName, boolean publicLine) {
-        String actorLabel = actorName(actor);
-        MetroLine line = registry.lineByName(lineName);
-        if (line == null) {
-            return failAndEmit(actor, actorLabel, LocalizedMessage.of("common.line-not-found", safeStr(lineName)));
-        }
-        if (!publicLine && line.creatorUuid() == null) {
-            return failAndEmit(
-                    actor,
-                    actorLabel,
-                    LocalizedMessage.of("command.fare.cannot-make-private", line.name()));
-        }
-
-        MutationResult<MetroLine> result = registry.planSetLinePublic(line.id(), publicLine);
-        registry.commit(result);
-        persistence.submit(result.delta());
-
-        String key = publicLine ? "command.fare.public-updated" : "command.fare.private-updated";
-        OperationReport report = OperationReport.success(key, line.name()).build();
-        report.emit(messages, actor, actorLabel, false);
-        return report;
-    }
-
-    /**
      * Adds {@code managerUuid} as a trusted collaborator on {@code lineName}, persists the change,
      * and logs the mutation.
      */
@@ -1218,6 +1191,56 @@ public final class MetroService {
         persistence.submit(result.delta());
 
         OperationReport report = OperationReport.success("command.trust.removed", label, line.name()).build();
+        report.emit(messages, actor, actorLabel, false);
+        return report;
+    }
+
+    /**
+     * Transfers {@code lineName}'s creator to {@code newCreatorUuid} (or {@code null} for a
+     * Server/public line) while keeping existing managers and admin permissions unchanged
+     * (deduplicating only {@code newCreatorUuid} if they were previously listed as a manager),
+     * persists the change, and logs the mutation.
+     */
+    public OperationReport transferLineCreator(
+            CommandSender actor,
+            String lineName,
+            UUID newCreatorUuid,
+            String newCreatorDisplayName) {
+        String actorLabel = actorName(actor);
+        MetroLine line = registry.lineByName(lineName);
+        if (line == null) {
+            return failAndEmit(actor, actorLabel, LocalizedMessage.of("common.line-not-found", safeStr(lineName)));
+        }
+        if (newCreatorUuid == null) {
+            if (line.isServerLine()) {
+                return failAndEmit(
+                        actor,
+                        actorLabel,
+                        LocalizedMessage.of("command.owner.already-server", line.name()));
+            }
+            MutationResult<MetroLine> result = registry.planTransferLineCreator(line.id(), null);
+            registry.commit(result);
+            persistence.submit(result.delta());
+
+            OperationReport report = OperationReport.success("command.owner.transferred-server", line.name()).build();
+            report.emit(messages, actor, actorLabel, false);
+            return report;
+        }
+        String label = (newCreatorDisplayName != null && !newCreatorDisplayName.isEmpty())
+                ? newCreatorDisplayName
+                : newCreatorUuid.toString();
+        if (line.isCreator(newCreatorUuid)) {
+            return failAndEmit(
+                    actor,
+                    actorLabel,
+                    LocalizedMessage.of("command.owner.already-creator", label, line.name()));
+        }
+
+        MutationResult<MetroLine> result = registry.planTransferLineCreator(line.id(), newCreatorUuid);
+        registry.commit(result);
+        persistence.submit(result.delta());
+
+        OperationReport report = OperationReport.success("command.owner.transferred", line.name(), label).build();
         report.emit(messages, actor, actorLabel, false);
         return report;
     }

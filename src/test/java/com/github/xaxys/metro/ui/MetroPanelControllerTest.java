@@ -51,6 +51,7 @@ import com.github.xaxys.metro.compat.SignAccess;
 import com.github.xaxys.metro.compat.reflect.SelectionContext;
 import com.github.xaxys.metro.compat.reflect.SemanticVersion;
 import com.github.xaxys.metro.compat.reflect.VersionedDispatcher;
+import com.github.xaxys.metro.config.ConfigService;
 import com.github.xaxys.metro.config.FareConfig;
 import com.github.xaxys.metro.config.GuiConfig;
 import com.github.xaxys.metro.config.MetroConfig;
@@ -90,6 +91,7 @@ class MetroPanelControllerTest {
     private PermissionService permissions;
     private MessageService messages;
     private AtomicReference<MetroConfig> configRef;
+    private ConfigService configService;
     private StubPlayers playerLookup;
     private RecordingBackend recordingBackend;
     private MetroPanelController controller;
@@ -151,6 +153,7 @@ class MetroPanelControllerTest {
                 .fallback("recording", () -> recordingBackend)
                 .build();
 
+        configService = new ConfigService(configRef::get, configRef::set, null, null, messages);
         controller = new MetroPanelController(
                 registry,
                 metroService,
@@ -162,7 +165,9 @@ class MetroPanelControllerTest {
                 dummyChest,
                 customDispatcher,
                 null,
-                fareRefreshes::add);
+                fareRefreshes::add,
+                configService,
+                () -> true);
 
         CommandContext ctx = new CommandContext(
                 registry,
@@ -180,7 +185,8 @@ class MetroPanelControllerTest {
                 null,
                 fareRefreshes::add,
                 playerLookup,
-                controller);
+                controller,
+                configService);
         command = new MetroCommand(ctx);
         bukkitCmd = mock(Command.class);
     }
@@ -331,7 +337,7 @@ class MetroPanelControllerTest {
             PanelAction.adjustSpeed(redId, 0.2, true, 0),
             PanelAction.adjustFare(redId, 1.0, true, 0),
             PanelAction.resetFare(redId, true, 0),
-            PanelAction.togglePublic(redId, true, 0),
+            PanelAction.transferCreatorServer(redId, true, 0),
             PanelAction.refreshSigns(redId, true, 0),
             PanelAction.openManagers(redId, 0, true, 0),
             PanelAction.addManagerUuid(redId, OFFLINE_ID, "Bob", 0, true, 0),
@@ -349,7 +355,7 @@ class MetroPanelControllerTest {
         assertEquals(LineMode.NORMAL, registry.line(redId).mode());
         assertEquals(0.4, registry.line(redId).speed(), 1e-6);
         assertNull(registry.line(redId).fareOverride());
-        assertFalse(registry.line(redId).publicLine());
+        assertEquals(OWNER_ID, registry.line(redId).creatorUuid());
     }
 
     @Test
@@ -365,18 +371,16 @@ class MetroPanelControllerTest {
         seedLine(owner.player, "Red");
         UUID redId = registry.lineByName("Red").id();
 
-        // Apply valid detail form (mode=loop, speed=1.2, fare=12.5, public=true)
+        // Apply valid detail form (mode=loop, speed=1.2, fare=12.5)
         Map<String, Object> form = new LinkedHashMap<String, Object>();
         form.put(MetroPanelController.INPUT_MODE, "loop");
         form.put(MetroPanelController.INPUT_SPEED, Double.valueOf(1.2));
         form.put(MetroPanelController.INPUT_FARE, "12.50");
-        form.put(MetroPanelController.INPUT_PUBLIC, Boolean.TRUE);
         controller.dispatch(owner.player, PanelAction.applyDetailForm(redId, true, 0, form));
 
         assertEquals(LineMode.LOOP, registry.line(redId).mode());
         assertEquals(1.2, registry.line(redId).speed(), 1e-6);
         assertEquals(0, new BigDecimal("12.5").compareTo(registry.line(redId).fareOverride()));
-        assertTrue(registry.line(redId).publicLine());
         assertFalse(fareRefreshes.isEmpty());
 
         // Non-admin out-of-bounds fare rejected cleanly (max-price=20.0)
@@ -416,44 +420,177 @@ class MetroPanelControllerTest {
     }
 
     @Test
-    void acceptsSpigotNumericAndStringBooleanPayloadsForPublicLineToggle() {
-        TestPlayer owner = new TestPlayer("Owner", OWNER_ID, PermissionService.INFO);
-        seedLine(owner.player, "Red");
-        UUID redId = registry.lineByName("Red").id();
-        assertFalse(registry.line(redId).publicLine());
+    void acceptsSpigotNumericAndStringBooleanPayloadsForSettingsForm() {
+        TestPlayer configEditor = new TestPlayer("ConfigOp", ADMIN_ID, PermissionService.CONFIG);
+        String key = MetroPanelController.settingInputKey("fare.use-item");
+        assertFalse(configRef.get().fare().useItem());
 
         // Spigot 1.21.6 NbtOps -> JsonOps serializes BooleanInput ByteTag 1b/0b as JSON numbers (Double 1.0 / 0.0)
-        controller.dispatch(owner.player, PanelAction.applyDetailForm(
-                redId, true, 0, Collections.<String, Object>singletonMap(
-                        MetroPanelController.INPUT_PUBLIC, Double.valueOf(1.0))));
-        assertTrue(registry.line(redId).publicLine(), "Double 1.0 must toggle public line on");
+        controller.dispatch(configEditor.player, PanelAction.applySettingsForm(
+                PanelViewModel.SettingsTab.FARE, true, 0,
+                Collections.<String, Object>singletonMap(key, Double.valueOf(1.0))));
+        assertTrue(configRef.get().fare().useItem(), "Double 1.0 must toggle setting on");
 
-        controller.dispatch(owner.player, PanelAction.applyDetailForm(
-                redId, true, 0, Collections.<String, Object>singletonMap(
-                        MetroPanelController.INPUT_PUBLIC, Double.valueOf(0.0))));
-        assertFalse(registry.line(redId).publicLine(), "Double 0.0 must toggle public line off");
+        controller.dispatch(configEditor.player, PanelAction.applySettingsForm(
+                PanelViewModel.SettingsTab.FARE, true, 0,
+                Collections.<String, Object>singletonMap(key, Double.valueOf(0.0))));
+        assertFalse(configRef.get().fare().useItem(), "Double 0.0 must toggle setting off");
 
         // Integer 1 / String "0" / String "1" also supported cleanly
-        controller.dispatch(owner.player, PanelAction.applyDetailForm(
-                redId, true, 0, Collections.<String, Object>singletonMap(
-                        MetroPanelController.INPUT_PUBLIC, Integer.valueOf(1))));
-        assertTrue(registry.line(redId).publicLine());
+        controller.dispatch(configEditor.player, PanelAction.applySettingsForm(
+                PanelViewModel.SettingsTab.FARE, true, 0,
+                Collections.<String, Object>singletonMap(key, Integer.valueOf(1))));
+        assertTrue(configRef.get().fare().useItem());
 
-        controller.dispatch(owner.player, PanelAction.applyDetailForm(
-                redId, true, 0, Collections.<String, Object>singletonMap(
-                        MetroPanelController.INPUT_PUBLIC, "0")));
-        assertFalse(registry.line(redId).publicLine());
+        controller.dispatch(configEditor.player, PanelAction.applySettingsForm(
+                PanelViewModel.SettingsTab.FARE, true, 0,
+                Collections.<String, Object>singletonMap(key, "0")));
+        assertFalse(configRef.get().fare().useItem());
 
-        controller.dispatch(owner.player, PanelAction.applyDetailForm(
-                redId, true, 0, Collections.<String, Object>singletonMap(
-                        MetroPanelController.INPUT_PUBLIC, "1")));
-        assertTrue(registry.line(redId).publicLine());
+        controller.dispatch(configEditor.player, PanelAction.applySettingsForm(
+                PanelViewModel.SettingsTab.FARE, true, 0,
+                Collections.<String, Object>singletonMap(key, "1")));
+        assertTrue(configRef.get().fare().useItem());
 
-        // Invalid numeric/string values are safely ignored (state unchanged)
-        controller.dispatch(owner.player, PanelAction.applyDetailForm(
+        // Invalid numeric values are safely rejected (state unchanged)
+        controller.dispatch(configEditor.player, PanelAction.applySettingsForm(
+                PanelViewModel.SettingsTab.FARE, true, 0,
+                Collections.<String, Object>singletonMap(key, Double.valueOf(2.0))));
+        assertTrue(configRef.get().fare().useItem());
+    }
+
+    @Test
+    void settingsPanelIsStrictlyPermissionGatedAndAppliesLiveConfigChanges() {
+        TestPlayer configEditor = new TestPlayer("ConfigOp", ADMIN_ID, PermissionService.CONFIG);
+        TestPlayer owner = new TestPlayer("Owner", OWNER_ID, PermissionService.INFO);
+        seedLine(owner.player, "Red");
+
+        // Owner without metro.config must NOT see Settings button and forged settings actions must be denied!
+        command.onCommand(owner.player, bukkitCmd, "metro", new String[0]);
+        assertNotNull(recordingBackend.lastBrowser);
+        assertFalse(recordingBackend.lastBrowser.canEditSettings());
+        recordingBackend.reset();
+
+        owner.clear();
+        controller.dispatch(owner.player, PanelAction.openSettings(PanelViewModel.SettingsTab.FARE, true, 0));
+        assertNull(recordingBackend.lastSettings);
+        assertTrue(owner.joinedPlain().contains("do not have permission"));
+
+        owner.clear();
+        controller.dispatch(owner.player, PanelAction.updateSetting(
+                PanelViewModel.SettingsTab.FARE, "fare.use-vault", "false", true, 0));
+        assertTrue(configRef.get().fare().useVault(), "Unauthorized player must not mutate config");
+        assertTrue(owner.joinedPlain().contains("do not have permission"));
+
+        owner.clear();
+        controller.dispatch(owner.player, PanelAction.applySettingsForm(
+                PanelViewModel.SettingsTab.FARE, true, 0,
+                Collections.<String, Object>singletonMap("fare_mode", "per-station")));
+        assertEquals(FareConfig.FareMode.FIXED, configRef.get().fare().mode());
+        assertTrue(owner.joinedPlain().contains("do not have permission"));
+
+        // Player with metro.config ONLY can open panel, sees Settings button, opens Settings, and saves form live!
+        command.onCommand(configEditor.player, bukkitCmd, "metro", new String[0]);
+        assertNotNull(recordingBackend.lastBrowser);
+        assertTrue(recordingBackend.lastBrowser.canEditSettings());
+        recordingBackend.reset();
+
+        controller.dispatch(configEditor.player, PanelAction.openSettings(PanelViewModel.SettingsTab.FARE, true, 0));
+        assertNotNull(recordingBackend.lastSettings);
+        assertEquals(PanelViewModel.SettingsTab.FARE, recordingBackend.lastSettings.activeTab());
+        assertTrue(recordingBackend.lastSettings.vaultAvailable());
+        assertEquals("ui.settings.payment-vault", recordingBackend.lastSettings.activePaymentStatusKey());
+
+        Map<String, Object> form = new LinkedHashMap<String, Object>();
+        form.put("fare_enabled", Boolean.TRUE);
+        form.put("fare_mode", "per-station");
+        form.put("fare_use_vault", Boolean.FALSE);
+        form.put("fare_use_item", Boolean.TRUE);
+        form.put("fare_default_price", "3.0");
+        form.put("fare_item_material", "DIAMOND");
+        form.put("fare_item_amount", "2");
+        controller.dispatch(configEditor.player, PanelAction.applySettingsForm(
+                PanelViewModel.SettingsTab.FARE, true, 0, form));
+
+        assertEquals(FareConfig.FareMode.PER_STATION, configRef.get().fare().mode());
+        assertFalse(configRef.get().fare().useVault());
+        assertTrue(configRef.get().fare().useItem());
+        assertEquals(3.0, configRef.get().fare().defaultPrice(), 1e-9);
+        assertEquals("DIAMOND", configRef.get().fare().itemMaterial());
+        assertEquals(2, configRef.get().fare().itemAmount());
+        assertNotNull(recordingBackend.lastSettings);
+        assertEquals("ui.settings.payment-item", recordingBackend.lastSettings.activePaymentStatusKey());
+    }
+
+    @Test
+    void transferCreatorViaPanelSupportsPlayerAndServerTransfersWhilePreservingManagers() {
+        TestPlayer admin = new TestPlayer("Admin", ADMIN_ID, PermissionService.ADMIN);
+        TestPlayer owner = new TestPlayer("Owner", OWNER_ID, PermissionService.INFO, PermissionService.OWN_OWNER);
+        TestPlayer guest = new TestPlayer("Guest", GUEST_ID, PermissionService.INFO);
+        UUID mgrId = UUID.fromString("00000000-0000-0000-0000-000000000666");
+        UUID newOwnerId = UUID.fromString("00000000-0000-0000-0000-000000000777");
+        playerLookup.addKnownOffline(OWNER_ID, "Owner");
+        playerLookup.addKnownOffline(mgrId, "MgrOne");
+        playerLookup.addKnownOffline(newOwnerId, "NewOwner");
+
+        seedLine(owner.player, "Red");
+        UUID redId = registry.lineByName("Red").id();
+        metroService.addLineManager(admin.player, "Red", mgrId, "MgrOne");
+
+        // Manager cannot open TransferCreator or forge transfer
+        TestPlayer mgr = new TestPlayer("MgrOne", mgrId, PermissionService.INFO, PermissionService.OWN_OWNER);
+        controller.openLineDetail(mgr.player, redId, true, 0);
+        assertFalse(recordingBackend.lastDetail.canTransferCreator());
+        mgr.clear();
+        controller.dispatch(mgr.player, PanelAction.transferCreatorUuid(redId, newOwnerId, "NewOwner", true, 0));
+        assertTrue(mgr.joinedPlain().contains("do not have permission"));
+        assertEquals(OWNER_ID, registry.line(redId).creatorUuid());
+
+        // Non-OP creator CANNOT transfer to Server via button or text "server"
+        controller.dispatch(owner.player, PanelAction.openTransferCreator(redId, true, 0));
+        assertFalse(recordingBackend.lastTransferCreator.canTransferToServerNow());
+        owner.clear();
+        controller.dispatch(owner.player, PanelAction.transferCreatorServer(redId, true, 0));
+        assertTrue(owner.joinedPlain().contains("do not have permission"));
+        assertEquals(OWNER_ID, registry.line(redId).creatorUuid());
+        owner.clear();
+        controller.dispatch(owner.player, PanelAction.transferCreatorText(
                 redId, true, 0, Collections.<String, Object>singletonMap(
-                        MetroPanelController.INPUT_PUBLIC, Double.valueOf(2.0))));
-        assertTrue(registry.line(redId).publicLine());
+                        MetroPanelController.INPUT_NEW_CREATOR, "server")));
+        assertTrue(owner.joinedPlain().contains("do not have permission"));
+        assertEquals(OWNER_ID, registry.line(redId).creatorUuid());
+
+        // Admin sees TransferCreator + Server option, transfers to NewOwner -> MgrOne stays manager!
+        controller.openLineDetail(admin.player, redId, true, 0);
+        assertTrue(recordingBackend.lastDetail.canTransferCreator());
+        controller.dispatch(admin.player, PanelAction.openTransferCreator(redId, true, 0));
+        assertNotNull(recordingBackend.lastTransferCreator);
+        assertTrue(recordingBackend.lastTransferCreator.canTransferToServerNow());
+        assertEquals("Owner", recordingBackend.lastTransferCreator.creatorLabel());
+
+        controller.dispatch(admin.player, PanelAction.transferCreatorText(
+                redId, true, 0, Collections.<String, Object>singletonMap(
+                        MetroPanelController.INPUT_NEW_CREATOR, "NewOwner")));
+        assertEquals(newOwnerId, registry.line(redId).creatorUuid());
+        assertTrue(registry.line(redId).isManager(mgrId), "Existing manager must remain unchanged");
+        assertNotNull(recordingBackend.lastDetail);
+        assertEquals("NewOwner", recordingBackend.lastDetail.creatorLabel());
+
+        // Admin transfers line to Server (public) via text "server" -> creatorUuid=null, MgrOne STILL stays manager!
+        controller.dispatch(admin.player, PanelAction.transferCreatorText(
+                redId, true, 0, Collections.<String, Object>singletonMap(
+                        MetroPanelController.INPUT_NEW_CREATOR, "server")));
+        assertNull(registry.line(redId).creatorUuid());
+        assertTrue(registry.line(redId).isServerLine());
+        assertTrue(registry.line(redId).isManager(mgrId));
+        assertEquals("Server (Public)", recordingBackend.lastDetail.creatorLabel());
+
+        // Admin promotes existing manager MgrOne from Server line -> MgrOne becomes creator and deduplicates managers!
+        controller.dispatch(admin.player, PanelAction.transferCreatorUuid(redId, mgrId, "MgrOne", true, 0));
+        assertEquals(mgrId, registry.line(redId).creatorUuid());
+        assertFalse(registry.line(redId).isServerLine());
+        assertFalse(registry.line(redId).isManager(mgrId));
+        assertFalse(guest.joinedPlain().contains("Error"));
     }
 
     private void seedLine(Player creator, String lineName) {
@@ -519,12 +656,16 @@ class MetroPanelControllerTest {
     private static final class RecordingBackend implements MetroGuiBackend {
         PanelViewModel.LineBrowserView lastBrowser;
         PanelViewModel.LineDetailView lastDetail;
+        PanelViewModel.TransferCreatorView lastTransferCreator;
+        PanelViewModel.SettingsView lastSettings;
         final AtomicInteger closeAllCalls = new AtomicInteger(0);
         final AtomicInteger unregisterCalls = new AtomicInteger(0);
 
         void reset() {
             lastBrowser = null;
             lastDetail = null;
+            lastTransferCreator = null;
+            lastSettings = null;
         }
 
         @Override
@@ -565,7 +706,17 @@ class MetroPanelControllerTest {
         }
 
         @Override
+        public void openTransferCreator(Player player, PanelViewModel.TransferCreatorView view, PanelActionDispatcher d) {
+            this.lastTransferCreator = view;
+        }
+
+        @Override
         public void openConfirmRemove(Player player, PanelViewModel.ConfirmRemoveView view, PanelActionDispatcher d) {
+        }
+
+        @Override
+        public void openSettings(Player player, PanelViewModel.SettingsView view, PanelActionDispatcher d) {
+            this.lastSettings = view;
         }
 
         @Override

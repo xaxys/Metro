@@ -20,7 +20,6 @@ public final class PanelAction {
         ADJUST_SPEED,
         ADJUST_FARE,
         RESET_FARE,
-        TOGGLE_PUBLIC,
         APPLY_DETAIL_FORM,
         REFRESH_SIGNS,
         OPEN_STATIONS,
@@ -28,8 +27,15 @@ public final class PanelAction {
         ADD_MANAGER_UUID,
         ADD_MANAGER_TEXT,
         REMOVE_MANAGER,
+        OPEN_TRANSFER_CREATOR,
+        TRANSFER_CREATOR_UUID,
+        TRANSFER_CREATOR_TEXT,
+        TRANSFER_CREATOR_SERVER,
         REQUEST_REMOVE_LINE,
         CONFIRM_REMOVE_LINE,
+        OPEN_SETTINGS,
+        UPDATE_SETTING,
+        APPLY_SETTINGS_FORM,
         CLOSE
     }
 
@@ -37,6 +43,7 @@ public final class PanelAction {
     private final UUID lineId;
     private final UUID targetPlayerId;
     private final String textValue;
+    private final String secondaryText;
     private final boolean flag;
     private final int page;
     private final int returnPage;
@@ -53,10 +60,25 @@ public final class PanelAction {
             int returnPage,
             double delta,
             Map<String, Object> formValues) {
+        this(type, lineId, targetPlayerId, textValue, null, flag, page, returnPage, delta, formValues);
+    }
+
+    private PanelAction(
+            Type type,
+            UUID lineId,
+            UUID targetPlayerId,
+            String textValue,
+            String secondaryText,
+            boolean flag,
+            int page,
+            int returnPage,
+            double delta,
+            Map<String, Object> formValues) {
         this.type = Objects.requireNonNull(type, "type");
         this.lineId = lineId;
         this.targetPlayerId = targetPlayerId;
         this.textValue = textValue;
+        this.secondaryText = secondaryText;
         this.flag = flag;
         this.page = Math.max(0, page);
         this.returnPage = Math.max(0, returnPage);
@@ -127,19 +149,6 @@ public final class PanelAction {
     public static PanelAction resetFare(UUID lineId, boolean returnManageableOnly, int returnPage) {
         return new PanelAction(
                 Type.RESET_FARE,
-                Objects.requireNonNull(lineId, "lineId"),
-                null,
-                null,
-                returnManageableOnly,
-                0,
-                returnPage,
-                0.0,
-                null);
-    }
-
-    public static PanelAction togglePublic(UUID lineId, boolean returnManageableOnly, int returnPage) {
-        return new PanelAction(
-                Type.TOGGLE_PUBLIC,
                 Objects.requireNonNull(lineId, "lineId"),
                 null,
                 null,
@@ -262,6 +271,74 @@ public final class PanelAction {
                 null);
     }
 
+    public static PanelAction openTransferCreator(UUID lineId, boolean returnManageableOnly, int returnPage) {
+        return new PanelAction(
+                Type.OPEN_TRANSFER_CREATOR,
+                Objects.requireNonNull(lineId, "lineId"),
+                null,
+                null,
+                null,
+                returnManageableOnly,
+                0,
+                returnPage,
+                0.0,
+                null);
+    }
+
+    public static PanelAction transferCreatorUuid(
+            UUID lineId,
+            UUID targetPlayerId,
+            String targetName,
+            boolean returnManageableOnly,
+            int returnPage) {
+        return new PanelAction(
+                Type.TRANSFER_CREATOR_UUID,
+                Objects.requireNonNull(lineId, "lineId"),
+                Objects.requireNonNull(targetPlayerId, "targetPlayerId"),
+                targetName,
+                null,
+                returnManageableOnly,
+                0,
+                returnPage,
+                0.0,
+                null);
+    }
+
+    public static PanelAction transferCreatorText(
+            UUID lineId,
+            boolean returnManageableOnly,
+            int returnPage,
+            Map<String, Object> formValues) {
+        return new PanelAction(
+                Type.TRANSFER_CREATOR_TEXT,
+                Objects.requireNonNull(lineId, "lineId"),
+                null,
+                null,
+                null,
+                returnManageableOnly,
+                0,
+                returnPage,
+                0.0,
+                formValues);
+    }
+
+    public static PanelAction transferCreatorServer(
+            UUID lineId,
+            boolean returnManageableOnly,
+            int returnPage) {
+        return new PanelAction(
+                Type.TRANSFER_CREATOR_SERVER,
+                Objects.requireNonNull(lineId, "lineId"),
+                null,
+                null,
+                null,
+                returnManageableOnly,
+                0,
+                returnPage,
+                0.0,
+                null);
+    }
+
     public static PanelAction requestRemoveLine(UUID lineId, boolean returnManageableOnly, int returnPage) {
         return new PanelAction(
                 Type.REQUEST_REMOVE_LINE,
@@ -288,12 +365,70 @@ public final class PanelAction {
                 null);
     }
 
+    public static PanelAction openSettings(
+            PanelViewModel.SettingsTab tab,
+            boolean returnManageableOnly,
+            int returnPage) {
+        PanelViewModel.SettingsTab effective = tab == null ? PanelViewModel.SettingsTab.FARE : tab;
+        return new PanelAction(
+                Type.OPEN_SETTINGS,
+                null,
+                null,
+                null,
+                null,
+                returnManageableOnly,
+                effective.ordinal(),
+                returnPage,
+                0.0,
+                null);
+    }
+
+    public static PanelAction updateSetting(
+            PanelViewModel.SettingsTab tab,
+            String settingKey,
+            String newValue,
+            boolean returnManageableOnly,
+            int returnPage) {
+        PanelViewModel.SettingsTab effective = tab == null ? PanelViewModel.SettingsTab.FARE : tab;
+        return new PanelAction(
+                Type.UPDATE_SETTING,
+                null,
+                null,
+                Objects.requireNonNull(settingKey, "settingKey"),
+                Objects.requireNonNull(newValue, "newValue"),
+                returnManageableOnly,
+                effective.ordinal(),
+                returnPage,
+                0.0,
+                null);
+    }
+
+    public static PanelAction applySettingsForm(
+            PanelViewModel.SettingsTab tab,
+            boolean returnManageableOnly,
+            int returnPage,
+            Map<String, Object> formValues) {
+        PanelViewModel.SettingsTab effective = tab == null ? PanelViewModel.SettingsTab.FARE : tab;
+        return new PanelAction(
+                Type.APPLY_SETTINGS_FORM,
+                null,
+                null,
+                null,
+                null,
+                returnManageableOnly,
+                effective.ordinal(),
+                returnPage,
+                0.0,
+                formValues);
+    }
+
     public static PanelAction close() {
-        return new PanelAction(Type.CLOSE, null, null, null, false, 0, 0, 0.0, null);
+        return new PanelAction(Type.CLOSE, null, null, null, null, false, 0, 0, 0.0, null);
     }
 
     public PanelAction withFormValues(Map<String, Object> values) {
-        return new PanelAction(type, lineId, targetPlayerId, textValue, flag, page, returnPage, delta, values);
+        return new PanelAction(
+                type, lineId, targetPlayerId, textValue, secondaryText, flag, page, returnPage, delta, values);
     }
 
     public Type type() {
@@ -310,6 +445,14 @@ public final class PanelAction {
 
     public String textValue() {
         return textValue;
+    }
+
+    public String secondaryText() {
+        return secondaryText;
+    }
+
+    public PanelViewModel.SettingsTab settingsTab() {
+        return PanelViewModel.SettingsTab.fromOrdinal(page);
     }
 
     public boolean flag() {

@@ -84,6 +84,8 @@ class MetroConfigTest {
         assertFalse(cfg.fare().enabled());
         assertEquals(FareConfig.FareMode.FIXED, cfg.fare().mode());
         assertEquals(0.0, cfg.fare().defaultPrice(), 1e-9);
+        assertTrue(cfg.fare().useVault());
+        assertFalse(cfg.fare().useItem());
         assertEquals(FareConfig.RevenueMode.SERVER, cfg.fare().revenueMode());
         assertFalse(cfg.fare().allowOwnerPricing());
         assertEquals(0.0, cfg.fare().minPrice(), 1e-9);
@@ -92,6 +94,7 @@ class MetroConfigTest {
         assertEquals(1, cfg.fare().itemAmount());
         assertFalse(cfg.creation().enabled());
         assertTrue(cfg.creation().useVault());
+        assertFalse(cfg.creation().useItem());
         assertEquals(0.0, cfg.creation().lineCost(), 1e-9);
         assertEquals(0.0, cfg.creation().stationCost(), 1e-9);
         assertEquals(0.0, cfg.creation().routerCost(), 1e-9);
@@ -259,6 +262,8 @@ class MetroConfigTest {
                         + "    delegate-line-management: false\n"
                         + "fare:\n"
                         + "  enabled: true\n"
+                        + "  use-vault: false\n"
+                        + "  use-item: true\n"
                         + "  revenue-mode: creator\n"
                         + "  allow-owner-pricing: true\n"
                         + "  min-price: 2.5\n"
@@ -266,6 +271,7 @@ class MetroConfigTest {
                         + "creation:\n"
                         + "  enabled: true\n"
                         + "  use-vault: false\n"
+                        + "  use-item: true\n"
                         + "  cost:\n"
                         + "    line: 100.0\n"
                         + "    station: 20.0\n"
@@ -285,11 +291,14 @@ class MetroConfigTest {
         assertEquals("custom-metro-admin", cfg.integration().residence().adminFlag());
         assertFalse(cfg.integration().residence().delegateLineManagement());
         assertEquals(FareConfig.RevenueMode.CREATOR, cfg.fare().revenueMode());
+        assertFalse(cfg.fare().useVault());
+        assertTrue(cfg.fare().useItem());
         assertTrue(cfg.fare().allowOwnerPricing());
         assertEquals(2.5, cfg.fare().minPrice(), 1e-9);
         assertEquals(25.0, cfg.fare().maxPrice(), 1e-9);
         assertTrue(cfg.creation().enabled());
         assertFalse(cfg.creation().useVault());
+        assertTrue(cfg.creation().useItem());
         assertEquals(100.0, cfg.creation().lineCost(), 1e-9);
         assertEquals(20.0, cfg.creation().stationCost(), 1e-9);
         assertEquals(5.0, cfg.creation().routerCost(), 1e-9);

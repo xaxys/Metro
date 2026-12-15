@@ -16,6 +16,7 @@ import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 
 import com.github.xaxys.metro.compat.CompatReport;
+import com.github.xaxys.metro.config.ConfigService;
 import com.github.xaxys.metro.config.MetroConfig;
 import com.github.xaxys.metro.i18n.MessageService;
 import com.github.xaxys.metro.service.MetroService;
@@ -194,6 +195,7 @@ public final class CommandContext {
     private final Consumer<UUID> postLineFareRefreshAction;
     private final PlayerLookup players;
     private final PanelOpener panelOpener;
+    private final ConfigService configService;
 
     public CommandContext(
             MetroRegistry registry,
@@ -312,6 +314,44 @@ public final class CommandContext {
             Consumer<UUID> postLineFareRefreshAction,
             PlayerLookup players,
             PanelOpener panelOpener) {
+        this(
+                registry,
+                metroService,
+                messages,
+                permissions,
+                worlds,
+                configSupplier,
+                compatReportSupplier,
+                storageBackendSupplier,
+                storageDiagnosticsSupplier,
+                reloadAction,
+                debugStateSupplier,
+                debugStateSetter,
+                postLineRefreshAction,
+                postLineFareRefreshAction,
+                players,
+                panelOpener,
+                null);
+    }
+
+    public CommandContext(
+            MetroRegistry registry,
+            MetroService metroService,
+            MessageService messages,
+            PermissionService permissions,
+            WorldLookup worlds,
+            Supplier<MetroConfig> configSupplier,
+            Supplier<CompatReport> compatReportSupplier,
+            Supplier<String> storageBackendSupplier,
+            Supplier<Map<String, String>> storageDiagnosticsSupplier,
+            ReloadAction reloadAction,
+            BooleanSupplier debugStateSupplier,
+            Consumer<Boolean> debugStateSetter,
+            Consumer<UUID> postLineRefreshAction,
+            Consumer<UUID> postLineFareRefreshAction,
+            PlayerLookup players,
+            PanelOpener panelOpener,
+            ConfigService configService) {
         this.registry = Objects.requireNonNull(registry, "registry");
         this.metroService = Objects.requireNonNull(metroService, "metroService");
         this.messages = Objects.requireNonNull(messages, "messages");
@@ -329,6 +369,7 @@ public final class CommandContext {
         this.postLineFareRefreshAction = postLineFareRefreshAction;
         this.players = players != null ? players : PlayerLookup.EMPTY;
         this.panelOpener = panelOpener;
+        this.configService = configService;
     }
 
     public MetroRegistry registry() {
@@ -357,6 +398,10 @@ public final class CommandContext {
 
     public PanelOpener panelOpener() {
         return panelOpener;
+    }
+
+    public ConfigService configService() {
+        return configService;
     }
 
     public MetroConfig config() {
