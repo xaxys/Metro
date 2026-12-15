@@ -169,6 +169,30 @@ class MessageServiceTest {
     }
 
     @Test
+    void staleDiskTemplateWithExtraPlaceholdersFallsBackToSameLocaleJarDefault() {
+        Map<String, Map<String, MessageTemplate>> disk = new LinkedHashMap<String, Map<String, MessageTemplate>>();
+        disk.put("en_us", mapOf(
+                "log.i18n.bad-template", "Bad %1$s %2$s %3$s",
+                "fare.line", "Old EN %1$s %2$s %3$s %4$s"));
+        disk.put("zh_cn", mapOf(
+                "fare.line", "Old ZH %1$s %2$s %3$s %4$s"));
+
+        Map<String, Map<String, MessageTemplate>> jar = new LinkedHashMap<String, Map<String, MessageTemplate>>();
+        jar.put("en_us", mapOf("fare.line", "New EN %1$s %2$s %3$s"));
+        jar.put("zh_cn", mapOf("fare.line", "New ZH %1$s %2$s %3$s"));
+
+        LocaleCatalog catalog = LocaleCatalog.of(disk, jar);
+        List<String> logs = new ArrayList<String>();
+        Logger logger = MessageCatalogIntegrityTest.capturingLogger("metro-stale-disk-test", logs);
+        MessageService service = new MessageService(catalog, "zh_cn", new LocaleResolver(), logger);
+
+        // Stale zh_cn disk template with %4$s safely falls back to zh_cn JAR default (NOT raw %1$s!)
+        assertEquals("New ZH Line1 5.0 default", service.format("zh_cn", "fare.line", "Line1", "5.0", "default"));
+        // Stale en_us disk template safely falls back to en_us JAR default
+        assertEquals("New EN Red 5.0 default", service.format("en_us", "fare.line", "Red", "5.0", "default"));
+    }
+
+    @Test
     void brokenEnUsTemplateNeverCrashesAndMissingKeyLogsOnce() {
         Map<String, Map<String, MessageTemplate>> data = new LinkedHashMap<String, Map<String, MessageTemplate>>();
         data.put("en_us", mapOf(

@@ -86,7 +86,7 @@ public final class CatalogLoader {
                 result.put(entry.getKey(), new LinkedHashMap<String, MessageTemplate>(entry.getValue()));
             }
         }
-        return LocaleCatalog.of(result);
+        return LocaleCatalog.of(result, jarDefaults);
     }
 
     /** Loads only the jar copies (used by tests and as a last resort). */

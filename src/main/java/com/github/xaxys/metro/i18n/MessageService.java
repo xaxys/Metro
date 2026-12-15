@@ -286,6 +286,14 @@ public final class MessageService {
             reportOnce(current, "bad|" + locale + "|" + key, BAD_TEMPLATE_KEY,
                     key, locale, ex.getClass().getSimpleName());
         }
+        MessageTemplate sameLocaleJar = current.catalog.jarDefault(locale, key);
+        if (sameLocaleJar != null && sameLocaleJar != template) {
+            try {
+                return formatAllLines(locale, sameLocaleJar, args);
+            } catch (IllegalFormatException ignored) {
+                // Continue to fallback locale below.
+            }
+        }
         if (!LocaleCatalog.FALLBACK_LOCALE.equals(locale)) {
             MessageTemplate fallback = current.catalog.get(LocaleCatalog.FALLBACK_LOCALE, key);
             if (fallback != null) {
@@ -294,6 +302,14 @@ public final class MessageService {
                 } catch (IllegalFormatException ex) {
                     reportOnce(current, "bad|" + LocaleCatalog.FALLBACK_LOCALE + "|" + key, BAD_TEMPLATE_KEY,
                             key, LocaleCatalog.FALLBACK_LOCALE, ex.getClass().getSimpleName());
+                }
+            }
+            MessageTemplate fallbackJar = current.catalog.jarDefault(LocaleCatalog.FALLBACK_LOCALE, key);
+            if (fallbackJar != null && fallbackJar != fallback) {
+                try {
+                    return formatAllLines(LocaleCatalog.FALLBACK_LOCALE, fallbackJar, args);
+                } catch (IllegalFormatException ignored) {
+                    // Fall through to raw template.
                 }
             }
         }

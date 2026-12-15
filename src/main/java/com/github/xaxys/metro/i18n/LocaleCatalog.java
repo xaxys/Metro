@@ -23,12 +23,16 @@ public final class LocaleCatalog {
     private static final int MAX_CHAIN_CACHE_ENTRIES = 256;
 
     private final Map<String, Map<String, MessageTemplate>> locales;
+    private final Map<String, Map<String, MessageTemplate>> jarDefaults;
     private final List<String> sortedLocales;
     private final Set<String> loadedLanguages;
     private final Map<String, List<String>> chainCache = new ConcurrentHashMap<String, List<String>>();
 
-    private LocaleCatalog(Map<String, Map<String, MessageTemplate>> locales) {
+    private LocaleCatalog(
+            Map<String, Map<String, MessageTemplate>> locales,
+            Map<String, Map<String, MessageTemplate>> jarDefaults) {
         this.locales = locales;
+        this.jarDefaults = jarDefaults;
         this.sortedLocales = Collections.unmodifiableList(new ArrayList<String>(new TreeSet<String>(locales.keySet())));
         Set<String> langs = new HashSet<String>();
         for (String code : sortedLocales) {
@@ -42,6 +46,24 @@ public final class LocaleCatalog {
      * an invalid code are ignored.
      */
     public static LocaleCatalog of(Map<String, Map<String, MessageTemplate>> source) {
+        return of(source, Collections.<String, Map<String, MessageTemplate>>emptyMap());
+    }
+
+    /**
+     * Creates a catalog with optional built-in jar defaults used as a safe fallback if an
+     * admin-customized or older-version template on disk fails to format.
+     */
+    public static LocaleCatalog of(
+            Map<String, Map<String, MessageTemplate>> source,
+            Map<String, Map<String, MessageTemplate>> jarDefaults) {
+        return new LocaleCatalog(copyNormalized(source), copyNormalized(jarDefaults));
+    }
+
+    private static Map<String, Map<String, MessageTemplate>> copyNormalized(
+            Map<String, Map<String, MessageTemplate>> source) {
+        if (source == null || source.isEmpty()) {
+            return Collections.emptyMap();
+        }
         Map<String, Map<String, MessageTemplate>> copy = new LinkedHashMap<String, Map<String, MessageTemplate>>();
         for (Map.Entry<String, Map<String, MessageTemplate>> entry : source.entrySet()) {
             String code = LocaleResolver.normalize(entry.getKey());
@@ -51,7 +73,7 @@ public final class LocaleCatalog {
             Map<String, MessageTemplate> templates = new LinkedHashMap<String, MessageTemplate>(entry.getValue());
             copy.put(code, Collections.unmodifiableMap(templates));
         }
-        return new LocaleCatalog(Collections.unmodifiableMap(copy));
+        return Collections.unmodifiableMap(copy);
     }
 
     /** Loaded locale codes in sorted order. */
@@ -84,6 +106,19 @@ public final class LocaleCatalog {
             return null;
         }
         Map<String, MessageTemplate> templates = locales.get(normalized);
+        if (templates == null) {
+            return null;
+        }
+        return templates.get(key);
+    }
+
+    /** Built-in jar default template of exactly this locale, or null when unavailable. */
+    public MessageTemplate jarDefault(String code, String key) {
+        String normalized = LocaleResolver.normalize(code);
+        if (normalized == null) {
+            return null;
+        }
+        Map<String, MessageTemplate> templates = jarDefaults.get(normalized);
         if (templates == null) {
             return null;
         }
